@@ -6,7 +6,9 @@
 #include "AircraftSpawnSubsystem.h"
 #include "AircraftTypeData.h"
 #include "ATCAircraft.h"
+#include "ATCFlightPlan.h"
 #include "ATCGameplayTags.h"
+#include "ATCSimClockSubsystem.h"
 #include "ATCUnits.h"
 #include "Stand.h"
 #include "PushbackControllerComponent.h"
@@ -75,12 +77,13 @@ void ATrafficDirector::StartTraffic()
 			for (const FAircraftLivery& Livery : Type->Liveries)
 			{
 				Models.AddUnique(Livery.Mesh.ToSoftObjectPath());
+				Models.AddUnique(Livery.Paint.ToSoftObjectPath());
 			}
 		}
 	}
 	Models.RemoveAll([](const FSoftObjectPath& Path) { return Path.IsNull(); });
 	FleetModels = UAssetManager::GetStreamableManager().RequestAsyncLoad(Models, FStreamableDelegate::CreateWeakLambda(this, [this]() { WarmUpModels(); }));
-	UE_LOG(LogATC, Display, TEXT("%s: loading %d aircraft models in the background"), *GetName(), Models.Num());
+	UE_LOG(LogATC, Display, TEXT("%s: loading %d aircraft models and liveries in the background"), *GetName(), Models.Num());
 
 	// A normal day is already going: part of the gates have an aircraft in its turnaround, ready at different times.
 	// A gate with a parked model of the map has one (ParkedModelShare of them): it takes the model's place and leaves
@@ -284,20 +287,116 @@ float ATrafficDirector::GetLargestSpanM(int32 Gate) const
 	return Largest;
 }
 
+bool ATrafficDirector::IsCargoGate(int32 Gate) const
+{
+	const FString Stand = Gates[Gate].Stand.ToString();
+	return CargoStands.ContainsByPredicate([&Stand](const FString& Start) { return Stand.StartsWith(Start); });
+}
+
+float ATrafficDirector::LocalHour() const
+{
+	const UATCSimClockSubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UATCSimClockSubsystem>() : nullptr;
+	if (!bTimeOfDayTraffic || !Clock || !Clock->WasSet())
+	{
+		return 13.f;
+	}
+	const FDateTime Time = Clock->GetSimTimeUTC();
+	return FMath::Fmod(Time.GetHour() + Time.GetMinute() / 60.f + 1.f, 24.f);
+}
+
+float ATrafficDirector::TimeOfDayRate() const
+{
+	const float Hour = LocalHour();
+	return Hour < 6.f || Hour >= 23.f ? 0.35f : Hour < 7.f || Hour >= 22.f ? 0.7f : 1.f;
+}
+
+float ATrafficDirector::TimeOfDayShare(const FString& Airline, const UAircraftTypeData* Type) const
+{
+	const float Hour = LocalHour();
+	const bool bCargo = Type && Type->IsFreighter();
+	// Long-haul: an airline whose flights with this kind of aircraft leave Europe
+	const bool bLongHaul = Type && Type->AerodromeCode >= EAerodromeCode::E && FATCFlightPlan::Destination(Airline + TEXT("100"), Type).IsIntercontinental();
+	const bool bKLM = Airline == TEXT("KLM") || Airline == TEXT("KLC");
+	if (Hour < 6.f || Hour >= 23.f)
+	{
+		return bCargo ? 2.f : bLongHaul ? 0.5f : 0.3f;
+	}
+	if (Hour < 10.f)
+	{
+		return bCargo ? 0.6f : bLongHaul ? (bKLM ? 1.f : 0.7f) : bKLM ? 1.7f : 1.3f;
+	}
+	if (Hour >= 17.f)
+	{
+		return bCargo ? 1.2f : bLongHaul ? 1.6f : 0.8f;
+	}
+	return 1.f;
+}
+
+FString ATrafficDirector::PiersOf(const FString& Airline, bool bWideBody)
+{
+	struct FPiers
+	{
+		const TCHAR* Airline;
+		const TCHAR* Narrow;
+		const TCHAR* Wide;
+	};
+	// Schiphol: A, B, C Schengen; D both; E, F, G outside Schengen and the wide-bodies; H the low-cost pier
+	static const FPiers Table[] = {
+		{ TEXT("KLM"), TEXT("BCD"), TEXT("EFGD") }, { TEXT("KLC"), TEXT("ABCD"), TEXT("") }, { TEXT("TRA"), TEXT("CDH"), TEXT("") }, { TEXT("TFL"), TEXT("CD"), TEXT("") },
+		{ TEXT("EZY"), TEXT("H"), TEXT("") }, { TEXT("WZZ"), TEXT("H"), TEXT("") }, { TEXT("VLG"), TEXT("CBH"), TEXT("") }, { TEXT("IBS"), TEXT("CB"), TEXT("") },
+		{ TEXT("DLH"), TEXT("BCA"), TEXT("DE") }, { TEXT("AUA"), TEXT("BCA"), TEXT("") }, { TEXT("OAW"), TEXT("BCA"), TEXT("") }, { TEXT("DLA"), TEXT("BCA"), TEXT("") },
+		{ TEXT("SAS"), TEXT("BC"), TEXT("") }, { TEXT("LOT"), TEXT("BC"), TEXT("DE") }, { TEXT("FIE"), TEXT("DH"), TEXT("") }, { TEXT("THY"), TEXT("D"), TEXT("GE") }, { TEXT("PGT"), TEXT("DH"), TEXT("") },
+		{ TEXT("NAX"), TEXT("D"), TEXT("D") }, { TEXT("FIN"), TEXT("C"), TEXT("DE") }, { TEXT("BAW"), TEXT("D"), TEXT("DG") },
+		{ TEXT("DAL"), TEXT(""), TEXT("DEF") }, { TEXT("AAL"), TEXT(""), TEXT("GD") }, { TEXT("UAL"), TEXT(""), TEXT("GD") }, { TEXT("LAN"), TEXT(""), TEXT("EG") }, { TEXT("TSC"), TEXT(""), TEXT("GD") },
+		{ TEXT("UAE"), TEXT(""), TEXT("GE") }, { TEXT("QTR"), TEXT(""), TEXT("GE") }, { TEXT("CES"), TEXT(""), TEXT("FE") }, { TEXT("CAL"), TEXT(""), TEXT("GE") }, { TEXT("CPA"), TEXT(""), TEXT("G") },
+		{ TEXT("EVA"), TEXT(""), TEXT("GE") }, { TEXT("SIA"), TEXT(""), TEXT("GF") }, { TEXT("THA"), TEXT(""), TEXT("GE") }, { TEXT("HVN"), TEXT(""), TEXT("FE") }, { TEXT("KAL"), TEXT(""), TEXT("FE") }, { TEXT("ANZ"), TEXT(""), TEXT("GF") },
+	};
+	for (const FPiers& Row : Table)
+	{
+		if (Airline == Row.Airline)
+		{
+			return bWideBody ? Row.Wide : Row.Narrow;
+		}
+	}
+	return FString();
+}
+
+float ATrafficDirector::WakeDepartureSeconds(EWakeCategory Lead, EWakeCategory Follow, float BaseSeconds)
+{
+	if (Lead == EWakeCategory::Super)
+	{
+		return Follow == EWakeCategory::Super ? 120.f : Follow == EWakeCategory::Heavy ? 120.f : 180.f;
+	}
+	if (Lead == EWakeCategory::Heavy)
+	{
+		return Follow >= EWakeCategory::Heavy ? FMath::Max(BaseSeconds, 100.f) : 120.f;
+	}
+	return BaseSeconds;
+}
+
 bool ATrafficDirector::PickType(int32 Gate, UAircraftTypeData*& OutType, TArray<FString>& OutAirlines)
 {
 	const bool bWideBody = Gates[Gate].bWideBody;
+	const bool bCargo = IsCargoGate(Gate);
 	const float LargestSpanM = bWideBody ? GetLargestSpanM(Gate) : BIG_NUMBER;
 	// Weighted pick among the entries that fit the gate
+	// An airline comes mostly to its own piers (Stand.EHAM.D7 -> D), and the flights follow the time of the day
+	const FString StandName = Gates[Gate].Stand.ToString();
+	const FString Pier = StandName.Mid(StandName.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1, 1);
 	float Total = 0.f;
 	TArray<const FTrafficMixEntry*> Fitting;
+	TArray<float> Weights;
 	for (const FTrafficMixEntry& Entry : TrafficMix->Entries)
 	{
 		const UAircraftTypeData* Type = Entry.Type.LoadSynchronous();
-		if (Type && (Type->AerodromeCode >= EAerodromeCode::E) == bWideBody && (!bWideBody || Type->AerodromeCode < EAerodromeCode::F || Type->WingspanM <= LargestSpanM))
+		if (Type && (Type->AerodromeCode >= EAerodromeCode::E) == bWideBody && Type->IsFreighter() == bCargo && (!bWideBody || Type->AerodromeCode < EAerodromeCode::F || Type->WingspanM <= LargestSpanM))
 		{
+			const FString Airline = Entry.Airlines.Num() > 0 ? Entry.Airlines[0] : FString();
+			const FString Piers = PiersOf(Airline, bWideBody);
+			const float Weight = FMath::Max(Entry.Weight, 0.f) * TimeOfDayShare(Airline, Type) * (bCargo || Piers.Contains(Pier) ? 1.f : 1.f / FMath::Max(OwnPierPreference, 1.f));
 			Fitting.Add(&Entry);
-			Total += FMath::Max(Entry.Weight, 0.f);
+			Weights.Add(Weight);
+			Total += Weight;
 		}
 	}
 	if (Fitting.Num() == 0)
@@ -306,12 +405,12 @@ bool ATrafficDirector::PickType(int32 Gate, UAircraftTypeData*& OutType, TArray<
 	}
 	float Roll = Random.FRandRange(0.f, Total);
 	const FTrafficMixEntry* Chosen = Fitting.Last();
-	for (const FTrafficMixEntry* Entry : Fitting)
+	for (int32 Index = 0; Index < Fitting.Num(); ++Index)
 	{
-		Roll -= FMath::Max(Entry->Weight, 0.f);
+		Roll -= Weights[Index];
 		if (Roll <= 0.f)
 		{
-			Chosen = Entry;
+			Chosen = Fitting[Index];
 			break;
 		}
 	}
@@ -337,6 +436,12 @@ int32 ATrafficDirector::PickFreeGate(bool bNeedArrivalRoute, const TSet<int32>& 
 			Free.Add(Index);
 		}
 	}
+	// At night mostly cargo
+	if (TimeOfDayRate() < 0.5f && Random.FRand() < 0.6f)
+	{
+		const TArray<int32> Cargo = Free.FilterByPredicate([this](int32 Index) { return IsCargoGate(Index); });
+		Free = Cargo.Num() > 0 ? Cargo : Free;
+	}
 	return Free.Num() > 0 ? Free[Random.RandHelper(Free.Num())] : INDEX_NONE;
 }
 
@@ -361,8 +466,8 @@ void ATrafficDirector::AddPoses(const ATaxiRoute* Route, float FromCm, float ToC
 	for (float Distance = From; Distance <= To + 1.f; Distance = Distance < To ? FMath::Min(Distance + 200.f, To) : To + 200.f)
 	{
 		const FVector Gear = PointAt(Distance);
-		const FVector ToNose = PointAt(Distance + (bTailFirst ? -Wheelbase : Wheelbase)) - Gear;
-		Heading = ToNose.Size2D() > 100.f ? ToNose : Heading;
+		const FVector ToNose = UAircraftMovementComponent::HeadingOn(Route->Spline, Distance, Wheelbase, !bTailFirst, !bTailFirst);
+		Heading = ToNose.Size2D() > 0.1f ? ToNose : Heading;
 		if (!Heading.IsNearlyZero())
 		{
 			OutPoses.Add(FTransform(Heading.Rotation(), Gear));
@@ -405,7 +510,7 @@ void ATrafficDirector::ScheduleArrival()
 		return;
 	}
 	// Spacing varies like real approaches: +-30 % around the mean
-	const float Mean = 3600.f / ArrivalsPerHour;
+	const float Mean = 3600.f / (ArrivalsPerHour * TimeOfDayRate());
 	GetWorldTimerManager().SetTimer(ArrivalTimer, this, &ATrafficDirector::SpawnArrival, Random.FRandRange(Mean * 0.7f, Mean * 1.3f), false);
 }
 
@@ -536,6 +641,18 @@ void ATrafficDirector::Depart(FName Callsign)
 	{
 		return;
 	}
+	// First boarding is completed and the doors close (the vehicles drive off); the pushback comes half a minute later
+	if (DoorsClosedSeconds.Y > 0.f && !BoardingDone.Contains(Callsign))
+	{
+		BoardingDone.Add(Callsign);
+		const FATCDestination To = Aircraft->GetDestination();
+		UE_LOG(LogATC, Display, TEXT("%s boarding completed to %s, doors closing"), *Callsign.ToString(), *To.City);
+		Traffic->BroadcastAircraftEvent(Aircraft, TAG_ATC_Event_Pushback_State, TEXT("DoorsClosing"));
+		FTimerHandle DoorsHandle;
+		GetWorldTimerManager().SetTimer(DoorsHandle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign]() { Depart(Callsign); }),
+			Random.FRandRange(float(DoorsClosedSeconds.X), FMath::Max(float(DoorsClosedSeconds.Y), float(DoorsClosedSeconds.X))), false);
+		return;
+	}
 	// No pushback into passing traffic: anything moving within 40 m of the pushback path waits the approval
 	bool bPathClear = true;
 	const ATaxiRoute* Push = Aircraft->Identity->Stand ? Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption) : nullptr;
@@ -612,6 +729,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 	else if (EventTag == TAG_ATC_Event_Pushback_Completed && Gate)
 	{
 		GateOf.Remove(Callsign);
+		BoardingDone.Remove(Callsign);
 	}
 	// Waiting at a stop bar: the simulated colleague clears it after a moment
 	else if (EventTag == TAG_ATC_Event_Taxi_StopReached && bAutoClearances && Detail.Contains(TEXT("waiting for clearance")))
@@ -650,10 +768,17 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 	Designators.RemoveFromStart(TEXT("Runway crossing "));
 	TArray<FString> Runways;
 	Designators.ParseIntoArray(Runways, TEXT("/"));
+	const bool bDeparture = StopName.StartsWith(TEXT("Holding point"));
+	const EWakeCategory Wake = Aircraft->AircraftType ? Aircraft->AircraftType->WakeCategory : EWakeCategory::Medium;
 	float FreeAt = 0.f;
 	for (const FString& Runway : Runways)
 	{
 		FreeAt = FMath::Max(FreeAt, RunwayFreeAt.FindRef(Runway));
+		// The wake of the departure before it
+		if (const FLastDeparture* Last = bDeparture ? LastDepartures.Find(Runway) : nullptr)
+		{
+			FreeAt = FMath::Max(FreeAt, Last->Time + WakeDepartureSeconds(Last->Wake, Wake, DepartureIntervalSeconds));
+		}
 	}
 	if (FreeAt > Now())
 	{
@@ -662,10 +787,15 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 			FreeAt - Now() + 1.f, false);
 		return;
 	}
-	const bool bDeparture = StopName.StartsWith(TEXT("Holding point"));
 	for (const FString& Runway : Runways)
 	{
 		RunwayFreeAt.Add(Runway, Now() + (bDeparture ? DepartureIntervalSeconds : 45.f));
+		if (bDeparture)
+		{
+			FLastDeparture& Last = LastDepartures.FindOrAdd(Runway);
+			Last.Time = Now();
+			Last.Wake = Wake;
+		}
 	}
 	Traffic->SendCommand(Callsign, TAG_ATC_Cmd_Continue, FGameplayTag());
 }

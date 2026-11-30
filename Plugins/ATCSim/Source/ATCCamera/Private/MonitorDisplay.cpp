@@ -33,6 +33,9 @@ namespace
 	constexpr float ButtonIdle = 0.16f;
 	constexpr float ButtonHover = 0.5f;
 	constexpr float ButtonPressed = 0.9f;
+
+	// A screen that goes round: the next camera renders this long before it comes on screen (and turns back to its first preset)
+	constexpr float CycleWarmUpSeconds = 1.5f;
 }
 
 AMonitorDisplay::AMonitorDisplay()
@@ -283,6 +286,7 @@ void AMonitorDisplay::PressButton(int32 Index)
 		SourceCamera->PTZ->NextPreset(Index == 2 ? -1 : 1);
 		Cameras->SelectCamera(SourceCamera);
 	}
+	HoldCycle();
 	RefreshLabel();
 	UE_LOG(LogATC, Display, TEXT("%s: %s, now %s"), *GetName(), ButtonTexts[Index], SourceCamera ? *SourceCamera->CameraId.ToString() : TEXT("no camera"));
 
@@ -343,6 +347,7 @@ void AMonitorDisplay::BeginPlay()
 		Cameras->RegisterMonitor(this);
 	}
 	GetWorldTimerManager().SetTimer(LabelTimer, this, &AMonitorDisplay::RefreshLabel, 1.f, true);
+	StartCycle(CycleSeconds);
 }
 
 void AMonitorDisplay::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -375,6 +380,68 @@ void AMonitorDisplay::SetSourceCamera(AGMICamera* NewCamera)
 	RefreshLabel();
 }
 
+void AMonitorDisplay::StartCycle(float Seconds)
+{
+	if (CycleCameras.Num() > 1 && CycleSeconds > 0.f)
+	{
+		GetWorldTimerManager().SetTimer(CycleTimer, this, &AMonitorDisplay::PrepareNext, FMath::Max(Seconds - CycleWarmUpSeconds, 0.1f), false);
+	}
+}
+
+void AMonitorDisplay::PrepareNext()
+{
+	bCycleHeld = false;
+	const UGMICameraSubsystem* Cameras = GetWorld()->GetSubsystem<UGMICameraSubsystem>();
+	const int32 Current = CycleCameras.IndexOfByKey(SourceCamera);
+	for (int32 Step = 1; Step <= CycleCameras.Num() && !NextCamera; ++Step)
+	{
+		AGMICamera* Camera = CycleCameras[(Current + Step) % CycleCameras.Num()];
+		if (Camera && Camera != SourceCamera && Cameras && !Cameras->IsOnAnotherScreen(Camera, this))
+		{
+			NextCamera = Camera;
+		}
+	}
+	if (NextCamera)
+	{
+		NextCamera->AddViewer(Screen);
+		// Left somewhere else by the joystick: the whole bay again
+		UPTZControllerComponent* PTZ = NextCamera->PTZ;
+		if (PTZ->Presets.Num() > 0 && PTZ->GetCurrentPreset() != PTZ->Presets[0].Tag)
+		{
+			PTZ->GoToPresetIndex(0);
+		}
+	}
+	GetWorldTimerManager().SetTimer(CycleTimer, this, &AMonitorDisplay::ShowNext, CycleWarmUpSeconds, false);
+}
+
+void AMonitorDisplay::ShowNext()
+{
+	if (AGMICamera* Next = NextCamera)
+	{
+		NextCamera = nullptr;
+		UGMICameraSubsystem* Cameras = GetWorld()->GetSubsystem<UGMICameraSubsystem>();
+		const bool bOperated = Cameras && SourceCamera && Cameras->GetSelectedCamera() == SourceCamera;
+		SetSourceCamera(Next);
+		if (bOperated)
+		{
+			// The joystick stays with this screen
+			Cameras->SelectCamera(Next);
+		}
+	}
+	StartCycle(CycleSeconds);
+}
+
+void AMonitorDisplay::HoldCycle()
+{
+	if (NextCamera && NextCamera != SourceCamera)
+	{
+		NextCamera->RemoveViewer(Screen);
+	}
+	NextCamera = nullptr;
+	bCycleHeld = CycleCameras.Num() > 1;
+	StartCycle(CycleHoldSeconds);
+}
+
 void AMonitorDisplay::RefreshLabel()
 {
 	const UWorld* World = GetWorld();
@@ -394,6 +461,10 @@ void AMonitorDisplay::RefreshLabel()
 			Text += TEXT("  ") + Name;
 		}
 		Second += FString::Printf(TEXT("%s%.0f mm"), Second.IsEmpty() ? TEXT("") : TEXT("  "), SourceCamera->PTZ->FocalLengthMm);
+	}
+	if (CycleCameras.Num() > 1 && CycleSeconds > 0.f && !bCycleHeld)
+	{
+		Text += TEXT("  AUTO");   // goes round by itself
 	}
 	if (!Second.IsEmpty())
 	{

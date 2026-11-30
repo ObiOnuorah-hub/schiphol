@@ -28,5 +28,6 @@ bool UATCSimClockSubsystem::DoesSupportWorldType(const EWorldType::Type WorldTyp
 void UATCSimClockSubsystem::SetSimTimeUTC(FDateTime NewTimeUTC)
 {
 	SimTimeUTC = NewTimeUTC;
+	bWasSet = true;
 	OnSimTimeSet.Broadcast(SimTimeUTC);
 }

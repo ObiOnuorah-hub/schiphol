@@ -32,6 +32,8 @@
 #include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
 #include "TrafficMixData.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "Algo/Reverse.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SplineComponent.h"
@@ -575,7 +577,7 @@ bool FATCSpawnTrafficTest::RunTest(const FString& Parameters)
 		{
 			bLeaderRemoved = true;
 		}
-		if (Leader && Follower)
+		if (Leader && Follower && !Leader->IsTakingOff())
 		{
 			FVector LeaderTail, LeaderNose, FollowerTail, FollowerNose;
 			float HalfSpan = 0.f;
@@ -1329,6 +1331,169 @@ bool FATCMonitorButtonsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the leftmost key is <CAM"), Monitor->ButtonAt(Monitor->GetButtonLocation(0) + FVector(100.f, 0.f, 0.f), FVector(-1.f, 0.f, 0.f), Distance), 0);
 	Monitor->SetFocused(false);
 	TestTrue(TEXT("not pointed at: small in the label strip again"), Monitor->GetButtonLocation(1).Z < Monitor->GetPictureCenter().Z - Picture.Y * 0.5f);
+	ATCTest::DestroyPlayWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCCargoGateTest, "ATCSim.Aircraft.CargoGates", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** Two wide-body stands far apart, the first on the cargo platform: freighters only stand there, passenger aircraft only on the other. */
+bool FATCCargoGateTest::RunTest(const FString& Parameters)
+{
+	UAircraftTypeData* Freighter = NewObject<UAircraftTypeData>();
+	Freighter->ICAOType = TEXT("B744");
+	UAircraftTypeData* Passenger = NewObject<UAircraftTypeData>();
+	Passenger->ICAOType = TEXT("B789");
+	UTrafficMixData* Mix = NewObject<UTrafficMixData>();
+	Mix->AircraftClass = AATCAircraft::StaticClass();
+	for (UAircraftTypeData* Type : { Freighter, Passenger })
+	{
+		Type->AerodromeCode = EAerodromeCode::E;
+		FTrafficMixEntry& Entry = Mix->Entries.AddDefaulted_GetRef();
+		Entry.Type = Type;
+		Entry.Airlines = { TEXT("KLM") };
+	}
+	TestTrue(TEXT("the 747-400F is a freighter"), Freighter->IsFreighter());
+	TestFalse(TEXT("the 787-9 is not"), Passenger->IsFreighter());
+
+	// Once with almost only freighters in the mix, once with almost none: the stand decides, not the mix
+	for (const float FreighterWeight : { 1000.f, 0.001f })
+	{
+		Mix->Entries[0].Weight = FreighterWeight;
+		UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimCargoWorld"));
+		ATaxiRoute* Taxi = ATCTest::MakeRoute(World, { FVector(-6000, 0, 0), FVector(-6000, 50000, 0) });
+		Taxi->RouteTag = FGameplayTag::RequestGameplayTag(TEXT("Route.Showcase.S1.Runway"));
+		ATrafficDirector* Director = World->SpawnActor<ATrafficDirector>();
+		Director->TrafficMix = Mix;
+		Director->CargoStands = { TEXT("Stand.Showcase.S1") };
+		Director->InitialOccupancy = 1.f;
+		Director->bDeparturesAtStart = false;
+		Director->ArrivalsPerHour = 0.f;
+		TArray<AStand*> Stands;
+		for (const TCHAR* StandTag : { TEXT("Stand.Showcase.S1"), TEXT("Stand.Showcase.S2") })
+		{
+			AStand* Stand = World->SpawnActor<AStand>(FVector(0.0, Stands.Num() * 20000.0, 0.0), FRotator::ZeroRotator);
+			Stand->StandTag = FGameplayTag::RequestGameplayTag(StandTag);
+			Stands.Add(Stand);
+			FTrafficGate& Gate = Director->Gates.AddDefaulted_GetRef();
+			Gate.Stand = Stand->StandTag;
+			Gate.DepartureRoute = Taxi->RouteTag;
+			Gate.bWideBody = true;
+		}
+		Director->StartTraffic();
+		const AATCAircraft* AtCargo = Cast<AATCAircraft>(Stands[0]->GetOccupant());
+		const AATCAircraft* AtGate = Cast<AATCAircraft>(Stands[1]->GetOccupant());
+		TestTrue(TEXT("a freighter on the cargo stand"), AtCargo && AtCargo->AircraftType == Freighter);
+		TestTrue(TEXT("a passenger aircraft at the gate"), AtGate && AtGate->AircraftType == Passenger);
+		Director->StopTraffic();
+		ATCTest::DestroyPlayWorld(World);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCLiveryTest, "ATCSim.Aircraft.Liveries", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** A special livery is on one in so many flights of the airline, the others have the normal one; an airline without a livery gets none. */
+bool FATCLiveryTest::RunTest(const FString& Parameters)
+{
+	UAircraftTypeData* Type = NewObject<UAircraftTypeData>();
+	Type->Liveries.SetNum(2);
+	Type->Liveries[0].Airline = TEXT("KLM");
+	Type->Liveries[0].OneIn = 4;
+	Type->Liveries[1].Airline = TEXT("KLM");
+	TestTrue(TEXT("KLM644 has the special livery"), Type->FindLivery(TEXT("KLM644")) == &Type->Liveries[0]);
+	TestTrue(TEXT("KLM643 has the normal one"), Type->FindLivery(TEXT("KLM643")) == &Type->Liveries[1]);
+	TestTrue(TEXT("Delta has none"), Type->FindLivery(TEXT("DAL644")) == nullptr);
+
+	// Every airline of the Schiphol traffic has a model that is really there
+	if (const UTrafficMixData* Mix = LoadObject<UTrafficMixData>(nullptr, TEXT("/Game/Airports/EHAM/Data/DA_TrafficMix_EHAM.DA_TrafficMix_EHAM")))
+	{
+		for (const FTrafficMixEntry& Entry : Mix->Entries)
+		{
+			const UAircraftTypeData* EntryType = Entry.Type.LoadSynchronous();
+			if (!TestNotNull(TEXT("aircraft type of the traffic mix"), EntryType))
+			{
+				continue;
+			}
+			for (const FString& Airline : Entry.Airlines)
+			{
+				const FAircraftLivery* Livery = EntryType->FindLivery(FName(*(Airline + TEXT("643"))));
+				const UStaticMesh* Mesh = Livery ? Livery->Mesh.LoadSynchronous() : EntryType->Mesh.LoadSynchronous();
+				TestNotNull(*FString::Printf(TEXT("model of %s %s"), *Airline, *EntryType->GetName()), Mesh);
+				if (Livery && !Livery->Paint.IsNull())
+				{
+					TestNotNull(*FString::Printf(TEXT("paint of %s %s"), *Airline, *EntryType->GetName()), Livery->Paint.LoadSynchronous());
+					TestTrue(*FString::Printf(TEXT("%s has a PAINT slot"), *GetNameSafe(Mesh)), Mesh && Mesh->GetMaterialIndex(TEXT("PAINT")) != INDEX_NONE);
+				}
+			}
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCScreenCycleTest, "ATCSim.Camera.ScreenCycle", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * Screens that go round the bays: every 20 s each shows the next camera that is on no other screen, back at its first
+ * preset. A camera the viewer chooses stays for 60 s, then the screen goes round again.
+ */
+bool FATCScreenCycleTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimCycleWorld"));
+	TArray<TObjectPtr<AGMICamera>> Bays;
+	for (const TCHAR* Id : { TEXT("GMI-A"), TEXT("GMI-B"), TEXT("GMI-C"), TEXT("GMI-D") })
+	{
+		FCameraPreset Whole;
+		Whole.PanDeg = 0.f;
+		FCameraPreset Left;
+		Left.PanDeg = -20.f;
+		AGMICamera* Camera = World->SpawnActorDeferred<AGMICamera>(AGMICamera::StaticClass(), FTransform::Identity);
+		Camera->CameraId = Id;
+		Camera->PTZ->Presets = { Whole, Left };
+		Camera->FinishSpawning(FTransform::Identity);
+		Bays.Add(Camera);
+	}
+	TArray<AMonitorDisplay*> Screens;
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		AMonitorDisplay* Screen = World->SpawnActorDeferred<AMonitorDisplay>(AMonitorDisplay::StaticClass(), FTransform::Identity);
+		Screen->SourceCamera = Bays[Index];
+		Screen->CycleCameras = Bays;
+		Screen->FinishSpawning(FTransform::Identity);
+		Screens.Add(Screen);
+	}
+	auto AllDifferent = [&Screens]()
+	{
+		return Screens[0]->SourceCamera != Screens[1]->SourceCamera && Screens[0]->SourceCamera != Screens[2]->SourceCamera && Screens[1]->SourceCamera != Screens[2]->SourceCamera;
+	};
+
+	ATCTest::Advance(World, 19.f);
+	TestTrue(TEXT("19 s: still the first bay"), Screens[0]->SourceCamera == Bays[0]);
+	ATCTest::Advance(World, 2.f);
+	TestTrue(TEXT("20 s: the bay that was on no screen"), Screens[0]->SourceCamera == Bays[3]);
+	TestTrue(TEXT("the second screen moved on too"), Screens[1]->SourceCamera != Bays[1]);
+	TestTrue(TEXT("the third screen moved on too"), Screens[2]->SourceCamera != Bays[2]);
+	TestTrue(TEXT("every screen another bay"), AllDifferent());
+	ATCTest::Advance(World, 21.f);   // the steps of 0.25 s make each round a little longer
+	TestTrue(TEXT("20 s later the next one"), Screens[0]->SourceCamera != Bays[3]);
+	TestTrue(TEXT("again every screen another bay"), AllDifferent());
+
+	// The viewer picks a camera and turns it: it stays, then the round goes on and that camera comes back at its first preset
+	Screens[0]->PressButton(1);
+	Screens[0]->PressButton(3);
+	AGMICamera* Chosen = Screens[0]->SourceCamera;
+	ATCTest::Advance(World, 55.f);
+	TestTrue(TEXT("the chosen camera stays"), Screens[0]->SourceCamera == Chosen);
+	TestEqual(TEXT("where the viewer turned it"), Chosen->PTZ->PanDeg, -20.f, 0.5f);
+	ATCTest::Advance(World, 10.f);
+	TestTrue(TEXT("after a minute the screen goes round again"), Screens[0]->SourceCamera != Chosen);
+
+	// A screen without a list stays on its camera
+	AMonitorDisplay* Fixed = World->SpawnActorDeferred<AMonitorDisplay>(AMonitorDisplay::StaticClass(), FTransform::Identity);
+	Fixed->SourceCamera = Bays[0];
+	Fixed->FinishSpawning(FTransform::Identity);
+	ATCTest::Advance(World, 45.f);
+	TestTrue(TEXT("no list: no switching"), Fixed->SourceCamera == Bays[0]);
 	ATCTest::DestroyPlayWorld(World);
 	return true;
 }

@@ -47,6 +47,17 @@ float UPushbackControllerComponent::GetPushSpeedCms() const
 	return AircraftType ? AircraftType->GetPushbackSpeedCms() : 3.f * ATCUnits::KnotsToCms;
 }
 
+float UPushbackControllerComponent::GetPushSeconds() const
+{
+	return PushStartedAt >= 0.f && GetWorld() ? GetWorld()->GetTimeSeconds() - PushStartedAt : 0.f;
+}
+
+float UPushbackControllerComponent::CrewTime(float Seconds) const
+{
+	const EWakeCategory Wake = AircraftType ? AircraftType->WakeCategory : EWakeCategory::Medium;
+	return FMath::Max(Seconds * (Wake == EWakeCategory::Super ? 1.6f : Wake == EWakeCategory::Heavy ? 1.3f : 1.f) * FMath::FRandRange(0.85f, 1.2f), 0.01f);
+}
+
 void UPushbackControllerComponent::SetState(EPushbackState NewState)
 {
 	if (NewState != State)
@@ -123,7 +134,7 @@ void UPushbackControllerComponent::StartTugConnect()
 		}
 	}
 
-	GetWorld()->GetTimerManager().SetTimer(Timer, this, &UPushbackControllerComponent::StartPushing, FMath::Max(TugConnectTime, 0.01f));
+	GetWorld()->GetTimerManager().SetTimer(Timer, this, &UPushbackControllerComponent::StartPushing, CrewTime(TugConnectTime));
 }
 
 void UPushbackControllerComponent::StartPushing()
@@ -178,7 +189,10 @@ void UPushbackControllerComponent::StartPushing()
 	}
 	WaitingFor = nullptr;
 	Movement->SetPath(Route->Spline, ETravelDirection::Forward, false, StartDistance);
+	// A tug gets two hundred tonnes going slowly
+	Movement->AccelerationCms2 = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy ? 12.f : 20.f;
 	Movement->SetTargetSpeed(GetPushSpeedCms());
+	PushStartedAt = GetWorld()->GetTimeSeconds();
 	SetState(EPushbackState::Pushing);
 
 	if (AStand* FromStand = Stand.Get())
@@ -196,7 +210,8 @@ void UPushbackControllerComponent::TickComponent(float DeltaTime, ELevelTick Tic
 		return;
 	}
 
-	const float Decel = AircraftType ? AircraftType->GetDecelerationCms2() * 0.5f : 50.f;  // gentle with a tug
+	const float Decel = AircraftType ? AircraftType->GetDecelerationCms2() * 0.25f : 25.f;  // gentle with a tug
+	Movement->bUrgent = false;
 	const float Remaining = Movement->GetRemainingDistance();
 	float Target = FMath::Min(GetPushSpeedCms(), FMath::Sqrt(2.f * Decel * Remaining));
 	Target = FMath::Max(Target, FMath::Min(15.f, Remaining / FMath::Max(DeltaTime, 0.001f)));
@@ -217,7 +232,7 @@ void UPushbackControllerComponent::HandlePathEnd()
 
 	Movement->StopImmediately();
 	SetState(EPushbackState::TugDisconnecting);
-	GetWorld()->GetTimerManager().SetTimer(Timer, this, &UPushbackControllerComponent::Finish, FMath::Max(TugDisconnectTime, 0.01f));
+	GetWorld()->GetTimerManager().SetTimer(Timer, this, &UPushbackControllerComponent::Finish, CrewTime(TugDisconnectTime));
 }
 
 void UPushbackControllerComponent::Finish()
@@ -227,13 +242,21 @@ void UPushbackControllerComponent::Finish()
 		Tug->Destroy();
 		Tug = nullptr;
 	}
+	PushStartedAt = -1.f;
+	Movement->ApplyAircraftType(AircraftType);
 	SetState(EPushbackState::Completed);
 
+	// The flight deck runs its after-start checklist and asks for taxi; then it rolls
 	if (ActiveRequest.bAutoTaxi && ActiveRequest.TaxiRouteAfter)
 	{
-		if (UTaxiControllerComponent* Taxi = GetOwner()->FindComponentByClass<UTaxiControllerComponent>())
+		GetWorld()->GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this]()
 		{
-			Taxi->StartTaxi(ActiveRequest.TaxiRouteAfter);
-		}
+			UTaxiControllerComponent* Taxi = GetOwner() ? GetOwner()->FindComponentByClass<UTaxiControllerComponent>() : nullptr;
+			// (Arrived: the taxi-in of its arrival; not when it is on its way already, sent by a controller)
+			if (Taxi && State == EPushbackState::Completed && (Taxi->GetState() == ETaxiState::Idle || Taxi->GetState() == ETaxiState::Arrived) && ActiveRequest.TaxiRouteAfter)
+			{
+				Taxi->StartTaxi(ActiveRequest.TaxiRouteAfter);
+			}
+		}), FMath::Max(FMath::FRandRange(float(TaxiClearanceSeconds.X), float(TaxiClearanceSeconds.Y)), 0.01f), false);
 	}
 }

@@ -139,6 +139,9 @@ public:
 	/** The nearest screen a ray points at within reach (4 m), and the button on it under the ray (INDEX_NONE = none). */
 	AMonitorDisplay* MonitorAt(const FVector& Origin, const FVector& Direction, float& OutDistance, int32& OutButton) const;
 
+	/** Another screen than this one shows the camera (AMonitorDisplay::Shows). */
+	bool IsOnAnotherScreen(const AGMICamera* Camera, const AMonitorDisplay* Screen) const;
+
 	/** Presses what Hand points at (INDEX_NONE: what any pointer points at). */
 	void Press(int32 Hand);
 
@@ -168,7 +171,7 @@ private:
 	bool GetView(FVector& OutLocation, FVector& OutForward) const;
 	/** The camera of the screen the view points at, if any. */
 	AGMICamera* CameraInView() const;
-	/** The camera an input is for: the screen looked at, else the selected one. */
+	/** The camera an input is for: the screen looked at, else the selected one. Its screens stay on it (HoldCycle). */
 	AGMICamera* OperatedCamera();
 
 	void OnPan(const FInputActionValue& Value);

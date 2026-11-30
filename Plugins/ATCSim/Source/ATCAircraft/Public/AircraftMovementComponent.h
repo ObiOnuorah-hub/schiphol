@@ -21,8 +21,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnPathEndReached);
 /**
  * The only component that moves the aircraft. It follows a spline at a target speed and knows nothing about
  * stops or turns: the taxi and pushback controllers decide which spline and which speed.
- * The actor origin is the main gear, exactly on the spline; the nose gear is kept on the spline one wheelbase
- * further. Nothing moves an aircraft off its line: other traffic only changes its speed.
+ * The actor origin is the main gear, exactly on the spline, and the aircraft turns about it: the nose points at a place
+ * on the line a little ahead of the main gear (SteerPointShare) and swings wide in a turn, as a real one does. Speed
+ * and heading have inertia (AircraftTypeData::Handling). Nothing moves an aircraft off its line: other traffic only
+ * changes its speed.
  */
 UCLASS(ClassGroup = (ATC), meta = (BlueprintSpawnableComponent))
 class ATCAIRCRAFT_API UAircraftMovementComponent : public UActorComponent
@@ -46,7 +48,26 @@ public:
 
 	/** Speed and target speed to zero at once (end of a stop, emergency). */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Movement")
-	void StopImmediately() { Speed = 0.f; TargetSpeed = 0.f; }
+	void StopImmediately() { Speed = 0.f; TargetSpeed = 0.f; Accel = 0.f; }
+
+	/** Rolling on from something that moved the aircraft itself (the landing): its speed and braking, without a jerk. */
+	void TakeOver(float SpeedCms, float AccelCms2) { Speed = SpeedCms; Accel = AccelCms2; MovedInFrame = GFrameCounter; }
+
+	/** Speed change now, cm/s2 (braking negative). */
+	UFUNCTION(BlueprintPure, Category = "ATC|Movement")
+	float GetAccel() const { return Accel; }
+
+	/**
+	 * The heading of an aircraft with its main gear at Distance on the spline: towards the point SteerPointShare of the
+	 * wheelbase further (nose first), or with the nose gear on the line a wheelbase back (a pushback).
+	 */
+	static FVector HeadingOn(const USplineComponent* Spline, float Distance, float WheelbaseCm, bool bNoseAhead, bool bNoseAlongTravel);
+
+	/** Share of the wheelbase between the main gear and the point on the line the nose steers for. */
+	static constexpr float SteerPointShare = 0.16f;
+
+	/** Point on the line; past its ends straight on. */
+	static FVector PointOn(const USplineComponent* Spline, float AtDistance);
 
 	/** Distance left to the end of the spline in the travel direction. */
 	UFUNCTION(BlueprintPure, Category = "ATC|Movement")
@@ -93,30 +114,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Movement")
 	float WheelbaseCm = 1500.f;
 
-	/** How fast the nose follows the spline. 0 = exact. */
+	/** How long the nose takes to follow the steering (s): heavy aircraft are slower. 0 = exact. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Movement")
-	float RotationSmoothing = 6.f;
+	float SteeringSeconds = 0.45f;
 
-	/**
-	 * Taxiing nose first, how far the pilot lets the nose swing wide in a really tight turn so the main gear stays on the
-	 * line (a bus through a corner): 0 = both gears on the line (the body cuts the corner), 1 = heading along the line at
-	 * the main gear (the nose gear runs outside by about wheelbase^2 / 2R). Only below a 60 m radius, fully from 25 m; not
-	 * in a pushback.
-	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Movement", meta = (ClampMin = "0", ClampMax = "1"))
-	float OversteerShare = 0.55f;
+	/** How quickly power and brakes come in (cm/s3). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Movement")
+	float JerkCms3 = 50.f;
+
+	/** Straight on past the end of the spline by this much before the path ends (onto a stand, see GetParkingShiftCm). */
+	float EndExtraCm = 0.f;
+
+	/** Braking for something close by: the brakes come in at once (the taxi controller sets it). */
+	bool bUrgent = false;
 
 	/** Fired once when the end (Forward) or start (Reverse) of the spline is reached. */
 	UPROPERTY(BlueprintAssignable, Category = "ATC|Movement")
 	FOnPathEndReached OnPathEndReached;
 
 private:
+	void UpdateSpeed(float DeltaTime);
 	void UpdateTransform(float DeltaTime, bool bSnap);
-	FVector GetPointAt(float AtDistance) const;
 
-	FQuat CurrentRotation = FQuat::Identity;
-	/** Body roll on the gear in a turn (outwards, about a degree at a tenth of g) and the yaw it was worked out from. */
+	float Accel = 0.f;
+	/** Something else moved the aircraft in this frame already (TakeOver): not a second time. */
+	uint64 MovedInFrame = 0;
+	float YawDeg = 0.f;
+	float YawRateDeg = 0.f;
+	float PitchDeg = 0.f;
+	/** Nose dip on the nose gear while braking, and how fast it changes: a small nod when the aircraft stops. */
+	float DipDeg = 0.f;
+	float DipRateDeg = 0.f;
+	/** Body roll on the gear in a turn (outwards): small, the wheels of the model do not move in their struts. */
 	float LeanDeg = 0.f;
-	float LastYawDeg = 0.f;
+	/** Where the aircraft was beside the line when the path began (a landing onto its exit): goes away over BlendLengthCm. */
+	FVector BlendOffset = FVector::ZeroVector;
+	float BlendLeftCm = 0.f;
+	float BlendLengthCm = 1.f;
 	bool bEndReported = false;
 };

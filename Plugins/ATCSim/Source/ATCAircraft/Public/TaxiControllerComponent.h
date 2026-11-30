@@ -99,6 +99,12 @@ public:
 	/** Allowed speed in a turn: v = sqrt(a / curvature). */
 	static float CurveSpeed(float CurvatureInvCm, float MaxLateralAccelCms2);
 
+	/**
+	 * How hard a crew takes a turn of this radius, as a share of the type's MaxLateralAccel (that of a 100 m turn): less in
+	 * a tight one (25 m: 3 to 5 kt), more in a wide curve such as a rapid exit.
+	 */
+	static float LateralShare(float RadiusCm);
+
 	/** Lowest allowed speed within braking distance ahead, so the aircraft slows down before a turn, not in it. */
 	float GetCurveSpeedLimit(float AtDistance, float CurrentSpeed) const;
 
@@ -119,6 +125,20 @@ public:
 	/** Continue on its own after HoldTime at stops that need no clearance. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Taxi")
 	bool bAutoContinue = true;
+
+	/** The crew's straight taxi speed and speed in turns against the usual (FATCPilot). */
+	float PilotTaxi = 1.f;
+	float PilotTurn = 1.f;
+
+	/** The last metres onto a stand: slower and slower, like an aircraft that follows its docking guidance (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Taxi")
+	float DockingLengthCm = 4500.f;
+
+	/** Past the holding point of a departure route: lining up, or lined up on the runway. */
+	bool IsPastHoldingPoint() const;
+
+	/** Crossing a runway now (its stop bar behind it, not yet 250 m further). */
+	bool IsCrossingRunway() const;
 
 	/** Step for measuring turns ahead (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Taxi")
@@ -171,6 +191,9 @@ private:
 	float GetMaxSpeedCms() const;
 	float GetDecelerationCms2() const;
 	float GetLateralAccelCms2() const;
+
+	/** Braking it plans with: a little under what it can do, so it never needs a hard stop. */
+	float GetPlannedDecelCms2() const;
 
 	/**
 	 * Speed that still stops the nose the separation distance short of the aircraft ahead, and before the end of the

@@ -75,6 +75,14 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "ATC|Traffic")
 	FOnAircraftEvent OnAircraftEvent;
 
+	/** Yaw of true north in this map (the airport's NorthOffsetDeg), for the directions of the departures. Unset: not known. */
+	TOptional<float> NorthYawDeg;
+
+	/** The weather's surface wind (from, true) and whether the runways are wet, for the landings (UGroundServiceSubsystem keeps it up to date). */
+	float WindSpeedKt = 0.f;
+	float WindFromDeg = 240.f;
+	bool bWetRunway = false;
+
 private:
 	TArray<TWeakObjectPtr<AActor>> Aircraft;
 	TArray<TWeakObjectPtr<AStand>> Stands;

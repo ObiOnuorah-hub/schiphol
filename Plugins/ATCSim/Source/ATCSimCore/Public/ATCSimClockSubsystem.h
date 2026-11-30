@@ -28,6 +28,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Clock")
 	FDateTime GetSimTimeUTC() const { return SimTimeUTC; }
 
+	/** A scenario or ATC.Time has set the clock; otherwise it just shows the real time. */
+	UFUNCTION(BlueprintPure, Category = "ATC|Clock")
+	bool WasSet() const { return bWasSet; }
+
 	/** 1 = real time, 60 = one simulated minute per second. Only the clock runs faster, traffic does not. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Clock")
 	void SetTimeScale(float NewTimeScale) { TimeScale = FMath::Max(NewTimeScale, 0.f); }
@@ -49,4 +53,5 @@ private:
 	FDateTime SimTimeUTC;
 	float TimeScale = 1.f;
 	bool bPaused = false;
+	bool bWasSet = false;
 };

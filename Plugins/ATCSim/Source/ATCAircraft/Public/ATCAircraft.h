@@ -3,10 +3,12 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "AircraftCommands.h"
+#include "ATCFlightPlan.h"
 #include "TaxiControllerComponent.h"
 #include "ATCAircraft.generated.h"
 
 class UAircraftIdentityComponent;
+class UAircraftLightsComponent;
 class UAircraftMovementComponent;
 class UAircraftTypeData;
 class UATCSoundComponent;
@@ -105,6 +107,16 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "ATC|Aircraft")
 	TObjectPtr<UATCSoundComponent> EngineSound;
 
+	/** Navigation lights, beacons, strobes, landing and taxi lights. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "ATC|Aircraft")
+	TObjectPtr<UAircraftLightsComponent> AircraftLights;
+
+	/** How this crew flies, from the callsign. */
+	const FATCPilot& GetPilot() const { return Pilot; }
+
+	/** Where this flight goes, from the callsign. */
+	FATCDestination GetDestination() const;
+
 	/** Engine power for the sound now: 0 off, 0.3 idle, 1 takeoff. */
 	float GetEngineThrust() const;
 
@@ -157,6 +169,13 @@ private:
 	void Report(const FGameplayTag& EventTag, const FString& Detail);
 	/** Sets the engine sound to GetEngineThrust (on every event and at touchdown). */
 	void UpdateEngineSound();
+	void UpdateEngineNow();
+	/** Switches the lights for what it is doing now (once a second and on every event). */
+	void UpdateLights();
+	FTimerHandle LightsTimer;
+	float ArrivedAt = -1.f;
+
+	FATCPilot Pilot;
 
 	UFUNCTION()
 	void HandleTaxiState(ETaxiState OldState, ETaxiState NewState);
@@ -251,10 +270,25 @@ private:
 	float FinalSeconds = 0.f;
 	/** Takeoff roll and climb-out along the runway centre line (from the route's lineup straight), not the nose direction. */
 	bool bTakeoffOnLine = false;
-	/** Takeoff roll acceleration (cm/s2): by wake category and a little per flight (weight). */
+	/** Takeoff roll acceleration (cm/s2), from the type's roll length and this flight's weight. */
 	float TakeoffAccelCms2 = 200.f;
-	/** After takeoff: the turn still to fly (degrees, + right) once above 150 m, as its departure route (SID) asks. */
-	float DepartureTurnLeftDeg = 0.f;
+	/** Rotation and climb of this flight: the attitude it rotates to, how fast, and the angle it climbs out at. */
+	float RotateGoalDeg = 11.f;
+	float RotateRateDeg = 2.5f;
+	float ClimbGoalDeg = 7.f;
+	float RollRateMaxDeg = 5.f;
+	float GroundEffect = 0.3f;
+	/** Rates now: attitude, flight path and roll change with inertia, never at once. */
+	float PitchRateDeg = 0.f;
+	float PathRateDeg = 0.f;
+	float RollRateDeg = 0.f;
+	/** Its departure (FATCFlightPlan): the leg it is on, the turn still to fly (+ right) and the way flown since lift-off. */
+	FATCDeparture Departure;
+	int32 DepartureLeg = 0;
+	bool bInLeg = false;
+	float LegTurnLeftDeg = 0.f;
+	float FlownCm = 0.f;
+	float HoldYawDeg = 0.f;
 	FVector TakeoffLineStart = FVector::ZeroVector;
 	FVector TakeoffLineDir = FVector::ForwardVector;
 	float WanderLateralCm = 0.f;
@@ -297,6 +331,9 @@ private:
 	float NoseHoldSeconds = 1.5f;
 	float NoseDownRate = 1.5f;
 	float ThumpCm = 8.f;
+	/** The nose on its way down (degrees a second) and the braking now (cm/s2): both come in gradually. */
+	float NoseRateDeg = 0.f;
+	float BrakeCms2 = 0.f;
 
 	/**
 	 * A sidestep in the air, measured back from the touchdown point: straight on the landing runway's final (BackStraight),

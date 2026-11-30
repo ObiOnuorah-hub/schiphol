@@ -64,12 +64,12 @@ float UTaxiControllerComponent::GetEndDistance() const
 	{
 		return 0.f;
 	}
-	return EndDistance >= 0.f ? FMath::Min(EndDistance, Route->GetLength()) : Route->GetLength();
+	return EndDistance >= 0.f ? FMath::Min(EndDistance, Route->GetLength()) : Route->GetLength() + (Movement ? Movement->EndExtraCm : 0.f);
 }
 
 float UTaxiControllerComponent::GetMaxSpeedCms() const
 {
-	return AircraftType ? AircraftType->GetMaxTaxiSpeedCms() : 30.f * ATCUnits::KnotsToCms;
+	return (AircraftType ? AircraftType->GetMaxTaxiSpeedCms() : 25.f * ATCUnits::KnotsToCms) * PilotTaxi;
 }
 
 float UTaxiControllerComponent::GetDecelerationCms2() const
@@ -79,7 +79,41 @@ float UTaxiControllerComponent::GetDecelerationCms2() const
 
 float UTaxiControllerComponent::GetLateralAccelCms2() const
 {
-	return AircraftType ? AircraftType->GetMaxLateralAccelCms2() : 50.f;
+	return AircraftType ? AircraftType->GetMaxLateralAccelCms2() : 28.f;
+}
+
+float UTaxiControllerComponent::GetPlannedDecelCms2() const
+{
+	return 0.7f * GetDecelerationCms2();
+}
+
+bool UTaxiControllerComponent::IsPastHoldingPoint() const
+{
+	if (!Route || !PlannedRoute || !Route->RouteTag.ToString().Contains(TEXT(".Rwy")))
+	{
+		return false;
+	}
+	const TArray<FTaxiStop>& Stops = Route->GetAllStops();
+	for (int32 Index = NextStopIndex; Index < Stops.Num(); ++Index)
+	{
+		if (Stops[Index].bRequiresClearance)
+		{
+			return false;
+		}
+	}
+	return Stops.Num() > 0;
+}
+
+bool UTaxiControllerComponent::IsCrossingRunway() const
+{
+	const TArray<FTaxiStop>* Stops = Route ? &Route->GetAllStops() : nullptr;
+	if (!Stops || !Movement || !Stops->IsValidIndex(NextStopIndex - 1))
+	{
+		return false;
+	}
+	const FTaxiStop& Last = (*Stops)[NextStopIndex - 1];
+	return Last.bRequiresClearance && Last.Name.ToString().StartsWith(TEXT("Runway crossing")) && Movement->Distance - Last.Distance < 25000.f
+		&& (State == ETaxiState::Taxiing || State == ETaxiState::Braking);
 }
 
 bool UTaxiControllerComponent::CanTransition(ETaxiState From, ETaxiState To)
@@ -173,6 +207,8 @@ bool UTaxiControllerComponent::StartTaxiOnLane(ATaxiRoute* NewRoute, ATaxiRoute*
 	const float StartDistance = StartDistanceCm >= 0.f ? FMath::Min(StartDistanceCm, Route->GetLength())
 		: UAircraftMovementComponent::GetDistanceClosestTo(Route->Spline, GetOwner()->GetActorLocation());
 	Movement->SetPath(Route->Spline, ETravelDirection::Forward, true, StartDistance);
+	// Onto a stand: up to where its nose belongs
+	Movement->EndExtraCm = EndDistance < 0.f && AircraftType && Route->RouteTag.ToString().Contains(TEXT(".Arr")) ? AircraftType->GetParkingShiftCm() : 0.f;
 	TrafficAhead = nullptr;
 	CachedBlocker = nullptr;
 	CachedGap = BIG_NUMBER;
@@ -275,19 +311,43 @@ float UTaxiControllerComponent::CurveSpeed(float CurvatureInvCm, float MaxLatera
 	return CurvatureInvCm > KINDA_SMALL_NUMBER ? FMath::Sqrt(MaxLateralAccelCms2 / CurvatureInvCm) : BIG_NUMBER;
 }
 
+float UTaxiControllerComponent::LateralShare(float RadiusCm)
+{
+	// 25 m 0.62, 100 m 1, 300 m 1.9, from 550 m (a rapid exit) 2.8
+	const FVector2D Points[] = { FVector2D(2500.f, 0.62f), FVector2D(10000.f, 1.f), FVector2D(30000.f, 1.9f), FVector2D(55000.f, 2.8f) };
+	if (RadiusCm <= Points[0].X)
+	{
+		return Points[0].Y;
+	}
+	for (int32 Index = 1; Index < UE_ARRAY_COUNT(Points); ++Index)
+	{
+		if (RadiusCm < Points[Index].X)
+		{
+			return FMath::GetMappedRangeValueClamped(FVector2D(Points[Index - 1].X, Points[Index].X), FVector2D(Points[Index - 1].Y, Points[Index].Y), double(RadiusCm));
+		}
+	}
+	return Points[UE_ARRAY_COUNT(Points) - 1].Y;
+}
+
 float UTaxiControllerComponent::GetCurveSpeedLimit(float AtDistance, float CurrentSpeed) const
 {
-	const float Decel = GetDecelerationCms2();
+	const float Decel = GetPlannedDecelCms2();
+	// The bend over the aircraft's own length, not every kink in the line
+	const float Window = FMath::Max(SampleStepCm, 2500.f);
 	const float BrakeDistance = CurrentSpeed * CurrentSpeed / (2.f * Decel) + MinLookAheadCm;
 	const float Length = Route->GetLength();
 	float Limit = GetMaxSpeedCms();
 
-	for (float Ahead = 0.f; Ahead < BrakeDistance && AtDistance + Ahead < Length; Ahead += SampleStepCm)
+	// At fixed places on the route, so the limit changes smoothly as the aircraft comes closer
+	for (float Place = FMath::FloorToFloat(AtDistance / SampleStepCm) * SampleStepCm; Place < AtDistance + BrakeDistance && Place < Length; Place += SampleStepCm)
 	{
-		const FVector T0 = Route->GetDirectionAt(AtDistance + Ahead);
-		const FVector T1 = Route->GetDirectionAt(AtDistance + Ahead + SampleStepCm);
-		const float Curvature = FMath::Acos(FMath::Clamp(FVector::DotProduct(T0, T1), -1.f, 1.f)) / SampleStepCm;
-		const float TurnSpeed = CurveSpeed(Curvature, GetLateralAccelCms2());
+		const float Ahead = FMath::Max(Place - AtDistance, 0.f);
+		const FVector T0 = Route->GetDirectionAt(Place);
+		const FVector T1 = Route->GetDirectionAt(FMath::Min(Place + Window, Length));
+		const float Curvature = FMath::Acos(FMath::Clamp(FVector::DotProduct(T0, T1), -1.f, 1.f)) / Window;
+		const float Radius = Curvature > KINDA_SMALL_NUMBER * 0.01f ? 1.f / Curvature : BIG_NUMBER;
+		// 3 kt at the least: slower than a walk nobody goes through a turn
+		const float TurnSpeed = FMath::Max(CurveSpeed(Curvature, GetLateralAccelCms2() * LateralShare(Radius)) * PilotTurn, 3.f * ATCUnits::KnotsToCms);
 		if (TurnSpeed < Limit)
 		{
 			// Speed allowed now = turn speed plus what can still be braked away before that point: v^2 = v_turn^2 + 2*a*d
@@ -328,8 +388,12 @@ float UTaxiControllerComponent::GetTrafficSpeedLimit(float DeltaTime, float& Out
 		return BIG_NUMBER;
 	}
 	const UATCSimSettings* Settings = GetDefault<UATCSimSettings>();
-	const float Separation = Settings->TaxiSeparationM * ATCUnits::MetersToCm;
-	const float Decel = GetDecelerationCms2();
+	// More room behind a big one: 25 % behind a heavy, 60 % behind an A380
+	const IAircraftInfo* Ahead = Cast<IAircraftInfo>(CachedBlocker.Get());
+	const UAircraftTypeData* AheadType = Ahead ? IAircraftInfo::Execute_GetAircraftType(CachedBlocker.Get()) : nullptr;
+	const EWakeCategory AheadWake = AheadType ? AheadType->WakeCategory : EWakeCategory::Medium;
+	const float Separation = Settings->TaxiSeparationM * ATCUnits::MetersToCm * (AheadWake == EWakeCategory::Super ? 1.6f : AheadWake == EWakeCategory::Heavy ? 1.25f : 1.f);
+	const float Decel = GetPlannedDecelCms2();
 
 	TrafficRefresh -= DeltaTime;
 	if (TrafficRefresh <= 0.f)
@@ -455,7 +519,12 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 	const bool bHasStop = Stops.IsValidIndex(NextStopIndex) && Stops[NextStopIndex].Distance < End - StopToleranceCm;
 	const float StopDistance = bHasStop ? Stops[NextStopIndex].Distance : End;
 	const float Remaining = FMath::Max(StopDistance - D, 0.f);
-	Target = FMath::Min(Target, FMath::Sqrt(2.f * GetDecelerationCms2() * Remaining));
+	Target = FMath::Min(Target, FMath::Sqrt(2.f * GetPlannedDecelCms2() * Remaining));
+	// Onto the stand: 5 kt over the last part, a walking pace at the end
+	if (!bHasStop && Remaining < DockingLengthCm && Route->RouteTag.ToString().Contains(TEXT(".Arr")))
+	{
+		Target = FMath::Min(Target, FMath::Lerp(45.f, 5.f * ATCUnits::KnotsToCms, FMath::Clamp(Remaining / DockingLengthCm, 0.f, 1.f)));
+	}
 	if (Remaining > StopToleranceCm)
 	{
 		// Creep the last centimetres, otherwise sqrt(2ad) never quite reaches the line
@@ -470,6 +539,7 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 	const float Planned = GetDecelerationCms2();
 	const float Needed = StopRoom < BIG_NUMBER ? FMath::Square(Movement->Speed) / (2.f * FMath::Max(StopRoom, 50.f)) : 0.f;
 	Movement->DecelerationCms2 = FMath::Clamp(Needed * 1.2f, Planned, 3.f * Planned);
+	Movement->bUrgent = Needed > 0.95f * Planned;
 
 	if (State == ETaxiState::Taxiing && Remaining <= Movement->GetBrakingDistance() + 500.f)
 	{

@@ -580,7 +580,7 @@ namespace ATCCommands
 	{
 		if (!World || Args.Num() < 2)
 		{
-			UE_LOG(LogATC, Warning, TEXT("ATC.Monitor <screen number> <camera id, for example GMI-G7 | next>"));
+			UE_LOG(LogATC, Warning, TEXT("ATC.Monitor <screen number> <camera id, for example GMI-DE | next>"));
 			return;
 		}
 		TArray<AGMICamera*> Cameras;
@@ -607,6 +607,7 @@ namespace ATCCommands
 			if (Chosen)
 			{
 				It->SetSourceCamera(Chosen);
+				It->HoldCycle();
 				UE_LOG(LogATC, Display, TEXT("ATC.Monitor: screen %d shows %s"), It->MonitorNumber, *Chosen->CameraId.ToString());
 			}
 		}

@@ -133,7 +133,12 @@ AATCAircraft* UTrafficSubsystem::SpawnAircraft(TSubclassOf<AATCAircraft> Aircraf
 	NewAircraft->Identity->AssignedTaxiRoute = TaxiRoute;
 	NewAircraft->Identity->bAutoTaxiAfterPushback = bAutoTaxiAfterPushback;
 	NewAircraft->Identity->Stand = Stand;
-	NewAircraft->FinishSpawning(Stand->GetParkingTransform());
+	FTransform Parking = Stand->GetParkingTransform();
+	if (Type)
+	{
+		Parking.AddToTranslation(Parking.GetUnitAxis(EAxis::X) * Type->GetParkingShiftCm());
+	}
+	NewAircraft->FinishSpawning(Parking);
 	Stand->SetOccupant(NewAircraft);
 
 	UE_LOG(LogATC, Display, TEXT("%s spawned at %s (%s)"), *Callsign.ToString(), *StandTag.ToString(), Type ? *Type->GetName() : TEXT("no type"));

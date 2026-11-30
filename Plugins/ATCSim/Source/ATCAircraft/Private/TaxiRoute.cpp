@@ -603,9 +603,36 @@ void ATaxiRoute::RefreshLights()
 	}
 }
 
+void ATaxiRoute::SmoothEnds()
+{
+	const int32 Last = Spline->GetNumberOfSplinePoints() - 1;
+	if (Last < 1)
+	{
+		return;
+	}
+	bool bChanged = false;
+	for (const bool bStart : { true, false })
+	{
+		const int32 Point = bStart ? 0 : Last;
+		const FVector Chord = bStart ? Spline->GetLocationAtSplinePoint(1, ESplineCoordinateSpace::Local) - Spline->GetLocationAtSplinePoint(0, ESplineCoordinateSpace::Local)
+			: Spline->GetLocationAtSplinePoint(Last, ESplineCoordinateSpace::Local) - Spline->GetLocationAtSplinePoint(Last - 1, ESplineCoordinateSpace::Local);
+		const FVector Tangent = bStart ? Spline->GetLeaveTangentAtSplinePoint(0, ESplineCoordinateSpace::Local) : Spline->GetArriveTangentAtSplinePoint(Last, ESplineCoordinateSpace::Local);
+		if (Tangent.Size() < 0.3 * Chord.Size())
+		{
+			Spline->SetTangentsAtSplinePoint(Point, Chord, Chord, ESplineCoordinateSpace::Local, false);
+			bChanged = true;
+		}
+	}
+	if (bChanged)
+	{
+		Spline->UpdateSpline();
+	}
+}
+
 void ATaxiRoute::BeginPlay()
 {
 	Super::BeginPlay();
+	SmoothEnds();
 	// Made of legs: follow them as they are now (a leg may have been changed after this route was built)
 	if (Legs.Num() > 0)
 	{

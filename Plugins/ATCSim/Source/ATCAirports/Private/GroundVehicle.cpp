@@ -1,0 +1,247 @@
+#include "GroundVehicle.h"
+#include "AircraftMovementComponent.h"
+#include "AircraftTypeData.h"
+#include "ATCAircraft.h"
+#include "ATCUnits.h"
+#include "TrafficSubsystem.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+
+AGroundVehicle::AGroundVehicle()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+#if WITH_EDITORONLY_DATA
+	bIsSpatiallyLoaded = false;
+#endif
+	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
+	RootComponent = Body;
+	Body->SetMobility(EComponentMobility::Movable);
+	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+
+void AGroundVehicle::SetModels(UStaticMesh* Driving, UStaticMesh* Working)
+{
+	DrivingMesh = Driving;
+	WorkingMesh = Working ? Working : Driving;
+	Body->SetStaticMesh(DrivingMesh);
+}
+
+void AGroundVehicle::SetWorking(bool bWorking)
+{
+	Body->SetStaticMesh(bWorking ? WorkingMesh : DrivingMesh);
+}
+
+TArray<FVector> AGroundVehicle::RoundedPath(const TArray<FVector>& Corners, float RadiusCm)
+{
+	TArray<FVector> Result;
+	for (int32 Index = 0; Index < Corners.Num(); ++Index)
+	{
+		if (Index == 0 || Index == Corners.Num() - 1)
+		{
+			Result.Add(Corners[Index]);
+			continue;
+		}
+		const FVector In = Corners[Index - 1] - Corners[Index], Out = Corners[Index + 1] - Corners[Index];
+		const float Cut = FMath::Min3(RadiusCm, 0.5f * float(In.Size()), 0.5f * float(Out.Size()));
+		const FVector A = Corners[Index] + In.GetSafeNormal() * Cut, B = Corners[Index] + Out.GetSafeNormal() * Cut;
+		for (int32 Step = 0; Step <= 8; ++Step)
+		{
+			const float T = Step / 8.f;
+			Result.Add(FMath::Square(1.f - T) * A + 2.f * T * (1.f - T) * Corners[Index] + T * T * B);
+		}
+	}
+	// No two points on one place
+	for (int32 Index = Result.Num() - 1; Index > 0; --Index)
+	{
+		if (FVector::DistSquared(Result[Index], Result[Index - 1]) < 25.f)
+		{
+			Result.RemoveAt(Index);
+		}
+	}
+	return Result;
+}
+
+void AGroundVehicle::Drive(const TArray<FVector>& Points, float MaxSpeedKt, bool bReverse, TFunction<void()> OnArrived)
+{
+	TArray<FVector> Corners = { GetActorLocation() };
+	Corners.Append(Points);
+	Path = RoundedPath(Corners, 600.f);
+	Arrived = MoveTemp(OnArrived);
+	bBackwards = bReverse;
+	MaxSpeed = MaxSpeedKt * ATCUnits::KnotsToCms;
+	Distance = 0.f;
+	Along.Reset();
+	float Total = 0.f;
+	for (int32 Index = 0; Index < Path.Num(); ++Index)
+	{
+		Total += Index > 0 ? float(FVector::Dist(Path[Index], Path[Index - 1])) : 0.f;
+		Along.Add(Total);
+	}
+	if (Path.Num() < 2)
+	{
+		StopDriving();
+		if (Arrived)
+		{
+			TFunction<void()> Call = MoveTemp(Arrived);
+			Arrived = nullptr;
+			Call();
+		}
+		return;
+	}
+	SetActorTickEnabled(true);
+}
+
+void AGroundVehicle::StopDriving()
+{
+	Path.Reset();
+	Along.Reset();
+	Speed = 0.f;
+	SetActorTickEnabled(Towed.IsValid());
+}
+
+FVector AGroundVehicle::At(float AtDistance) const
+{
+	if (AtDistance <= 0.f)
+	{
+		return Path[0];
+	}
+	for (int32 Index = 1; Index < Path.Num(); ++Index)
+	{
+		if (AtDistance <= Along[Index])
+		{
+			const float Length = FMath::Max(Along[Index] - Along[Index - 1], 1.f);
+			return FMath::Lerp(Path[Index - 1], Path[Index], (AtDistance - Along[Index - 1]) / Length);
+		}
+	}
+	return Path.Last();
+}
+
+bool AGroundVehicle::MustWait() const
+{
+	// Aircraft have the right of way: nothing that moves may be on, or about to come over, the next metres of its line
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	if (!Traffic)
+	{
+		return false;
+	}
+	const float Reach = 1400.f + Speed * Speed / 300.f;
+	for (AActor* Actor : Traffic->GetAllAircraft())
+	{
+		const AATCAircraft* Aircraft = Cast<AATCAircraft>(Actor);
+		if (!Aircraft || Aircraft == Towed.Get() || Aircraft->IsTakingOff() || Aircraft->Movement->Speed < 25.f
+			|| FVector::DistSquared2D(Aircraft->GetActorLocation(), GetActorLocation()) > FMath::Square(15000.f))
+		{
+			continue;
+		}
+		FVector Tail, Nose;
+		float HalfSpan = 0.f;
+		Aircraft->GetFootprint(Tail, Nose, HalfSpan);
+		// Where it goes: ahead of the nose when it taxis, behind the tail when it is pushed
+		const FVector Axis = (Nose - Tail).GetSafeNormal();
+		const float Ahead = 1500.f + Aircraft->Movement->Speed * 10.f;
+		Aircraft->Movement->bNoseAlongTravel ? Nose += Axis * Ahead : Tail -= Axis * Ahead;
+		for (float D = Distance; D <= FMath::Min(Distance + Reach, Along.Last()); D += 300.f)
+		{
+			if (FMath::PointDistToSegment(At(D), Tail, Nose) < HalfSpan + 400.f)
+			{
+				// Already over the edge: then on and out of it, not stand still in front of its wing
+				return FMath::PointDistToSegment(GetActorLocation(), Tail, Nose) > HalfSpan + 400.f;
+			}
+		}
+	}
+	return false;
+}
+
+void AGroundVehicle::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (const AATCAircraft* Aircraft = Towed.Get())
+	{
+		// The tug steers the nose gear: it stands at an angle in the turns of the push
+		const float Yaw = Aircraft->GetActorRotation().Yaw;
+		const float Rate = DeltaSeconds > 0.f ? FMath::DegreesToRadians(FRotator::NormalizeAxis(Yaw - LastTowYaw)) / DeltaSeconds : 0.f;
+		LastTowYaw = Yaw;
+		const float Wheelbase = Aircraft->AircraftType ? Aircraft->AircraftType->GetWheelbaseCm() : 1560.f;
+		const float Want = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Rate * Wheelbase, FMath::Max(Aircraft->Movement->Speed, 60.f))), -50.f, 50.f);
+		TowAngle = FMath::FInterpTo(TowAngle, Want, DeltaSeconds, 1.5f);
+		const FTransform Gear = Aircraft->NoseGear->GetComponentTransform();
+		const FRotator Rotation(0.f, Yaw + TowAngle, 0.f);
+		const float Reach = Body->GetStaticMesh() ? 0.5f * float(Body->GetStaticMesh()->GetBoundingBox().GetSize().X) - 130.f : 290.f;
+		FVector Place = Gear.GetLocation() + Rotation.Vector() * Reach;
+		Place.Z = Aircraft->GetActorLocation().Z;
+		SetActorLocationAndRotation(Place, Rotation);
+		return;
+	}
+	if (Path.Num() < 2)
+	{
+		SetActorTickEnabled(false);
+		return;
+	}
+
+	WaitCheck -= DeltaSeconds;
+	if (WaitCheck <= 0.f)
+	{
+		WaitCheck = 0.3f;
+		bWaiting = MustWait();
+	}
+	const float Total = Along.Last();
+	const float Left = Total - Distance;
+	// Slower in bends: the change of direction over the next four metres
+	const FVector Here = At(Distance), Near = At(FMath::Min(Distance + 200.f, Total)), Far = At(FMath::Min(Distance + 400.f, Total));
+	const float Bend = FMath::Acos(FMath::Clamp(float((Near - Here).GetSafeNormal2D() | (Far - Near).GetSafeNormal2D()), -1.f, 1.f));
+	float Target = FMath::Min(MaxSpeed, FMath::Sqrt(2.f * 60.f * FMath::Max(Left, 0.f)) + 4.f);
+	Target = Bend > 0.05f ? FMath::Min(Target, FMath::Max(FMath::Sqrt(110.f * 200.f / Bend), 120.f)) : Target;
+	Target = bWaiting ? 0.f : Target;
+	Speed = FMath::FInterpConstantTo(Speed, Target, DeltaSeconds, Target > Speed ? 90.f : 180.f);
+	Distance = FMath::Min(Distance + Speed * DeltaSeconds, Total);
+
+	const FVector Place = At(Distance);
+	FVector Heading = (At(FMath::Min(Distance + 150.f, Total)) - At(FMath::Max(Distance - 150.f, 0.f))).GetSafeNormal2D();
+	if (Speed > 5.f && !Heading.IsNearlyZero())
+	{
+		const float Yaw = (bBackwards ? -Heading : Heading).Rotation().Yaw;
+		const float Now = GetActorRotation().Yaw;
+		SetActorLocationAndRotation(Place, FRotator(0.f, Now + FRotator::NormalizeAxis(Yaw - Now) * FMath::Clamp(Speed * DeltaSeconds / 120.f, 0.f, 1.f), 0.f));
+	}
+	else
+	{
+		SetActorLocation(Place);
+	}
+
+	if (Distance >= Total - 1.f)
+	{
+		TFunction<void()> Call = MoveTemp(Arrived);
+		Arrived = nullptr;
+		StopDriving();
+		if (Call)
+		{
+			Call();
+		}
+	}
+}
+
+void AGroundVehicle::AttachTo(AATCAircraft* Aircraft)
+{
+	StopDriving();
+	Towed = Aircraft;
+	LastTowYaw = Aircraft ? Aircraft->GetActorRotation().Yaw : 0.f;
+	TowAngle = Aircraft ? FRotator::NormalizeAxis(GetActorRotation().Yaw - LastTowYaw) : 0.f;
+	if (Aircraft)
+	{
+		AddTickPrerequisiteActor(Aircraft);
+	}
+	SetActorTickEnabled(Aircraft != nullptr);
+}
+
+void AGroundVehicle::Detach()
+{
+	if (AATCAircraft* Aircraft = Towed.Get())
+	{
+		RemoveTickPrerequisiteActor(Aircraft);
+	}
+	Towed = nullptr;
+	SetActorTickEnabled(IsDriving());
+}

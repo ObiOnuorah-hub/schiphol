@@ -339,6 +339,172 @@ namespace ATCExample
 		return FRotator(0.0, -Nose.Rotation().Yaw, 0.0);
 	}
 
+	/** The vertices of a model in the aircraft's own axes (cm, nose along +X). */
+	TArray<FVector> PlacedVertices(const UStaticMesh* Mesh, const FTransform& Offset)
+	{
+		TArray<FVector> Result;
+		if (const FMeshDescription* Description = Mesh->GetMeshDescription(0))
+		{
+			const TVertexAttributesConstRef<FVector3f> Positions = FStaticMeshConstAttributes(*Description).GetVertexPositions();
+			Result.Reserve(Description->Vertices().Num());
+			for (const FVertexID Vertex : Description->Vertices().GetElementIDs())
+			{
+				Result.Add(Offset.TransformPosition(FVector(Positions[Vertex])));
+			}
+		}
+		return Result;
+	}
+
+	/** Points over the whole surface (the corners, and every half metre on the big triangles), in the aircraft's own axes. */
+	TArray<FVector> PlacedSurface(const UStaticMesh* Mesh, const FTransform& Offset)
+	{
+		TArray<FVector> Result = PlacedVertices(Mesh, Offset);
+		if (const FMeshDescription* Description = Mesh->GetMeshDescription(0))
+		{
+			const TVertexAttributesConstRef<FVector3f> Positions = FStaticMeshConstAttributes(*Description).GetVertexPositions();
+			for (const FTriangleID Triangle : Description->Triangles().GetElementIDs())
+			{
+				const TArrayView<const FVertexID> Corners = Description->GetTriangleVertices(Triangle);
+				const FVector A = Offset.TransformPosition(FVector(Positions[Corners[0]])), B = Offset.TransformPosition(FVector(Positions[Corners[1]])), C = Offset.TransformPosition(FVector(Positions[Corners[2]]));
+				const int32 Steps = FMath::Min(FMath::CeilToInt(FMath::Max3(FVector::Dist(A, B), FVector::Dist(B, C), FVector::Dist(C, A)) / 50.0), 24);
+				for (int32 I = 0; Steps > 1 && I <= Steps; ++I)
+				{
+					for (int32 J = 0; J <= Steps - I; ++J)
+					{
+						Result.Add(A + (B - A) * (double(I) / Steps) + (C - A) * (double(J) / Steps));
+					}
+				}
+			}
+		}
+		return Result;
+	}
+
+	/** Where the wheels of a model touch the ground: the groups of vertices within 25 cm of its lowest point. */
+	struct FModelGear
+	{
+		bool bFound = false;
+		float MainX = 0.f;
+		float MainZ = 0.f;
+		float NoseX = 0.f;
+		float NoseZ = 0.f;
+	};
+
+	FModelGear FindGear(const TArray<FVector>& Vertices)
+	{
+		FModelGear Gear;
+		double Lowest = UE_BIG_NUMBER;
+		for (const FVector& V : Vertices)
+		{
+			Lowest = FMath::Min(Lowest, V.Z);
+		}
+		TArray<FVector> Low = Vertices.FilterByPredicate([Lowest](const FVector& V) { return V.Z < Lowest + 25.0; });
+		Low.Sort([](const FVector& A, const FVector& B) { return A.X > B.X; });
+		if (Low.Num() < 2)
+		{
+			return Gear;
+		}
+		// The front group is the nose gear: close to the centre line, and the main gear well behind it
+		int32 Split = INDEX_NONE;
+		for (int32 Index = 1; Index < Low.Num() && Split == INDEX_NONE; ++Index)
+		{
+			Split = Low[Index - 1].X - Low[Index].X > 400.0 ? Index : INDEX_NONE;
+		}
+		if (Split == INDEX_NONE)
+		{
+			return Gear;
+		}
+		double NoseLow = UE_BIG_NUMBER, MainLow = UE_BIG_NUMBER, Beside = 0.0;
+		for (int32 Index = 0; Index < Low.Num(); ++Index)
+		{
+			if (Index < Split)
+			{
+				NoseLow = FMath::Min(NoseLow, Low[Index].Z);
+				Beside = FMath::Max(Beside, FMath::Abs(Low[Index].Y));
+			}
+			else
+			{
+				MainLow = FMath::Min(MainLow, Low[Index].Z);
+			}
+		}
+		if (Beside > 150.0)
+		{
+			return Gear;
+		}
+		Gear.bFound = true;
+		Gear.NoseX = 0.5f * (Low[0].X + Low[Split - 1].X);
+		Gear.MainX = 0.5f * (Low[Split].X + Low.Last().X);
+		Gear.NoseZ = NoseLow;
+		Gear.MainZ = MainLow;
+		return Gear;
+	}
+
+	/** Where a model has its lights (see FAircraftLightPoints). */
+	FAircraftLightPoints FindLights(const TArray<FVector>& Vertices, float LengthCm)
+	{
+		FAircraftLightPoints Points;
+		double Span = 0.0;
+		for (const FVector& V : Vertices)
+		{
+			Span = FMath::Max(Span, FMath::Abs(V.Y));
+		}
+		if (Span < 500.0)
+		{
+			return Points;
+		}
+		FVector Tip = FVector::ZeroVector;
+		int32 Tips = 0;
+		double Roof = -UE_BIG_NUMBER, Keel = UE_BIG_NUMBER, Half = 0.0, GearFront = 0.0;
+		double RoofX = 0.0, KeelX = 0.0;
+		for (const FVector& V : Vertices)
+		{
+			const double Beside = FMath::Abs(V.Y);
+			if (Beside > Span - 40.0)
+			{
+				Tip += FVector(V.X, Beside, V.Z);
+				++Tips;
+			}
+			if (Beside < 40.0 && V.X > 0.08 * LengthCm && V.X < 0.2 * LengthCm)
+			{
+				if (V.Z > Roof) { Roof = V.Z; RoofX = V.X; }
+				if (V.Z < Keel) { Keel = V.Z; KeelX = V.X; }
+			}
+			if (V.X > 0.28 * LengthCm && V.X < 0.36 * LengthCm && Beside < 400.0)
+			{
+				Half = FMath::Max(Half, Beside);
+			}
+			if (V.Z < 40.0 && Beside < 150.0)
+			{
+				GearFront = FMath::Max(GearFront, V.X);
+			}
+		}
+		Points.Wingtip = Tip / FMath::Max(Tips, 1);
+		Points.Wingtip.Y = Span + 4.0;
+		Points.Top = FVector(RoofX, 0.0, Roof + 6.0);
+		Points.Belly = FVector(KeelX, 0.0, Keel - 6.0);
+		Points.NoseGear = FVector(GearFront + 10.0, 0.0, FMath::Clamp(0.6 * Keel, 90.0, 190.0));
+		// Tail cone: the rearmost part of the fuselage, under the fin and between the tailplanes
+		FVector Tail(UE_BIG_NUMBER, 0.0, 0.0);
+		FVector Root(-UE_BIG_NUMBER, 0.0, 0.0);
+		for (const FVector& V : Vertices)
+		{
+			const double Beside = FMath::Abs(V.Y);
+			if (Beside < 60.0 && V.Z < Roof && V.X < Tail.X)
+			{
+				Tail = V;
+			}
+			if (Beside > Half + 40.0 && Beside < Half + 180.0 && V.Z < 0.5 * (Roof + Keel) && V.Z > Keel - 60.0 && V.X < 0.3 * LengthCm && V.X > Root.X)
+			{
+				Root = FVector(V.X, Beside, V.Z);
+			}
+		}
+		Points.Tail = FVector(Tail.X - 5.0, 0.0, Tail.Z);
+		if (Root.X > -UE_BIG_NUMBER * 0.5)
+		{
+			Points.WingRoot = Root + FVector(8.0, 0.0, 0.0);
+		}
+		return Points;
+	}
+
 	/** Offset that puts a model with its nose along +X after Rotation, the main gear on the origin and the wheels on the ground. */
 	bool FitModel(const UAircraftTypeData* Type, const TCHAR* MeshPath, TOptional<FRotator> InRotation, UStaticMesh*& OutMesh, FTransform& OutOffset)
 	{
@@ -370,8 +536,23 @@ namespace ATCExample
 		const float NoseTip = (Type->WheelbaseM + 0.12f * Type->LengthM) * ATCUnits::MetersToCm;
 		OutMesh = Mesh;
 		OutOffset = FTransform(Rotation, FVector(NoseTip - Box.Max.X, -Box.GetCenter().Y, -Box.Min.Z), Scale);
-		UE_LOG(LogATC, Display, TEXT("ATC: %s %s yaw %.0f, mesh %.1f x %.1f m, scaled x%.3f (length) x%.3f (span) to %.1f x %.1f m"), *Type->GetName(),
-			*Mesh->GetName(), Rotation.Yaw, Raw.GetSize().X / 100.f, Raw.GetSize().Y / 100.f, LengthScale, SpanScale, Box.GetSize().X / 100.f, Box.GetSize().Y / 100.f);
+		// The wheels themselves: the main gear on the origin (the aircraft turns about it) and the nose gear on the ground as
+		// well (some models stand a little nose up or down)
+		const FModelGear Gear = FindGear(PlacedVertices(Mesh, OutOffset));
+		FString GearText = TEXT("no gear found");
+		if (Gear.bFound && FMath::Abs(Gear.MainX) < 0.12f * Type->GetLengthCm())
+		{
+			const float Tilt = FMath::RadiansToDegrees(FMath::Atan2(Gear.NoseZ - Gear.MainZ, Gear.NoseX - Gear.MainX));
+			if (FMath::Abs(Tilt) < 1.f)
+			{
+				OutOffset = OutOffset * FTransform(FRotator(-Tilt, 0.f, 0.f));
+			}
+			const FModelGear Level = FindGear(PlacedVertices(Mesh, OutOffset));
+			OutOffset.AddToTranslation(FVector(Level.bFound ? -Level.MainX : -Gear.MainX, 0.0, Level.bFound ? -FMath::Min(Level.MainZ, Level.NoseZ) : 0.f));
+			GearText = FString::Printf(TEXT("main gear %.2f m, wheelbase %.2f (type %.2f), tilt %.2f deg"), Gear.MainX / 100.f, (Gear.NoseX - Gear.MainX) / 100.f, Type->WheelbaseM, Tilt);
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC: %s %s yaw %.0f, mesh %.1f x %.1f m, scaled x%.3f (length) x%.3f (span) to %.1f x %.1f m; %s"), *Type->GetName(),
+			*Mesh->GetName(), Rotation.Yaw, Raw.GetSize().X / 100.f, Raw.GetSize().Y / 100.f, LengthScale, SpanScale, Box.GetSize().X / 100.f, Box.GetSize().Y / 100.f, *GearText);
 		return true;
 	}
 
@@ -384,11 +565,19 @@ namespace ATCExample
 		{
 			Type->Mesh = Mesh;
 			Type->MeshOffset = Offset;
+			const TArray<FVector> Vertices = PlacedVertices(Mesh, Offset);
+			Type->Lights = FindLights(PlacedSurface(Mesh, Offset), Type->GetLengthCm());
+			double Nose = 0.0;
+			for (const FVector& V : Vertices)
+			{
+				Nose = FMath::Max(Nose, V.X);
+			}
+			Type->NoseOffsetM = Nose / 100.0;
 		}
 	}
 
-	/** Another airline's model of the type (replaces an earlier one of that airline). */
-	void AddLivery(UAircraftTypeData* Type, const TCHAR* Airline, const TCHAR* MeshPath, TOptional<FRotator> InRotation = {})
+	/** Another airline's model of the type (replaces an earlier one of that airline). OneIn > 1: only on one in that many of its flights. */
+	void AddLivery(UAircraftTypeData* Type, const TCHAR* Airline, const TCHAR* MeshPath, TOptional<FRotator> InRotation = {}, UMaterialInterface* Paint = nullptr, int32 OneIn = 1)
 	{
 		FAircraftLivery Livery;
 		UStaticMesh* Mesh = nullptr;
@@ -397,9 +586,31 @@ namespace ATCExample
 			return;
 		}
 		Livery.Airline = Airline;
+		Livery.Lights = FindLights(PlacedSurface(Mesh, Livery.MeshOffset), Type->GetLengthCm());
 		Livery.Mesh = Mesh;
-		Type->Liveries.RemoveAll([Airline](const FAircraftLivery& Existing) { return Existing.Airline == Airline; });
-		Type->Liveries.Add(Livery);
+		Livery.Paint = Paint;
+		Livery.OneIn = OneIn;
+		Type->Liveries.RemoveAll([Airline, OneIn](const FAircraftLivery& Existing) { return Existing.Airline == Airline && Existing.OneIn == OneIn; });
+		// The special ones first: FindLivery takes the first that fits
+		Type->Liveries.Insert(Livery, OneIn > 1 ? 0 : Type->Liveries.Num());
+	}
+
+	/** Airlines painted on a body: /Game/Aircraft/Fleet/Bodies/<Body> with Liveries/MI_<type>_<airline> (Art/KLM_liveries/import_bodies.py). */
+	void AddPaints(UAircraftTypeData* Type, const TCHAR* Body, std::initializer_list<const TCHAR*> Airlines)
+	{
+		const FString Mesh = FString::Printf(TEXT("/Game/Aircraft/Fleet/Bodies/%s.%s"), Body, Body);
+		for (const TCHAR* Airline : Airlines)
+		{
+			const FString Name = FString::Printf(TEXT("MI_%s_%s"), *Type->ICAOType.ToString().ToLower(), Airline);
+			const FString Path = FString::Printf(TEXT("/Game/Aircraft/Fleet/Liveries/%s"), *Name);
+			UMaterialInterface* Paint = FPackageName::DoesPackageExist(Path) ? LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("%s.%s"), *Path, *Name)) : nullptr;
+			if (!Paint)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC: livery %s not found (run Art/KLM_liveries/import_bodies.py)"), *Name);
+				continue;
+			}
+			AddLivery(Type, Airline, *Mesh, FRotator(0.f, -90.f, 0.f), Paint);   // the bodies have their nose along +Y
+		}
 	}
 
 	/**
@@ -412,17 +623,37 @@ namespace ATCExample
 		const FString Datasmith = TEXT("/Game/Datasmith/Vliegtuigen/");
 		auto Model = [&Datasmith](const TCHAR* Path) { return Datasmith + Path; };
 		auto Plane = [](const TCHAR* Name) { return FString::Printf(TEXT("/Game/staticmeshplane/%s.%s"), Name, Name); };
+		// A model with its own livery, or the copy repaired in Art/KLM_liveries (engines, tyres, dark windows) when that is there.
+		// No airline: the type's own model
+		auto Repaired = [](UAircraftTypeData* Type, const TCHAR* Airline, const TCHAR* Name, const FString& Original, TOptional<FRotator> Rotation = {})
+		{
+			const FString Path = FString(TEXT("/Game/Aircraft/Fleet/Bodies/")) + Name;
+			const bool bRepaired = FPackageName::DoesPackageExist(Path);
+			const FString Mesh = bRepaired ? Path + TEXT(".") + Name : Original;
+			const TOptional<FRotator> Yaw = bRepaired ? TOptional<FRotator>(FRotator(0.f, -90.f, 0.f)) : Rotation;
+			if (Airline)
+			{
+				AddLivery(Type, Airline, *Mesh, Yaw);
+			}
+			else
+			{
+				FitMesh(Type, *Mesh, Yaw);
+			}
+		};
 
 		// Narrow-bodies (code C gates)
 		UAircraftTypeData* A320 = MakeAircraftType(TEXT("A320"), TEXT("Airbus A320"), EAerodromeCode::C, EWakeCategory::Medium, 35.8f, 37.6f, 12.6f, 30.f, 3.f);
-		FitMesh(A320, *Plane(TEXT("A320IBERIA")));
-		AddLivery(A320, TEXT("EZY"), *Model(TEXT("A320_Easyjet/A320_Easyjet/Geometries/Group_294.Group_294")));
+		Repaired(A320, nullptr, TEXT("SM_Fleet_A320_Iberia"), Plane(TEXT("A320IBERIA")));
+		Repaired(A320, TEXT("EZY"), TEXT("SM_Fleet_A320_easyJet"), Model(TEXT("A320_Easyjet/A320_Easyjet/Geometries/Group_294.Group_294")));
 		AddLivery(A320, TEXT("VLG"), *Model(TEXT("A320_Vueling/A320_Vueling/Geometries/Group_144.Group_144")));
+		AddPaints(A320, TEXT("SM_Body_A320"), { TEXT("WZZ"), TEXT("DLH"), TEXT("SAS"), TEXT("FIE") });
 		UAircraftTypeData* B738 = MakeAircraftType(TEXT("B738"), TEXT("Boeing 737-800"), EAerodromeCode::C, EWakeCategory::Medium, 35.8f, 39.5f, 15.6f, 30.f, 3.f);
-		FitMesh(B738, *Model(TEXT("737-8_Transavia/737-8_Transavia/Geometries/Group_219.Group_219")));
-		AddLivery(B738, TEXT("TFL"), *Model(TEXT("737_TUI/737_TUI/Geometries/Group_281.Group_281")));
+		Repaired(B738, nullptr, TEXT("SM_Fleet_B738_Transavia"), Model(TEXT("737-8_Transavia/737-8_Transavia/Geometries/Group_219.Group_219")));
+		Repaired(B738, TEXT("TFL"), TEXT("SM_Fleet_B738_TUI"), Model(TEXT("737_TUI/737_TUI/Geometries/Group_281.Group_281")));
+		AddPaints(B738, TEXT("SM_Body_B738"), { TEXT("KLM"), TEXT("THY"), TEXT("PGT") });
 		UAircraftTypeData* E190 = MakeAircraftType(TEXT("E190"), TEXT("Embraer 190"), EAerodromeCode::C, EWakeCategory::Medium, 28.7f, 36.2f, 14.0f, 30.f, 3.f);
 		FitMesh(E190, *Model(TEXT("KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281.Group_281")));
+		AddPaints(E190, TEXT("SM_Body_E190"), { TEXT("KLC"), TEXT("LOT"), TEXT("AUA"), TEXT("DLA"), TEXT("OAW") });
 
 		// Wide-bodies (code E gates) and the A380 (code F)
 		UAircraftTypeData* B789 = MakeAircraftType(TEXT("B789"), TEXT("Boeing 787-9"), EAerodromeCode::E, EWakeCategory::Heavy, 60.1f, 62.8f, 25.9f, 25.f, 2.5f);
@@ -439,9 +670,10 @@ namespace ATCExample
 		// Of the wide-bodies only the 787s leave the runway at the small ones' early exit (user 18-11-2026)
 		B789->EarlyRunwayExitShare = 1.f;
 		B78X->EarlyRunwayExitShare = 1.f;
+		AddPaints(B789, TEXT("SM_Body_B789"), { TEXT("AAL"), TEXT("UAL"), TEXT("LOT"), TEXT("LAN") });
 		UAircraftTypeData* B788 = MakeAircraftType(TEXT("B788"), TEXT("Boeing 787-8"), EAerodromeCode::E, EWakeCategory::Heavy, 60.1f, 56.7f, 22.8f, 25.f, 2.5f);
 		// The 787-8 and the A380 are wider than they are long: the long-side rule would take the wings for the fuselage
-		FitMesh(B788, *Plane(TEXT("787norwegian")), FRotator(0.f, -90.f, 0.f));
+		Repaired(B788, nullptr, TEXT("SM_Fleet_B788_Norwegian"), Plane(TEXT("787norwegian")), FRotator(0.f, -90.f, 0.f));
 		B788->EarlyRunwayExitShare = 1.f;
 		UAircraftTypeData* B77W = MakeAircraftType(TEXT("B77W"), TEXT("Boeing 777-300ER"), EAerodromeCode::E, EWakeCategory::Heavy, 64.8f, 73.9f, 31.2f, 25.f, 2.5f);
 		FitMesh(B77W, *Plane(TEXT("777koreanair")));
@@ -452,24 +684,80 @@ namespace ATCExample
 		}
 		AddLivery(B77W, TEXT("ANZ"), *Plane(TEXT("777airnewzealand")));
 		AddLivery(B77W, TEXT("AAL"), *Plane(TEXT("777americanairline")));
+		if (FPackageName::DoesPackageExist(TEXT("/Game/Aircraft/Fleet/KLM/b77w_orange/SM_KLM_B77W_OrangePride")))
+		{
+			// KLM has one of these (PH-BVA); a quarter of its 777 flights here
+			AddLivery(B77W, TEXT("KLM"), TEXT("/Game/Aircraft/Fleet/KLM/b77w_orange/SM_KLM_B77W_OrangePride.SM_KLM_B77W_OrangePride"), FRotator(0.f, -90.f, 0.f), nullptr, 4);
+		}
+		AddPaints(B77W, TEXT("SM_Body_B77W"), { TEXT("UAE"), TEXT("QTR"), TEXT("BAW"), TEXT("EVA") });
 		UAircraftTypeData* B77L = MakeAircraftType(TEXT("B77L"), TEXT("Boeing 777F"), EAerodromeCode::E, EWakeCategory::Heavy, 64.8f, 63.7f, 25.9f, 25.f, 2.5f);
 		FitMesh(B77L, *Plane(TEXT("777fedex")));
 		UAircraftTypeData* A359 = MakeAircraftType(TEXT("A359"), TEXT("Airbus A350-900"), EAerodromeCode::E, EWakeCategory::Heavy, 64.8f, 66.8f, 28.7f, 25.f, 2.5f);
-		FitMesh(A359, *Plane(TEXT("a350finnair")));
+		Repaired(A359, nullptr, TEXT("SM_Fleet_A359_Finnair"), Plane(TEXT("a350finnair")));
 		A359->EarlyRunwayExitShare = 0.35f;   // user 18-11-2026: A350s sometimes take the early exit too
-		AddLivery(A359, TEXT("DLH"), *Plane(TEXT("a350lufthansa")));
-		AddLivery(A359, TEXT("QTR"), *Plane(TEXT("a350qatar")));
-		AddLivery(A359, TEXT("SIA"), *Plane(TEXT("a350singaporeairlines")));
+		Repaired(A359, TEXT("QTR"), TEXT("SM_Fleet_A359_Qatar"), Plane(TEXT("a350qatar")));
+		Repaired(A359, TEXT("SIA"), TEXT("SM_Fleet_A359_Singapore"), Plane(TEXT("a350singaporeairlines")));
+		AddPaints(A359, TEXT("SM_Body_A359"), { TEXT("KLM"), TEXT("CPA"), TEXT("UAE"), TEXT("THA"), TEXT("HVN"), TEXT("DLH") });
 		UAircraftTypeData* A333 = MakeAircraftType(TEXT("A333"), TEXT("Airbus A330-300"), EAerodromeCode::E, EWakeCategory::Heavy, 60.3f, 63.7f, 25.6f, 25.f, 2.5f);
-		FitMesh(A333, *Plane(TEXT("a330airdelta")));
+		Repaired(A333, nullptr, TEXT("SM_Fleet_A333_Delta"), Plane(TEXT("a330airdelta")));
+		AddPaints(A333, TEXT("SM_Body_A333"), { TEXT("KLM"), TEXT("THY"), TEXT("CES"), TEXT("CAL"), TEXT("TSC") });
 		UAircraftTypeData* B744 = MakeAircraftType(TEXT("B744"), TEXT("Boeing 747-400F"), EAerodromeCode::E, EWakeCategory::Heavy, 64.4f, 70.7f, 25.6f, 25.f, 2.5f);
-		FitMesh(B744, *Plane(TEXT("747chinaairlinescargo")));
+		Repaired(B744, nullptr, TEXT("SM_Fleet_B744_ChinaAirlines"), Plane(TEXT("747chinaairlinescargo")));
 		AddLivery(B744, TEXT("NCA"), *Plane(TEXT("747nca")));
+		AddPaints(B744, TEXT("SM_Body_B744F"), { TEXT("CLX"), TEXT("GTI"), TEXT("UPS"), TEXT("CPA"), TEXT("MPH"), TEXT("AZG") });
 		UAircraftTypeData* A388 = MakeAircraftType(TEXT("A388"), TEXT("Airbus A380-800"), EAerodromeCode::F, EWakeCategory::Super, 79.8f, 72.7f, 32.0f, 25.f, 2.5f);
 		FitMesh(A388, *Model(TEXT("A380_Emirates/A380_Emirates/Geometries/Group_17.Group_17")), FRotator(0.f, -90.f, 0.f));
 		if (FPackageName::DoesPackageExist(TEXT("/Game/Aircraft/Fleet/SM_UAE_A388_HQ")))
 		{
 			FitMesh(A388, TEXT("/Game/Aircraft/Fleet/SM_UAE_A388_HQ.SM_UAE_A388_HQ"));   // merged HQ model, as the KLM 787
+		}
+
+		// How every type flies and rolls (user 25-11-2026: the table of rotation speeds and pitch, the rest by size and weight)
+		struct FHandlingRow
+		{
+			UAircraftTypeData* Type;
+			FVector2D Vr, Pitch;
+			float RotateRate;
+			FVector2D Roll;
+			float Climb, GroundEffect, Flare;
+			FVector2D Float;
+			float NoseHold, NoseDown, Steering, Jerk, RollRate, TaxiKt, Accel, Decel, Lateral;
+		};
+		using V2 = FVector2D;
+		const FHandlingRow Rows[] = {
+			//  type   Vr             pitch        deg/s  roll (m)         climb  cushion flare  float        nose  down  steer jerk  roll  taxi  acc   dec   lat
+			{ E190, V2(125, 145), V2(12, 15), 3.0f, V2(950, 1250),  8.0f, 0.15f,  8.5f, V2(0, 20),   1.0f, 2.2f, 0.30f, 0.60f, 6.0f, 25.f, 0.55f, 1.00f, 0.31f },
+			{ A320, V2(135, 155), V2(10, 12), 2.6f, V2(1300, 1600), 7.0f, 0.35f, 10.5f, V2(0, 40),   1.5f, 1.7f, 0.42f, 0.50f, 5.5f, 25.f, 0.50f, 0.95f, 0.29f },
+			{ B738, V2(135, 155), V2(10, 12), 2.6f, V2(1350, 1700), 7.0f, 0.35f, 10.5f, V2(0, 40),   1.5f, 1.7f, 0.42f, 0.50f, 5.5f, 25.f, 0.50f, 0.95f, 0.29f },
+			{ B788, V2(145, 165), V2(10, 12), 2.3f, V2(1700, 2000), 7.5f, 0.60f, 13.0f, V2(10, 70),  2.0f, 1.3f, 0.60f, 0.38f, 4.2f, 23.f, 0.42f, 0.85f, 0.26f },
+			{ B789, V2(150, 170), V2(10, 12), 2.2f, V2(1800, 2150), 7.2f, 0.60f, 13.5f, V2(15, 80),  2.1f, 1.3f, 0.60f, 0.38f, 4.2f, 23.f, 0.42f, 0.85f, 0.26f },
+			{ B78X, V2(155, 175), V2(10, 11), 2.0f, V2(2050, 2350), 6.5f, 0.62f, 14.0f, V2(20, 90),  2.2f, 1.2f, 0.68f, 0.35f, 4.0f, 22.f, 0.40f, 0.80f, 0.25f },
+			{ A333, V2(145, 170), V2(10, 12), 2.1f, V2(1850, 2200), 6.0f, 0.62f, 13.5f, V2(20, 80),  2.2f, 1.2f, 0.65f, 0.35f, 4.0f, 22.f, 0.40f, 0.80f, 0.25f },
+			{ A359, V2(150, 175), V2(10, 12), 2.1f, V2(2000, 2350), 6.8f, 0.65f, 14.5f, V2(20, 90),  2.4f, 1.2f, 0.65f, 0.35f, 4.2f, 22.f, 0.40f, 0.80f, 0.25f },
+			{ B77W, V2(155, 180), V2(8, 10),  1.8f, V2(2050, 2400), 6.2f, 0.65f, 14.5f, V2(20, 90),  2.2f, 1.2f, 0.75f, 0.30f, 3.6f, 21.f, 0.36f, 0.75f, 0.24f },
+			{ B77L, V2(155, 180), V2(8, 10),  1.8f, V2(2100, 2450), 6.0f, 0.65f, 13.5f, V2(10, 60),  1.8f, 1.2f, 0.75f, 0.30f, 3.6f, 21.f, 0.36f, 0.75f, 0.24f },
+			{ B744, V2(160, 185), V2(8, 10),  1.6f, V2(2200, 2500), 5.2f, 0.90f, 14.0f, V2(15, 80),  2.0f, 1.1f, 0.90f, 0.27f, 3.2f, 20.f, 0.32f, 0.70f, 0.22f },
+			{ A388, V2(160, 185), V2(8, 10),  1.5f, V2(2250, 2550), 5.0f, 1.00f, 17.0f, V2(40, 130), 2.4f, 1.05f, 1.10f, 0.24f, 2.8f, 18.f, 0.28f, 0.65f, 0.20f } };
+		for (const FHandlingRow& Row : Rows)
+		{
+			FAircraftHandling& Handling = Row.Type->Handling;
+			Handling.RotateSpeedKt = Row.Vr;
+			Handling.RotatePitchDeg = Row.Pitch;
+			Handling.RotateRateDeg = Row.RotateRate;
+			Handling.TakeoffRollM = Row.Roll;
+			Handling.ClimbDeg = Row.Climb;
+			Handling.GroundEffect = Row.GroundEffect;
+			Handling.FlareHeightM = Row.Flare;
+			Handling.FloatM = Row.Float;
+			Handling.NoseHoldSeconds = Row.NoseHold;
+			Handling.NoseDownRate = Row.NoseDown;
+			Handling.SteeringSeconds = Row.Steering;
+			Handling.JerkMs3 = Row.Jerk;
+			Handling.RollRateDeg = Row.RollRate;
+			Row.Type->MaxTaxiSpeedKt = Row.TaxiKt;
+			Row.Type->AccelerationMs2 = Row.Accel;
+			Row.Type->DecelerationMs2 = Row.Decel;
+			Row.Type->MaxLateralAccelMs2 = Row.Lateral;
 		}
 
 		// Final approach speeds, about Vref + 5 kt at a typical landing weight (user 18-11-2026: different speeds like real life)
@@ -494,14 +782,27 @@ namespace ATCExample
 		// Roughly a Schiphol day: KLM and its Cityhopper, Transavia and easyJet on the narrow gates; intercontinental
 		// KLM with a few foreign long-haul and cargo carriers on the wide gates
 		Mix->Entries = {
-			Entry(TEXT("E190"), TEXT("KLC"), 3.f), Entry(TEXT("B738"), TEXT("TRA"), 3.f), Entry(TEXT("B738"), TEXT("TFL"), 1.f),
-			Entry(TEXT("A320"), TEXT("EZY"), 3.f), Entry(TEXT("A320"), TEXT("VLG"), 1.f), Entry(TEXT("A320"), TEXT("IBS"), 0.5f),
-			Entry(TEXT("B789"), TEXT("KLM"), 2.f), Entry(TEXT("B78X"), TEXT("KLM"), 1.5f), Entry(TEXT("B77W"), TEXT("KLM"), 1.5f),
-			Entry(TEXT("B77W"), TEXT("KAL"), 0.5f), Entry(TEXT("B77W"), TEXT("ANZ"), 0.3f), Entry(TEXT("B77W"), TEXT("AAL"), 0.6f),
-			Entry(TEXT("A359"), TEXT("FIN"), 0.6f), Entry(TEXT("A359"), TEXT("DLH"), 0.5f), Entry(TEXT("A359"), TEXT("QTR"), 0.7f),
-			Entry(TEXT("A359"), TEXT("SIA"), 0.6f), Entry(TEXT("A333"), TEXT("DAL"), 0.8f), Entry(TEXT("B788"), TEXT("NAX"), 0.4f),
-			Entry(TEXT("B77L"), TEXT("FDX"), 0.4f), Entry(TEXT("B744"), TEXT("CAL"), 0.4f), Entry(TEXT("B744"), TEXT("NCA"), 0.5f),
-			Entry(TEXT("A388"), TEXT("UAE"), 0.5f) };
+			Entry(TEXT("E190"), TEXT("KLC"), 4.f), Entry(TEXT("E190"), TEXT("AUA"), 0.5f), Entry(TEXT("E190"), TEXT("LOT"), 0.4f),
+			Entry(TEXT("E190"), TEXT("DLA"), 0.4f), Entry(TEXT("E190"), TEXT("OAW"), 0.5f),
+			Entry(TEXT("B738"), TEXT("KLM"), 3.f), Entry(TEXT("B738"), TEXT("TRA"), 2.5f), Entry(TEXT("B738"), TEXT("TFL"), 1.f),
+			Entry(TEXT("B738"), TEXT("THY"), 0.5f), Entry(TEXT("B738"), TEXT("PGT"), 0.5f),
+			Entry(TEXT("A320"), TEXT("EZY"), 2.5f), Entry(TEXT("A320"), TEXT("VLG"), 1.f), Entry(TEXT("A320"), TEXT("IBS"), 0.4f),
+			Entry(TEXT("A320"), TEXT("DLH"), 0.8f), Entry(TEXT("A320"), TEXT("SAS"), 0.7f), Entry(TEXT("A320"), TEXT("WZZ"), 0.6f), Entry(TEXT("A320"), TEXT("FIE"), 0.2f),
+			Entry(TEXT("B789"), TEXT("KLM"), 1.8f), Entry(TEXT("B78X"), TEXT("KLM"), 1.3f), Entry(TEXT("B77W"), TEXT("KLM"), 1.8f),
+			Entry(TEXT("A333"), TEXT("KLM"), 1.2f), Entry(TEXT("A359"), TEXT("KLM"), 0.4f),
+			Entry(TEXT("B77W"), TEXT("KAL"), 0.3f), Entry(TEXT("B77W"), TEXT("ANZ"), 0.2f), Entry(TEXT("B77W"), TEXT("AAL"), 0.3f),
+			Entry(TEXT("B77W"), TEXT("UAE"), 0.4f), Entry(TEXT("B77W"), TEXT("QTR"), 0.3f), Entry(TEXT("B77W"), TEXT("BAW"), 0.3f), Entry(TEXT("B77W"), TEXT("EVA"), 0.3f),
+			Entry(TEXT("B789"), TEXT("UAL"), 0.5f), Entry(TEXT("B789"), TEXT("AAL"), 0.4f),
+			Entry(TEXT("B789"), TEXT("LOT"), 0.2f), Entry(TEXT("B789"), TEXT("LAN"), 0.3f), Entry(TEXT("B788"), TEXT("NAX"), 0.2f),
+			Entry(TEXT("A333"), TEXT("DAL"), 0.8f), Entry(TEXT("A333"), TEXT("THY"), 0.4f), Entry(TEXT("A333"), TEXT("CES"), 0.3f),
+			Entry(TEXT("A333"), TEXT("CAL"), 0.3f), Entry(TEXT("A333"), TEXT("TSC"), 0.3f),
+			Entry(TEXT("A359"), TEXT("QTR"), 0.4f), Entry(TEXT("A359"), TEXT("SIA"), 0.4f), Entry(TEXT("A359"), TEXT("CPA"), 0.4f), Entry(TEXT("A359"), TEXT("FIN"), 0.3f),
+			Entry(TEXT("A359"), TEXT("UAE"), 0.3f), Entry(TEXT("A359"), TEXT("THA"), 0.3f), Entry(TEXT("A359"), TEXT("HVN"), 0.3f), Entry(TEXT("A359"), TEXT("DLH"), 0.2f),
+			Entry(TEXT("A388"), TEXT("UAE"), 0.5f),
+			// Cargo stands only
+			Entry(TEXT("B744"), TEXT("CLX"), 0.6f), Entry(TEXT("B744"), TEXT("GTI"), 0.4f), Entry(TEXT("B744"), TEXT("MPH"), 0.5f), Entry(TEXT("B744"), TEXT("AZG"), 0.4f),
+			Entry(TEXT("B744"), TEXT("UPS"), 0.3f), Entry(TEXT("B744"), TEXT("CPA"), 0.4f), Entry(TEXT("B744"), TEXT("CAL"), 0.4f), Entry(TEXT("B744"), TEXT("NCA"), 0.3f),
+			Entry(TEXT("B77L"), TEXT("FDX"), 0.4f) };
 		Mix->Modify();
 		Mix->MarkPackageDirty();
 	}

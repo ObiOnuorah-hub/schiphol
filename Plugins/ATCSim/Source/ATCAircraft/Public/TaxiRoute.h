@@ -232,6 +232,12 @@ public:
 	/** The aircraft no longer taxis on this route: its greens go off and its bars on again. */
 	void ClearGuidance(const UObject* Aircraft);
 
+	/**
+	 * The first and last point of a spline have no tangent of their own (zero): the distance along the spline is wrong there
+	 * over the first metres, and an aircraft that came off its landing at 30 kt stood still for a moment. Gives them one.
+	 */
+	void SmoothEnds();
+
 	UFUNCTION(BlueprintCallable, Category = "Taxi")
 	void SetShowLights(bool bShow);
 

@@ -77,12 +77,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Pushback")
 	TObjectPtr<const UAircraftTypeData> AircraftType;
 
-	/** Realistic is 20-60 s; shorter for demos. */
+	/** Realistic is 20-60 s; shorter for demos. A heavy aircraft takes a third longer, the A380 more; every push its own time. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Pushback")
-	float TugConnectTime = 10.f;
+	float TugConnectTime = 18.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Pushback")
-	float TugDisconnectTime = 8.f;
+	float TugDisconnectTime = 14.f;
+
+	/** After the tug is gone: checklist and taxi clearance before it rolls, shortest and longest. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Pushback")
+	FVector2D TaxiClearanceSeconds = FVector2D(4.f, 12.f);
+
+	/** Seconds since the push began (0 when not pushing): the engines start during the push. */
+	float GetPushSeconds() const;
 
 	/**
 	 * When the push starts, nobody may come the other way on the two-way stretches of the taxi route this far after it
@@ -108,6 +115,9 @@ private:
 	void HandlePathEnd();
 
 	float GetPushSpeedCms() const;
+	float CrewTime(float Seconds) const;
+
+	float PushStartedAt = -1.f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAircraftMovementComponent> Movement;

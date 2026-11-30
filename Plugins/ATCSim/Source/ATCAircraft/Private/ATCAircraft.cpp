@@ -1,5 +1,6 @@
 #include "ATCAircraft.h"
 #include "AircraftIdentityComponent.h"
+#include "AircraftLightsComponent.h"
 #include "AircraftMovementComponent.h"
 #include "AircraftTypeData.h"
 #include "ATCGameplayTags.h"
@@ -60,6 +61,9 @@ AATCAircraft::AATCAircraft()
 
 	EngineSound = CreateDefaultSubobject<UATCSoundComponent>(TEXT("EngineSound"));
 	EngineSound->SetupAttachment(RootComponent);
+
+	AircraftLights = CreateDefaultSubobject<UAircraftLightsComponent>(TEXT("AircraftLights"));
+	AircraftLights->SetupAttachment(RootComponent);
 }
 
 float AATCAircraft::GetEngineThrust() const
@@ -79,20 +83,63 @@ float AATCAircraft::GetEngineThrust() const
 		return 0.3f;
 	}
 	if (Push == EPushbackState::Pushing || Push == EPushbackState::Stopping || Push == EPushbackState::TugDisconnecting
-		|| (Push == EPushbackState::Completed && Taxi == ETaxiState::Idle))
+		|| (Push == EPushbackState::Completed && (Taxi == ETaxiState::Idle || Taxi == ETaxiState::Arrived)))
 	{
-		return 0.22f;   // the engines start during the push
+		// The engines start during the push, one after the other
+		const float Seconds = Push == EPushbackState::Pushing || Push == EPushbackState::Stopping ? PushbackController->GetPushSeconds() : 99.f;
+		return Seconds < 12.f ? 0.f : Seconds < 35.f ? 0.12f : 0.22f;
 	}
 	return 0.f;   // at the stand: engines off
 }
 
 void AATCAircraft::UpdateEngineSound()
 {
+	UpdateEngineNow();
+	UpdateLights();
+}
+
+void AATCAircraft::UpdateEngineNow()
+{
 	const float Thrust = GetEngineThrust();
 	if (EngineSound && !FMath::IsNearlyEqual(Thrust, EngineSound->GetThrust()))
 	{
 		EngineSound->SetThrust(Thrust);
 	}
+}
+
+FATCDestination AATCAircraft::GetDestination() const
+{
+	return FATCFlightPlan::Destination(Identity->Callsign.ToString(), AircraftType);
+}
+
+void AATCAircraft::UpdateLights()
+{
+	if (!AircraftLights || !HasActorBegunPlay())
+	{
+		return;
+	}
+	const ETaxiState Taxi = TaxiController->GetState();
+	const EPushbackState Push = PushbackController->GetState();
+	const float Now = GetWorld()->GetTimeSeconds();
+	ArrivedAt = Taxi == ETaxiState::Arrived ? (ArrivedAt < 0.f ? Now : ArrivedAt) : -1.f;
+	const bool bFlying = bTakingOff || bLanding;
+	const bool bTaxiing = Taxi == ETaxiState::Taxiing || Taxi == ETaxiState::Braking || Taxi == ETaxiState::Holding;
+	const bool bPushing = Push != EPushbackState::Parked && Push != EPushbackState::Requested && Push != EPushbackState::Completed;
+	// Just off the runway: until the tail is clear of it
+	const bool bVacating = bTaxiing && TaxiController->bPriority && Movement->Distance - LandingStartCm < 15000.f;
+	// Lined up at the end of its departure route (not: parked after the taxi-in of its arrival)
+	const bool bLinedUp = Taxi == ETaxiState::Arrived && Identity->bRemoveAtRouteEnd && TaxiController->Route && TaxiController->Route->RouteTag.ToString().Contains(TEXT(".Rwy"));
+	const bool bRunway = bFlying || bVacating || bLinedUp || (bTaxiing && TaxiController->IsPastHoldingPoint());
+	FAircraftLightSwitches On;
+	On.bNavigation = true;
+	// From before the push (the tug connects) until the engines have run down on the stand
+	UpdateEngineNow();
+	On.bBeacon = bFlying || bTaxiing || bPushing || (Push == EPushbackState::Completed && (Taxi == ETaxiState::Idle || Taxi == ETaxiState::Arrived)) || (ArrivedAt >= 0.f && (Now - ArrivedAt < 25.f || bRunway));
+	On.bStrobe = bRunway || (bTaxiing && TaxiController->IsCrossingRunway());
+	On.bLanding = bRunway;
+	// The taxi light goes out when it holds, and for the marshaller on the last metres
+	On.bTaxi = bFlying || bVacating || (bTaxiing && Taxi != ETaxiState::Holding && TaxiController->GetEndDistance() - Movement->Distance > 2000.f) || bRunway;
+	AircraftLights->Switch(On);
 }
 
 void AATCAircraft::OnConstruction(const FTransform& Transform)
@@ -163,10 +210,12 @@ void AATCAircraft::ApplyType()
 
 	// The airline's own model when the type has one (KLM1427 -> the KLM livery), else the type's model
 	UStaticMesh* Model = nullptr;
+	UMaterialInterface* Paint = nullptr;
 	FTransform Offset;
 	if (const FAircraftLivery* Livery = AircraftType ? AircraftType->FindLivery(Identity->Callsign) : nullptr)
 	{
 		Model = Livery->Mesh.LoadSynchronous();
+		Paint = Livery->Paint.LoadSynchronous();
 		Offset = Livery->MeshOffset;
 	}
 	if (!Model && AircraftType)
@@ -177,8 +226,15 @@ void AATCAircraft::ApplyType()
 	if (Model)
 	{
 		Body->SetStaticMesh(Model);
+		Body->EmptyOverrideMaterials();
+		if (Paint)
+		{
+			Body->SetMaterialByName(TEXT("PAINT"), Paint);
+		}
 		Body->SetRelativeTransform(Offset);
 		Wings->SetVisibility(false);
+		const FAircraftLivery* Own = AircraftType->FindLivery(Identity->Callsign);
+		AircraftLights->Setup(Own && Own->Lights.IsSet() ? Own->Lights : AircraftType->Lights);
 		return;
 	}
 
@@ -211,6 +267,11 @@ void AATCAircraft::BeginPlay()
 	TaxiController->OnRouteFinished.AddDynamic(this, &AATCAircraft::HandleRouteFinished);
 	TaxiController->OnTrafficAhead.AddDynamic(this, &AATCAircraft::HandleTrafficAhead);
 	PushbackController->OnPushbackStateChanged.AddDynamic(this, &AATCAircraft::HandlePushbackState);
+
+	Pilot = FATCPilot::For(Identity->Callsign.ToString());
+	TaxiController->PilotTaxi = Pilot.Taxi;
+	TaxiController->PilotTurn = Pilot.Turn;
+	GetWorldTimerManager().SetTimer(LightsTimer, this, &AATCAircraft::UpdateLights, 1.f, true, FMath::FRandRange(0.1f, 1.f));
 
 	if (UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>())
 	{
@@ -320,9 +381,10 @@ void AATCAircraft::HandleRouteFinished()
 	Report(TAG_ATC_Event_Taxi_Arrived, TaxiController->Route ? TaxiController->Route->RouteTag.ToString() : FString());
 	if (Identity->bRemoveAtRouteEnd)
 	{
-		// Lined up: wait for the gap, then go
+		// Lined up: wait for the gap, then go; one crew is ready sooner than another, a heavy one takes a little longer
+		const bool bHeavy = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy;
 		FTimerHandle Handle;
-		GetWorldTimerManager().SetTimer(Handle, this, &AATCAircraft::StartTakeoff, FMath::Max(Identity->RemoveDelaySeconds, 0.01f));
+		GetWorldTimerManager().SetTimer(Handle, this, &AATCAircraft::StartTakeoff, FMath::Max(Identity->RemoveDelaySeconds * Pilot.LineUp * (bHeavy ? 1.2f : 1.f), 0.01f));
 	}
 	else
 	{
@@ -342,13 +404,24 @@ void AATCAircraft::StartTakeoff()
 	PitchDeg = 0.f;
 	FlightPathDeg = 0.f;
 	bLiftedOff = false;
+	// Heavier flights roll longer and rotate later, at a higher speed; the crew has its own way of rotating. Same callsign,
+	// same takeoff; no two flights at the same place on the runway
+	const FAircraftHandling Handling = AircraftType ? AircraftType->Handling : FAircraftHandling();
+	FRandomStream Flight(int32(GetTypeHash(Identity->Callsign.ToString())) ^ 0x7A4E);
+	const float Load = Flight.FRand();
+	RotateSpeedKt = FMath::Clamp(FMath::Lerp(float(Handling.RotateSpeedKt.X), float(Handling.RotateSpeedKt.Y), Load) + Flight.FRandRange(-2.f, 2.f),
+		float(Handling.RotateSpeedKt.X), float(Handling.RotateSpeedKt.Y));
+	const float RollM = FMath::Lerp(float(Handling.TakeoffRollM.X), float(Handling.TakeoffRollM.Y), FMath::Clamp(Load + Flight.FRandRange(-0.2f, 0.2f), 0.f, 1.f));
+	// 15 % more than v^2 / 2s: the engines spool up, and the drag takes some of it away near Vr (TickTakeoff)
+	TakeoffAccelCms2 = 1.15f * FMath::Square(RotateSpeedKt * ATCUnits::KnotsToCms) / (2.f * RollM * ATCUnits::MetersToCm);
+	RotateGoalDeg = Flight.FRandRange(float(Handling.RotatePitchDeg.X), float(Handling.RotatePitchDeg.Y));
+	RotateRateDeg = Handling.RotateRateDeg * Pilot.Rotate;
+	ClimbGoalDeg = Handling.ClimbDeg * Pilot.Climb * FMath::Lerp(1.06f, 0.93f, Load);
+	RollRateMaxDeg = Handling.RollRateDeg;
+	GroundEffect = Handling.GroundEffect;
+	PitchRateDeg = PathRateDeg = RollRateDeg = RollDeg = 0.f;
 	// The runway centre line from the lineup straight (the route's last 60 m lie on the painted centre line): the roll and
 	// the climb-out stay on it (user 18-11-2026; the nose direction alone drifted metres off over 2 km)
-	// Heavier ones accelerate slower and rotate later: Vr about the approach speed + 10 kt; a few percent per flight (weight)
-	FRandomStream Flight(int32(GetTypeHash(Identity->Callsign.ToString())) ^ 0x7A4E);
-	const EWakeCategory Wake = AircraftType ? AircraftType->WakeCategory : EWakeCategory::Medium;
-	TakeoffAccelCms2 = (Wake == EWakeCategory::Super ? 170.f : Wake == EWakeCategory::Heavy ? 190.f : 230.f) * Flight.FRandRange(0.9f, 1.1f);
-	RotateSpeedKt = (AircraftType && AircraftType->ApproachSpeedKt > 0.f ? AircraftType->ApproachSpeedKt : 140.f) + 10.f + Flight.FRandRange(-4.f, 6.f);
 	bTakeoffOnLine = false;
 	if (const ATaxiRoute* Route = TaxiController->Route)
 	{
@@ -372,15 +445,26 @@ void AATCAircraft::StartTakeoff()
 			bTakeoffOnLine = !TakeoffLineDir.IsNearlyZero() && (TakeoffLineDir | GetActorForwardVector().GetSafeNormal2D()) > 0.98f;
 		}
 	}
-	// The departure (SID): from the Kaagbaan (24) straight on or a left turn, from the Polderbaan (36L) straight, left or
-	// right (user 18-11-2026); 25 to 70 degrees, flown from 150 m up
+	// The departure: towards its destination, over the world (FATCFlightPlan)
 	const FString RouteTag = TaxiController->Route ? TaxiController->Route->RouteTag.ToString() : FString();
 	const FString Runway = RouteTag.Contains(TEXT(".Rwy")) ? RouteTag.RightChop(RouteTag.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4) : FString();
-	const TArray<float> Turns = Runway == TEXT("24") ? TArray<float>{ 0.f, -1.f } : Runway == TEXT("36L") ? TArray<float>{ 0.f, -1.f, 1.f } : TArray<float>{ 0.f };
-	DepartureTurnLeftDeg = Turns[Flight.RandHelper(Turns.Num())] * Flight.FRandRange(25.f, 70.f);
-	UE_LOG(LogATC, Display, TEXT("%s takeoff roll %s: line heading %.2f, nose %.2f, Vr %.0f kt, %.1f m/s2, then %s"), *Identity->Callsign.ToString(),
-		bTakeoffOnLine ? TEXT("on the centre line") : TEXT("along the nose"), TakeoffLineDir.Rotation().Yaw, GetActorRotation().Yaw, RotateSpeedKt, TakeoffAccelCms2 / 100.f,
-		DepartureTurnLeftDeg == 0.f ? TEXT("straight on") : *FString::Printf(TEXT("a %.0f degree %s turn"), FMath::Abs(DepartureTurnLeftDeg), DepartureTurnLeftDeg > 0.f ? TEXT("right") : TEXT("left")));
+	const float LineYaw = bTakeoffOnLine ? TakeoffLineDir.Rotation().Yaw : GetActorRotation().Yaw;
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	// Without a geo-referenced map: the runway's number is its direction
+	const float NorthYaw = Traffic && Traffic->NorthYawDeg.IsSet() ? Traffic->NorthYawDeg.GetValue() : LineYaw - 10.f * FCString::Atof(*Runway);
+	Departure = FATCFlightPlan::Departure(Identity->Callsign.ToString(), AircraftType, Runway, LineYaw - NorthYaw);
+	for (FATCDepartureLeg& Leg : Departure.Legs)
+	{
+		Leg.TrackDeg += NorthYaw;   // from here a yaw in the map
+	}
+	DepartureLeg = 0;
+	bInLeg = false;
+	FlownCm = 0.f;
+	HoldYawDeg = LineYaw;
+	const FATCDestination To = GetDestination();
+	UE_LOG(LogATC, Display, TEXT("%s takeoff %s %s to %s (%s, course %.0f): %s departure %.0f%s, Vr %.0f kt after %.0f m, pitch %.1f at %.1f deg/s, %s crew"), *Identity->Callsign.ToString(),
+		Runway.IsEmpty() ? TEXT("-") : *Runway, AircraftType ? *AircraftType->ICAOType.ToString() : TEXT("?"), *To.City, *FATCFlightPlan::RegionName(To.Region), To.CourseDeg,
+		*Departure.Exit, Departure.OutboundDeg, Departure.bAlternative ? TEXT(" (alternative)") : TEXT(""), RotateSpeedKt, RollM, RotateGoalDeg, RotateRateDeg, Pilot.Style);
 	Movement->ClearPath();   // off the taxi network: from here the aircraft flies itself
 	LeaveTaxiNetwork();
 	SetActorTickEnabled(true);
@@ -498,11 +582,18 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	const bool bHeavy = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy;
 	// Which landings get wind: one series for the whole session (from the callsigns the share came out 1 in 8, not 1 in 4)
 	static FRandomStream WindDraws(2026);
-	const bool bWindy = WindDraws.FRand() < CVarCrosswindShare.GetValueOnGameThread();
+	// With a weather that has wind: its crosswind on this runway. Otherwise now and then a gusty one
+	const UTrafficSubsystem* Weather = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const float FromDeg = Weather && Weather->NorthYawDeg.IsSet() ? Weather->WindFromDeg - (float(LandingDirection.Rotation().Yaw) - Weather->NorthYawDeg.GetValue()) : 0.f;
+	const float WeatherCross = Weather ? Weather->WindSpeedKt * FMath::Sin(FMath::DegreesToRadians(FromDeg)) : 0.f;
+	const bool bWet = Weather && Weather->bWetRunway;
+	const bool bRealWind = Weather && Weather->WindSpeedKt >= 14.f;
+	const bool bWindy = WindDraws.FRand() < CVarCrosswindShare.GetValueOnGameThread() || (bRealWind && FMath::Abs(WeatherCross) > 7.f);
 	const int32 FlightSeed = int32((GetTypeHash(Identity->Callsign.ToString()) ^ 0x5EEDu) * 2654435761u >> 1);
 	FRandomStream Flight(FlightSeed);
 	CrosswindKt = bWindy ? Flight.FRandRange(10.f, 25.f) * (Flight.FRand() < 0.5f ? -1.f : 1.f) : Flight.FRandRange(-4.f, 4.f);
-	const float GustKt = bWindy ? Flight.FRandRange(4.f, 10.f) : 0.f;
+	const float GustKt = bRealWind ? Weather->WindSpeedKt * Flight.FRandRange(0.2f, 0.5f) : bWindy ? Flight.FRandRange(4.f, 10.f) : 0.f;
+	CrosswindKt = bRealWind ? FMath::Clamp(WeatherCross + Flight.FRandRange(-3.f, 3.f), -35.f, 35.f) : CrosswindKt;
 	const float TypeKt = AircraftType && AircraftType->ApproachSpeedKt > 0.f ? AircraftType->ApproachSpeedKt : (bHeavy ? 145.f : 135.f);
 	ApproachSpeedCms = (TypeKt + Flight.FRandRange(-5.f, 5.f) + 0.5f * GustKt) * ATCUnits::KnotsToCms;
 	WanderLateralCm = FMath::Min(Flight.FRandRange(500.f, 1300.f) * (1.f + FMath::Abs(CrosswindKt) / 15.f), 2500.f);
@@ -524,12 +615,15 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	PilotDelay = PilotRandom.FRandRange(0.7f, 1.8f);
 	LatInputTimer = PilotRandom.FRandRange(0.f, PilotDelay);
 	VertInputTimer = PilotRandom.FRandRange(0.f, 2.f * PilotDelay);
-	// Not every touchdown on the same spot: a little short or a long float, within the touchdown zone of the white blocks
-	float Float = Flight.FRandRange(-2500.f, 6000.f);
+	// Not every touchdown on the same spot: a little short or a long float, within the touchdown zone of the white blocks.
+	// Wide-bodies float further on the cushion of air under their wings
+	const FAircraftHandling Handling = AircraftType ? AircraftType->Handling : FAircraftHandling();
+	float Float = Flight.FRandRange(-2500.f, 4000.f) + Flight.FRandRange(Handling.FloatM.X, Handling.FloatM.Y) * 100.f;
+	Float = FMath::Min(Float, FMath::Max(RolloutCm - FMath::Square(ApproachSpeedCms) / (2.f * 220.f), 2000.f));
 	TouchdownPoint += LandingDirection * Float;
 	RolloutCm = FMath::Max(RolloutCm - Float, 30000.f);
 	TouchdownSpeedCms = ApproachSpeedCms - 5.f * ATCUnits::KnotsToCms;
-	RolloutEndSpeedCms = FMath::Max(RolloutEndSpeedKt, 5.f) * ATCUnits::KnotsToCms;
+	RolloutEndSpeedCms = FMath::Max(RolloutEndSpeedKt * FMath::Min(Pilot.Exit, 1.05f), 5.f) * ATCUnits::KnotsToCms;
 
 	// How this pilot puts it down (user 23-11-2026: "some butter it and float a little, some land hard like cargo").
 	// Freighters are flown onto the runway, heavy and on the numbers; low-cost and short-haul crews land firm to make the
@@ -540,7 +634,7 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	static const TArray<FString> Freighters = { TEXT("FDX"), TEXT("UPS"), TEXT("NCA"), TEXT("CLX"), TEXT("GTI"), TEXT("ABW"), TEXT("MPH"), TEXT("CKS"), TEXT("BOX"), TEXT("GEC") };
 	static const TArray<FString> LowCost = { TEXT("EZY"), TEXT("EJU"), TEXT("RYR"), TEXT("VLG"), TEXT("TRA"), TEXT("IBS"), TEXT("TFL"), TEXT("WZZ") };
 	float ButterChance = 0.2f, FirmChance = 0.2f;
-	if (Freighters.Contains(Airline) || TypeCode == TEXT("B744") || TypeCode == TEXT("B77L"))
+	if (Freighters.Contains(Airline) || (AircraftType && AircraftType->IsFreighter()))
 	{
 		ButterChance = 0.05f;
 		FirmChance = 0.6f;
@@ -565,6 +659,14 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 		ButterChance *= 0.4f;
 		FirmChance = FMath::Min(FirmChance + 0.25f, 0.9f);
 	}
+	if (bWet)
+	{
+		// On a wet runway a positive landing, not a float: the tyres must get through the water
+		ButterChance *= 0.5f;
+		FirmChance = FMath::Min(FirmChance + 0.15f, 0.9f);
+	}
+	ButterChance *= Pilot.Soft;
+	FirmChance *= Pilot.Firm;
 	const float Draw = PilotRandom.FRand();
 	LandingStyle = Draw < ButterChance ? ELandingStyle::Butter : Draw < ButterChance + FirmChance ? ELandingStyle::Firm : ELandingStyle::Normal;
 	switch (LandingStyle)
@@ -573,15 +675,15 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	{
 		// Flare from higher up, held off just above the runway: floats 80 to 200 m further, bleeds a few knots, touches
 		// at about 60 ft/min and keeps the nose up for a few seconds. Not past the point where it could still brake for its exit
-		FlareHeightCm = 1500.f;
-		TouchdownSinkShare = 0.08f;
-		FlarePitchDeg = PilotRandom.FRandRange(6.5f, 7.f);
-		NoseHoldSeconds = PilotRandom.FRandRange(2.5f, 3.5f);
-		NoseDownRate = 1.f;
+		FlareHeightCm = Handling.FlareHeightM * PilotRandom.FRandRange(118.f, 135.f);
+		TouchdownSinkShare = PilotRandom.FRandRange(0.06f, 0.14f);
+		FlarePitchDeg = PilotRandom.FRandRange(6.2f, 7.f);
+		NoseHoldSeconds = Handling.NoseHoldSeconds * PilotRandom.FRandRange(1.2f, 1.5f);
+		NoseDownRate = 0.85f * Handling.NoseDownRate;
 		ThumpCm = 0.f;
 		TouchdownSpeedCms = ApproachSpeedCms - 8.f * ATCUnits::KnotsToCms;
 		const float Needed = (FMath::Square(TouchdownSpeedCms) - FMath::Square(RolloutEndSpeedCms)) / (2.f * 250.f);
-		const float Extra = FMath::Min(PilotRandom.FRandRange(8000.f, 20000.f), FMath::Max(RolloutCm - Needed, 0.f));
+		const float Extra = FMath::Min(PilotRandom.FRandRange(6000.f, 14000.f) * (1.f + 0.5f * Handling.GroundEffect), FMath::Max(RolloutCm - Needed, 0.f));
 		TouchdownPoint += LandingDirection * Extra;
 		RolloutCm -= Extra;
 		Float += Extra;
@@ -589,27 +691,31 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	}
 	case ELandingStyle::Firm:
 		// Short flare, on the aiming point at 300 to 500 ft/min: the gear takes a thump, the nose comes down right away
-		FlareHeightCm = 900.f;
-		TouchdownSinkShare = PilotRandom.FRandRange(0.5f, 0.65f);
-		FlarePitchDeg = PilotRandom.FRandRange(4.5f, 5.f);
-		NoseHoldSeconds = PilotRandom.FRandRange(0.5f, 0.9f);
-		NoseDownRate = 2.5f;
-		ThumpCm = PilotRandom.FRandRange(20.f, 30.f);
+		FlareHeightCm = Handling.FlareHeightM * PilotRandom.FRandRange(74.f, 88.f);
+		TouchdownSinkShare = PilotRandom.FRandRange(0.4f, 0.55f);
+		FlarePitchDeg = PilotRandom.FRandRange(4.5f, 5.2f);
+		NoseHoldSeconds = Handling.NoseHoldSeconds * PilotRandom.FRandRange(0.5f, 0.75f);
+		NoseDownRate = 1.35f * Handling.NoseDownRate;
+		ThumpCm = PilotRandom.FRandRange(12.f, 20.f);
 		TouchdownSpeedCms = ApproachSpeedCms - 3.f * ATCUnits::KnotsToCms;
-		if (Float > 1500.f)
 		{
-			TouchdownPoint -= LandingDirection * (Float - 1500.f);
-			RolloutCm += Float - 1500.f;
-			Float = 1500.f;
+			// On the numbers, or a few metres past them
+			const float Most = PilotRandom.FRandRange(-1500.f, 2600.f);
+			if (Float > Most)
+			{
+				TouchdownPoint -= LandingDirection * (Float - Most);
+				RolloutCm += Float - Most;
+				Float = Most;
+			}
 		}
 		break;
 	default:
-		FlareHeightCm = 1200.f;
-		TouchdownSinkShare = 0.3f;
-		FlarePitchDeg = 6.f;
-		NoseHoldSeconds = 1.5f;
-		NoseDownRate = 1.5f;
-		ThumpCm = 8.f;
+		FlareHeightCm = Handling.FlareHeightM * PilotRandom.FRandRange(93.f, 110.f);
+		TouchdownSinkShare = PilotRandom.FRandRange(0.2f, 0.34f);
+		FlarePitchDeg = PilotRandom.FRandRange(5.4f, 6.3f);
+		NoseHoldSeconds = Handling.NoseHoldSeconds * PilotRandom.FRandRange(0.85f, 1.25f);
+		NoseDownRate = Handling.NoseDownRate;
+		ThumpCm = PilotRandom.FRandRange(4.f, 8.f);
 		break;
 	}
 	RolloutDecelCms2 = FMath::Clamp((FMath::Square(TouchdownSpeedCms) - FMath::Square(RolloutEndSpeedCms)) / (2.f * RolloutCm), 100.f, 350.f);
@@ -618,6 +724,8 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	PitchDeg = 2.5f;
 	RollDeg = 0.f;
 	SinceTouchdown = -1.f;
+	NoseRateDeg = 0.f;
+	BrakeCms2 = 0.f;
 	bSidestep = ApproachRoute && PlanSidestep(ApproachRoute);
 	if (bSidestep)
 	{
@@ -663,7 +771,10 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 		// the exit, half a minute of rollout away, like traffic a controller clears a landing behind: decide 50 m before
 		// touchdown (17-11-2026: two wide-bodies went around behind one taxiing in at 12 kt and one passing at 7 kt)
 		const bool bMovingOff = Ahead && !Ahead->IsLanding() && Ahead->Movement->Speed > 50.f;
-		const float DecideCm = Ahead && Ahead->IsLanding() ? 15000.f : bMovingOff ? 5000.f : 150000.f;
+		// Rolling at 5 kt or more it is off long before this one, with half a minute of rollout to come, needs the exit: it
+		// lands behind it, and waits a moment on the rollout if it must (25-11-2026: 4 go-arounds behind traffic at 5 to 11 kt)
+		const bool bRollingOff = bMovingOff && Ahead->Movement->Speed > 230.f;
+		const float DecideCm = Ahead && Ahead->IsLanding() ? 15000.f : bRollingOff ? 0.f : bMovingOff ? 5000.f : 150000.f;
 		// Taken: on to the next exit down the runway, or an earlier one. Those taken too: it goes around (user 24-11-2026)
 		if (!bExitReserved && LandingToGoCm > 0.f && LandingToGoCm < DecideCm && !TryOtherExit())
 		{
@@ -709,7 +820,14 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	}
 	else
 	{
-		LandingSpeedCms = FMath::Max(LandingSpeedCms - RolloutDecelCms2 * DeltaSeconds, RolloutEndSpeedCms);
+		// The rollout (user 25-11-2026: roll out first, then slow down gradually): drag and spoilers while the nose is still
+		// up, then reversers and brakes, coming in smoothly; every moment just what still brings it to its exit at taxi speed
+		const float Left = FMath::Max(RolloutCm + LandingToGoCm, 500.f);
+		const float Needed = FMath::Clamp((FMath::Square(LandingSpeedCms) - FMath::Square(RolloutEndSpeedCms)) / (2.f * Left), 0.f, 380.f);
+		const float First = PitchDeg > 0.6f ? FMath::Max(FMath::Min(Needed, 70.f), 0.6f * Needed) : Needed;
+		const bool bHeavy = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy;
+		BrakeCms2 = FMath::FInterpConstantTo(BrakeCms2, First, DeltaSeconds, (bHeavy ? 60.f : 90.f) + 0.5f * FMath::Max(Needed - 200.f, 0.f));
+		LandingSpeedCms = FMath::Max(LandingSpeedCms - BrakeCms2 * DeltaSeconds, RolloutEndSpeedCms);
 	}
 	LandingToGoCm -= LandingSpeedCms * DeltaSeconds;
 	// Touchdown: the reversers roar
@@ -741,9 +859,14 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	else
 	{
 		SinceTouchdown = SinceTouchdown < 0.f ? 0.f : SinceTouchdown + DeltaSeconds;
-		if (SinceTouchdown > NoseHoldSeconds)
+		// The nose is held up, dips a moment when the spoilers come up, and is then let down slowly onto the nose gear
+		const bool bLetDown = SinceTouchdown > NoseHoldSeconds;
+		const float WantRate = bLetDown ? -FMath::Min(NoseDownRate, 0.2f + 1.4f * PitchDeg) : 0.f;
+		NoseRateDeg = FMath::FInterpConstantTo(NoseRateDeg, WantRate, DeltaSeconds, 1.6f);
+		PitchDeg = FMath::Max(PitchDeg + NoseRateDeg * DeltaSeconds, 0.f);
+		if (SinceTouchdown > 0.5f && SinceTouchdown < 1.7f && PitchDeg > 1.f)
 		{
-			PitchDeg = FMath::FInterpConstantTo(PitchDeg, 0.f, DeltaSeconds, NoseDownRate);
+			ThumpPitch -= 0.5f * FMath::Sin(PI * (SinceTouchdown - 0.5f) / 1.2f);
 		}
 		// The gear compresses (the model is rigid: it sinks a few cm), springs back and lifts the aircraft a little, then it
 		// settles; the nose dips with it and the wings rock once
@@ -753,8 +876,8 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 			const float Phase = SinceTouchdown / ThumpSeconds;
 			const float Bounce = Phase < 0.35f ? -0.3f * FMath::Sin(PI * Phase / 0.35f) : 0.6f * FMath::Sin(PI * (Phase - 0.35f) / 0.65f);
 			Height += ThumpCm * Bounce;
-			ThumpPitch = -0.04f * ThumpCm * FMath::Sin(PI * Phase) * (1.f - Phase);
-			ThumpRoll = 0.025f * ThumpCm * FMath::Sin(2.f * PI * 1.5f * Phase) * (1.f - Phase);
+			ThumpPitch -= 0.04f * ThumpCm * FMath::Sin(PI * Phase) * (1.f - Phase);
+			ThumpRoll = 0.02f * ThumpCm * FMath::Sin(2.f * PI * 1.5f * Phase) * (1.f - Phase);
 		}
 	}
 
@@ -831,11 +954,12 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 				}
 			}
 		}
-		Movement->SetPath(Route->Spline, ETravelDirection::Forward, true, LandingStartCm, true);
+		// No jump: it keeps its place and heading and joins the line of the exit as it rolls
+		Movement->SetPath(Route->Spline, ETravelDirection::Forward, true, LandingStartCm, false);
 		// Off the runway first: until it is on its stand it goes before ground traffic, or it blocks its runway's exits
 		TaxiController->bPriority = true;
 		TaxiController->StartTaxiOnLane(Route, Lane, LandingStartCm, LandingEndCm);
-		Movement->Speed = LandingSpeedCms;
+		Movement->TakeOver(LandingSpeedCms, -BrakeCms2);
 		UE_LOG(LogATC, Display, TEXT("%s landed, rolling out at %.0f kt onto %s"), *Identity->Callsign.ToString(),
 			LandingSpeedCms / ATCUnits::KnotsToCms, *Lane->RouteTag.ToString());
 		Report(TAG_ATC_Event_Traffic_Landed, Lane->RouteTag.ToString());
@@ -1025,57 +1149,133 @@ void AATCAircraft::StartGoAround()
 	// Still in the air, coming down the glide path: the nose comes up and the descent turns into a climb
 	bLiftedOff = true;
 	FlightPathDeg = -3.f;
+	const FAircraftHandling Handling = AircraftType ? AircraftType->Handling : FAircraftHandling();
+	Departure = FATCDeparture();
+	DepartureLeg = 0;
+	bInLeg = false;
+	FlownCm = 0.f;
+	HoldYawDeg = GetActorRotation().Yaw;
+	TakeoffLineStart = TouchdownPoint;
+	RotateSpeedKt = LandingSpeedCms / ATCUnits::KnotsToCms;
+	TakeoffAccelCms2 = 120.f;
+	RotateGoalDeg = FMath::Max(float(Handling.RotatePitchDeg.Y), 11.f);
+	RotateRateDeg = Handling.RotateRateDeg;
+	ClimbGoalDeg = 0.9f * Handling.ClimbDeg;
+	RollRateMaxDeg = Handling.RollRateDeg;
+	GroundEffect = Handling.GroundEffect;
+	PitchRateDeg = PathRateDeg = RollRateDeg = 0.f;
 	UpdateEngineSound();
 }
 
 void AATCAircraft::TickTakeoff(float DeltaSeconds)
 {
-	// Takeoff roll at about 2 m/s2. At VR the nose comes up at 2.5 degrees a second to 13 degrees, the aircraft still
-	// rolling on its main gear (rotating about it); it lifts off at about 8 degrees, and the climb angle of its path
-	// builds up smoothly to the pitch minus 6 degrees (the wing's angle of attack): 7 degrees at full pitch
 	TakeoffSeconds += DeltaSeconds;
+	const bool bHeavy = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy;
 	const float Rotate = RotateSpeedKt * ATCUnits::KnotsToCms;
-	TakeoffSpeedCms += (TakeoffSpeedCms < Rotate ? TakeoffAccelCms2 : 0.4f * TakeoffAccelCms2) * DeltaSeconds;
-	if (TakeoffSpeedCms >= Rotate)
+	const float HeightCm = GetActorLocation().Z - TakeoffLineStart.Z;
+
+	// Speed: the engines spool up in a few seconds, the drag grows; in the air it climbs at Vr + 20 kt and speeds up from
+	// about 350 m (1,200 ft), with the nose a little lower
+	const bool bSpeedUp = bLiftedOff && HeightCm > 35000.f;
+	if (!bLiftedOff)
 	{
-		PitchDeg = FMath::Min(PitchDeg + 2.5f * DeltaSeconds, 13.f);
+		const float Spool = FMath::SmoothStep(0.f, 1.f, TakeoffSeconds / (bHeavy ? 6.f : 4.5f));
+		const float Share = TakeoffSpeedCms / FMath::Max(Rotate, 1.f);
+		TakeoffSpeedCms += TakeoffAccelCms2 * Spool * (1.f - 0.25f * FMath::Min(Share * Share, 1.4f)) * (PitchDeg > 2.f ? 0.75f : 1.f) * DeltaSeconds;
 	}
-	bLiftedOff |= PitchDeg >= 8.f;
+	else
+	{
+		const float Goal = bSpeedUp ? (bHeavy ? 235.f : 220.f) : RotateSpeedKt + 20.f;
+		TakeoffSpeedCms = FMath::FInterpConstantTo(TakeoffSpeedCms, FMath::Max(Goal * ATCUnits::KnotsToCms, TakeoffSpeedCms), DeltaSeconds, bSpeedUp ? 45.f : 0.4f * TakeoffAccelCms2);
+	}
+
+	// Rotation: the nose comes up gently, at the type's rate, and eases into the attitude; a crew rotates a little late or
+	// early. Once airborne a degree and a half more. A change of attitude itself has inertia: no jerks
+	float PitchGoal = 0.f;
+	if (TakeoffSpeedCms >= Rotate + Pilot.RotateDelay * 0.75f * TakeoffAccelCms2 || bLiftedOff)
+	{
+		PitchGoal = RotateGoalDeg + (bLiftedOff ? 1.5f : 0.f) - (bSpeedUp ? 2.5f : 0.f);
+	}
+	const float Nose = PitchGoal - PitchDeg;
+	const float WantPitchRate = FMath::Clamp(Nose / 0.9f, -0.8f, bLiftedOff && !bGoingAround ? 0.7f * RotateRateDeg : RotateRateDeg);
+	PitchRateDeg = FMath::FInterpConstantTo(PitchRateDeg, WantPitchRate, DeltaSeconds, bHeavy ? 1.1f : 1.8f);
+	PitchDeg += PitchRateDeg * DeltaSeconds;
+
+	// Off the ground at about three quarters of the rotation; the climb follows the nose, held back by the ground effect
+	// (the cushion of air under a big wing) close to the runway
+	const float LiftDeg = 0.72f * RotateGoalDeg;
+	if (!bLiftedOff && PitchDeg >= LiftDeg)
+	{
+		bLiftedOff = true;
+		UE_LOG(LogATC, Display, TEXT("%s airborne, %.0f m down the runway, %.0f kt"), *Identity->Callsign.ToString(),
+			FVector::Dist2D(GetActorLocation(), TakeoffLineStart) / 100.f, TakeoffSpeedCms / ATCUnits::KnotsToCms);
+	}
 	if (bLiftedOff)
 	{
-		FlightPathDeg = FMath::FInterpConstantTo(FlightPathDeg, FMath::Max(PitchDeg - 6.f, 0.f), DeltaSeconds, 2.f);
+		const float HalfSpan = AircraftType ? AircraftType->GetHalfSpanCm() : 1800.f;
+		const float Cushion = 1.f - 0.6f * GroundEffect * FMath::Exp(-FMath::Max(HeightCm, 0.f) / (0.7f * HalfSpan));
+		const float PathGoal = ClimbGoalDeg * FMath::Clamp((PitchDeg - 0.45f * LiftDeg) / FMath::Max(RotateGoalDeg - 0.45f * LiftDeg, 1.f), 0.f, 1.15f) * (bSpeedUp ? 0.85f : 1.f);
+		const float WantPathRate = FMath::Clamp((PathGoal - FlightPathDeg) / 1.2f, -1.f, (bHeavy ? 1.3f : 1.8f) * Cushion);
+		PathRateDeg = FMath::FInterpConstantTo(PathRateDeg, WantPathRate, DeltaSeconds, 1.2f);
+		FlightPathDeg += PathRateDeg * DeltaSeconds;
+		FlightPathDeg = bGoingAround ? FlightPathDeg : FMath::Max(FlightPathDeg, 0.f);
+		FlownCm += TakeoffSpeedCms * DeltaSeconds;
 	}
+
+	// The departure: straight along the runway until its first turn, then leg by leg. The bank makes the turn (g tan(bank) / v),
+	// rolls in and out at the type's rate; wings level before 150 m
 	FRotator Rotation = GetActorRotation();
-	Rotation.Pitch = PitchDeg;
-	// The departure turn from 150 m up, at the standard rate (3 degrees a second) with the bank that flies it; until then on
-	// the centre line, wings level (a go-around out of the sidestep turn climbs straight ahead)
-	const bool bTurning = !bGoingAround && DepartureTurnLeftDeg != 0.f && GetActorLocation().Z - TakeoffLineStart.Z > 15000.f;
-	if (bTakeoffOnLine && !bTurning && FMath::Abs(DepartureTurnLeftDeg) > 0.f && GetActorLocation().Z - TakeoffLineStart.Z > 15000.f)
+	if (!bInLeg && bLiftedOff && Departure.Legs.IsValidIndex(DepartureLeg))
 	{
-		bTakeoffOnLine = false;
+		const FATCDepartureLeg& Leg = Departure.Legs[DepartureLeg];
+		if (HeightCm > Leg.HeightM * 100.f && FlownCm > Leg.FromM * 100.f)
+		{
+			bInLeg = true;
+			bTakeoffOnLine = false;
+			LegTurnLeftDeg = FRotator::NormalizeAxis(Leg.TrackDeg - Rotation.Yaw);
+			if (Leg.Turn != 0 && LegTurnLeftDeg * Leg.Turn < 0.f && FMath::Abs(LegTurnLeftDeg) > 60.f)
+			{
+				LegTurnLeftDeg += Leg.Turn * 360.f;   // the long way round, on the side of the departure
+			}
+		}
 	}
+	float WantRoll = 0.f;
+	if (bInLeg)
+	{
+		const float Bank = Departure.Legs[DepartureLeg].BankDeg;
+		WantRoll = FMath::Clamp(1.5f * LegTurnLeftDeg, -Bank, Bank);
+	}
+	else if (bLiftedOff && !bTakeoffOnLine)
+	{
+		WantRoll = FMath::Clamp(2.f * FRotator::NormalizeAxis(HoldYawDeg - Rotation.Yaw), -4.f, 4.f);
+	}
+	// Small corrections by hand in the first climb
+	WantRoll += bLiftedOff && !bInLeg ? 0.5f * FMath::Sin(0.9f * TakeoffSeconds + 2.f * Pilot.Bank) : 0.f;
+	const float WantRollRate = bLiftedOff ? FMath::Clamp((WantRoll - RollDeg) / 0.8f, -RollRateMaxDeg, RollRateMaxDeg) : -RollDeg;
+	RollRateDeg = FMath::FInterpConstantTo(RollRateDeg, WantRollRate, DeltaSeconds, 1.6f * RollRateMaxDeg);
+	RollDeg += RollRateDeg * DeltaSeconds;
 	if (bTakeoffOnLine)
 	{
 		Rotation.Yaw = TakeoffLineDir.Rotation().Yaw;
 	}
-	float TargetRoll = 0.f;
-	if (bTurning)
+	else if (bLiftedOff)
 	{
-		bTakeoffOnLine = false;
-		// Standard rate (3 degrees a second), but airliners bank at most 25 degrees: slower when fast
-		const float RateDeg = FMath::Min(3.f, FMath::RadiansToDegrees(981.f * FMath::Tan(FMath::DegreesToRadians(25.f)) / FMath::Max(TakeoffSpeedCms, 1.f)));
-		const float Step = FMath::Min(RateDeg * DeltaSeconds, FMath::Abs(DepartureTurnLeftDeg));
-		Rotation.Yaw += FMath::Sign(DepartureTurnLeftDeg) * Step;
-		DepartureTurnLeftDeg -= FMath::Sign(DepartureTurnLeftDeg) * Step;
-		TargetRoll = FMath::Sign(DepartureTurnLeftDeg) * FMath::RadiansToDegrees(FMath::Atan(TakeoffSpeedCms * FMath::DegreesToRadians(RateDeg) / 981.f));
-		TargetRoll = FMath::Abs(DepartureTurnLeftDeg) < 8.f ? TargetRoll * FMath::Abs(DepartureTurnLeftDeg) / 8.f : TargetRoll;   // rolling out
+		const float Turned = FMath::RadiansToDegrees(981.f * FMath::Tan(FMath::DegreesToRadians(RollDeg)) / FMath::Max(TakeoffSpeedCms, 1.f)) * DeltaSeconds;
+		Rotation.Yaw += Turned;
+		LegTurnLeftDeg -= bInLeg ? Turned : 0.f;
+		if (bInLeg && FMath::Abs(LegTurnLeftDeg) < 0.6f)
+		{
+			bInLeg = false;
+			HoldYawDeg = Departure.Legs[DepartureLeg].TrackDeg;
+			++DepartureLeg;
+		}
 	}
-	RollDeg = FMath::FInterpConstantTo(RollDeg, TargetRoll, DeltaSeconds, 6.f);
+	Rotation.Pitch = PitchDeg;
 	Rotation.Roll = RollDeg;
-	const float ClimbDeg = FlightPathDeg;
+
+	const float Path = FMath::DegreesToRadians(FlightPathDeg);
 	const FVector Flat = FRotator(0.f, Rotation.Yaw, 0.f).Vector();
-	const FVector Velocity = (Flat * FMath::Cos(FMath::DegreesToRadians(ClimbDeg)) + FVector::UpVector * FMath::Sin(FMath::DegreesToRadians(ClimbDeg))) * TakeoffSpeedCms;
-	FVector Location = GetActorLocation() + Velocity * DeltaSeconds;
+	FVector Location = GetActorLocation() + (Flat * FMath::Cos(Path) + FVector::UpVector * FMath::Sin(Path)) * TakeoffSpeedCms * DeltaSeconds;
 	if (bTakeoffOnLine)
 	{
 		// Any sideways offset from the centre line (a few centimetres at the lineup) goes away within a few seconds
@@ -1085,8 +1285,8 @@ void AATCAircraft::TickTakeoff(float DeltaSeconds)
 	}
 	SetActorLocationAndRotation(Location, Rotation);
 
-	// Out of sight of the tower: about 600 m up, or after two minutes
-	if (TakeoffSeconds > 120.f || (ClimbDeg > 0.f && GetActorLocation().Z > 60000.f))
+	// Out of sight of the tower, well on its way: 2,400 m up or 18 km out (a go-around: 600 m)
+	if (TakeoffSeconds > 330.f || (bLiftedOff && (HeightCm > (bGoingAround ? 60000.f : 240000.f) || FlownCm > 1800000.f)))
 	{
 		Remove();
 	}

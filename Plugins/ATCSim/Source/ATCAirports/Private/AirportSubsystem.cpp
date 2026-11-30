@@ -113,6 +113,12 @@ void UAirportSubsystem::HandleActorsInitialized(const FActorsInitializedParams& 
 	// Before the first frame, also without a scenario: the EHAM map's screen space GI breaks in stereo (an engine ensure about
 	// one AO texture per view, then now and then a crash in a render task)
 	ApplyRenderProfile();
+	// Which way is north: the departures turn towards their destinations
+	const UAirportData* MapAirport = UAirportData::FindForWorld(World);
+	if (UTrafficSubsystem* Traffic = World->GetSubsystem<UTrafficSubsystem>(); Traffic && MapAirport)
+	{
+		Traffic->NorthYawDeg = MapAirport->NorthOffsetDeg;
+	}
 	// A moment after BeginPlay: a follow camera in the map (the EHAM spline aircraft) takes the view on its first tick
 	FTimerHandle Handle;
 	World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateUObject(this, &UAirportSubsystem::ApplyPlayTower, TWeakObjectPtr<UWorld>(World), 0), 0.2f, false);

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
+#include "AircraftTypeData.h"
 #include "TrafficDirector.generated.h"
 
 class AATCAircraft;
@@ -127,6 +128,13 @@ public:
 	float ArrivalsPerHour = 30.f;
 
 	/**
+	 * The stands of the cargo platforms, by how their tag starts (Schiphol: R and S). Freighters only go there and passenger
+	 * aircraft never do (user 25-11-2026: a cargo 747 stood at passenger gate D10).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
+	TArray<FString> CargoStands = { TEXT("Stand.EHAM.R"), TEXT("Stand.EHAM.S") };
+
+	/**
 	 * Share of the small arrivals (code C) to a gate with a SidestepArrivalRoute that sidestep there late. Off: all
 	 * landings stay on their own runway (user 23-11-2026: "remove the approach to runway 22").
 	 */
@@ -170,6 +178,21 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0"))
 	int32 MaxDeparturesTaxiing = 5;
+
+	/**
+	 * The traffic changes over the day with the simulation clock (when a scenario or ATC.Time set it; else it is an ordinary
+	 * afternoon): mornings European and KLM, evenings long-haul, at night few passenger flights and more cargo.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
+	bool bTimeOfDayTraffic = true;
+
+	/** How much more often an airline goes to the piers it uses at Schiphol than to another one that fits. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "1"))
+	float OwnPierPreference = 8.f;
+
+	/** Boarding completed, then the doors close and the vehicles leave: this long before the pushback, min and max. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
+	FVector2D DoorsClosedSeconds = FVector2D(25.f, 50.f);
 
 	/** Seconds lined up before the takeoff roll. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "s"))
@@ -227,6 +250,30 @@ private:
 	/** The aircraft on a stand that an aircraft of Type would touch somewhere in these poses; nullptr = the way is free. */
 	const AATCAircraft* FindInTheWay(const AActor* Self, const UAircraftTypeData* Type, const TArray<FTransform>& Poses) const;
 
+	/** A stand of a cargo platform (CargoStands): freighters only. */
+	bool IsCargoGate(int32 Gate) const;
+
+	/** Hour of the day at Schiphol (UTC + 1), 13 when nobody set the clock. */
+	float LocalHour() const;
+
+	/** How much of this kind of flight there is at this time of the day (1 = the usual). */
+	float TimeOfDayShare(const FString& Airline, const UAircraftTypeData* Type) const;
+
+	/** Share of the hour's arrivals that come now (at night a third). */
+	float TimeOfDayRate() const;
+
+public:
+	/** The piers (first letters of the stands) an airline uses at Schiphol, with this kind of aircraft. Empty = no preference. */
+	static FString PiersOf(const FString& Airline, bool bWideBody);
+
+	/**
+	 * Seconds between two departures on one runway for the wake of the first: ICAO, 2 minutes behind a heavy for a smaller
+	 * one, 3 behind a super; two heavies at least 100 s. BaseSeconds between two small ones.
+	 */
+	static float WakeDepartureSeconds(EWakeCategory Lead, EWakeCategory Follow, float BaseSeconds);
+
+private:
+
 	/** Type and airlines from the mix that fit the gate. */
 	bool PickType(int32 Gate, UAircraftTypeData*& OutType, TArray<FString>& OutAirlines);
 
@@ -249,6 +296,17 @@ private:
 
 	/** Runway designator ("36L") -> time from which the next departure or crossing may use it. */
 	TMap<FString, float> RunwayFreeAt;
+
+	/** The last departure cleared on a runway: when, and how heavy. */
+	struct FLastDeparture
+	{
+		float Time = -1000.f;
+		EWakeCategory Wake = EWakeCategory::Medium;
+	};
+	TMap<FString, FLastDeparture> LastDepartures;
+
+	/** Aircraft whose boarding is completed: the doors are closing, the next call of Depart pushes them back. */
+	TSet<FName> BoardingDone;
 
 	/** The fleet's models, loaded in the background at the start and kept: a spawn never waits for its model. */
 	TSharedPtr<FStreamableHandle> FleetModels;

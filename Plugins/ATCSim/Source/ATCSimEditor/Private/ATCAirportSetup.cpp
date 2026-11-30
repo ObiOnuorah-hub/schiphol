@@ -1983,6 +1983,17 @@ namespace ATCSetup
 		return Preset;
 	}
 
+	/** A preset by its pan (from the mount), tilt and focal length. */
+	FCameraPreset LookAlong(const TCHAR* TagName, float PanDeg, float TiltDeg, float FocalMm)
+	{
+		FCameraPreset Preset;
+		Preset.Tag = Tag(TagName);
+		Preset.PanDeg = PanDeg;
+		Preset.TiltDeg = TiltDeg;
+		Preset.FocalLengthMm = FocalMm;
+		return Preset;
+	}
+
 	/** Top of the roof over a tower cab: the middle of the highest 1 m slice of the meshes there that is at least 6 m across. */
 	FVector TowerRoof(UWorld* World, const FVector& CabCenter, double FloorZ)
 	{
@@ -2040,21 +2051,35 @@ namespace ATCSetup
 		TEXT("27"), TEXT("09"), TEXT("22"), TEXT("04") };
 
 	/**
-	 * Screens of the Tower Centrum model that show the cameras, in camera order (ATC.TowerScreens lists them all). The
-	 * console in front of the controller keeps its radar and strips; its right display, where the flight list was,
-	 * shows the camera the joystick moves. The console on the right becomes the camera desk with the four apron cameras.
+	 * Screens of the Tower Centrum model that show the cameras (ATC.TowerScreens lists them all). On the console in front of
+	 * the controller the right display shows the way to the Polderbaan and the one beside it runway 27; the strips and the
+	 * information display stay. The console on the right is the camera desk: its four screens go round the bays.
 	 */
-	const TCHAR* const EHAMCameraScreens[] = { TEXT("SketchUp_Model13/TWR_Rechts_Mat"), TEXT("SketchUp_Model15/CCIS_Mat"),
+	const TCHAR* const EHAMCameraScreens[] = { TEXT("SketchUp_Model13/TWR_Rechts_Mat"), TEXT("SketchUp_Model13/TWR_Midden_Mat"), TEXT("SketchUp_Model15/CCIS_Mat"),
 		TEXT("SketchUp_Model15/TWR_Midden_Mat"), TEXT("SketchUp_Model15/TWR_Rechts_Mat"), TEXT("SketchUp_Model15/EFSS_Mat") };
+
+	/** A bay between two piers as a camera high over the terminal sees it: both rows of gates, the taxilane between them. */
+	struct FBayView
+	{
+		const TCHAR* Ref;
+		double XM, YM, ZM;
+		float YawDeg, TiltDeg;
+	};
+	/** From west to east; the positions were picked on pictures (24-11-2026). */
+	const FBayView EHAMBays[] = { { TEXT("GH"), -700.0, -185.0, 45.0, -62.f, -10.f }, { TEXT("FG"), -200.0, -372.0, 50.0, -90.f, -13.f },
+		{ TEXT("EF"), 70.0, -325.0, 50.0, -74.f, -13.f }, { TEXT("DE"), 160.0, -205.0, 50.0, -22.f, -13.f },
+		{ TEXT("CD"), 150.0, 20.0, 50.0, 15.f, -13.f }, { TEXT("BC"), 13.0, 131.0, 50.0, 58.f, -14.f } };
+	/** The bays on the four screens of the camera desk at the start: the ones with the most traffic. */
+	const TCHAR* const EHAMFirstBays[] = { TEXT("FG"), TEXT("DE"), TEXT("CD"), TEXT("BC") };
 
 	bool MakeEHAMSite(UWorld* World, FSite& Site);
 
 	/**
 	 * The GMI cameras of Schiphol, on the screens of the Tower Centrum model. GMI-TWR is a dome camera on the tower roof
-	 * that turns all the way round, with a preset for every runway threshold (Cam.EHAM.Threshold36L ...): the far
-	 * runway ends, which the tower sees only as a line. Four apron cameras hang on the terminal side of their gate,
-	 * 22 m up, looking over the aircraft at the taxilane behind it, like the real apron cameras. Every camera draws as
-	 * far as the airport boundary seen from it. ScreenKeys: which screens get the cameras, in order (empty =
+	 * that turns all the way round: first the whole way to the Polderbaan, then a preset for every runway threshold
+	 * (Cam.EHAM.Threshold36L ...). GMI-27 on the head of pier E looks at runway 27, GMI-GH to GMI-BC each at a whole bay
+	 * between two piers. The screens of the camera desk go round the bays (AMonitorDisplay::CycleCameras). Every camera
+	 * draws as far as the airport boundary seen from it. ScreenKeys: which screens get the cameras, in order (empty =
 	 * EHAMCameraScreens; when those are not in the map, the working screens nearest the eye).
 	 */
 	void AddEHAMCameras(UWorld* World, const FSite& Site, const TArray<FString>& ScreenKeys)
@@ -2072,7 +2097,6 @@ namespace ATCSetup
 		const FVector Eye = Tower->Transform.GetLocation() + FVector(0.f, 0.f, Tower->EyeHeightM * ATCUnits::MetersToCm);
 		const float ViewYaw = Tower->Transform.Rotator().Yaw;
 
-		TArray<AGMICamera*> Cameras;
 		auto Spawn = [&](const FVector& Location, const FString& Id, float MountYawDeg = 0.f)
 		{
 			AGMICamera* Camera = World->SpawnActor<AGMICamera>(CameraClass, Location, FRotator(0.f, MountYawDeg, 0.f));
@@ -2085,7 +2109,6 @@ namespace ATCSetup
 			Camera->SetFolderPath(TEXT("ATC"));
 			Camera->Tags.Add(SetupTag);
 			Camera->Tags.Add(TrafficTag);
-			Cameras.Add(Camera);
 			return Camera;
 		};
 
@@ -2094,6 +2117,8 @@ namespace ATCSetup
 		const FVector Roof = TowerRoof(World, CabCenter, Tower->Transform.GetLocation().Z);
 		AGMICamera* Dome = Spawn(Roof + FVector(0.f, 0.f, 300.f), TEXT("GMI-TWR"));
 		Dome->PTZ->PanLimitsDeg = FVector2D(-180.f, 180.f);
+		// A little right of the 36L threshold and zoomed in on it: the whole taxi route to the Polderbaan (user 24-11-2026)
+		Dome->PTZ->Presets.Add(LookAlong(TEXT("Cam.EHAM.Polderbaan"), -140.5f, -2.6f, 128.f));
 		for (const TCHAR* Designator : EHAMThresholds)
 		{
 			FVector Start, Direction;
@@ -2109,29 +2134,22 @@ namespace ATCSetup
 		UE_LOG(LogATC, Display, TEXT("ATC.SetupGMI: GMI-TWR on the tower roof at Z=%.0f m with %d runway presets, draws %.0f m far"),
 			Dome->GetActorLocation().Z / 100.0, Dome->PTZ->Presets.Num(), Dome->MaxViewDistanceM);
 
-		for (const TCHAR* Ref : { TEXT("G7"), TEXT("E6"), TEXT("D43"), TEXT("C9") })
+		// Runway 27 from the head of pier E: the landing from the final to the roll-out, the final close by, the exits
+		AGMICamera* Runway27 = Spawn(FVector(45000.0, -74500.0, 4200.0), TEXT("GMI-27"), -26.f);
+		Runway27->PTZ->Presets = { LookAlong(TEXT("Cam.EHAM.Runway27"), 3.5f, -1.2f, 72.f), LookAlong(TEXT("Cam.EHAM.Final27"), 10.f, -0.3f, 147.f),
+			LookAlong(TEXT("Cam.EHAM.Exits27"), -69.f, -5.f, 24.f) };
+
+		TArray<TObjectPtr<AGMICamera>> Bays;
+		for (const FBayView& Bay : EHAMBays)
 		{
-			const AStand* Stand = nullptr;
-			for (TActorIterator<AStand> It(World); It; ++It)
-			{
-				Stand = It->StandTag == Tag(FName(*FString::Printf(TEXT("Stand.EHAM.%s"), Ref))) ? *It : Stand;
-			}
-			if (!Stand)
-			{
-				continue;
-			}
-			const FTransform Parking = Stand->GetParkingTransform();
-			const FVector Nose = Parking.GetRotation().GetForwardVector().GetSafeNormal2D();
-			const FVector Location = Parking.GetLocation() + Nose * 5000.f + FVector(0.f, 0.f, 2200.f);
-			const FVector Aircraft = Parking.GetLocation() - Nose * 1000.f;
-			// Mounted facing its gate: both presets lie well inside the cable stop at +-170 degrees
-			const float MountYaw = (-Nose).Rotation().Yaw;
-			AGMICamera* Camera = Spawn(Location, FString::Printf(TEXT("GMI-%s"), Ref), MountYaw);
-			Camera->PTZ->Presets = { AimAt(Location, Aircraft, *FString::Printf(TEXT("Cam.EHAM.%s"), Ref), 24.f, MountYaw),
-				AimAt(Location, Aircraft - Nose * 9000.f, TEXT("Cam.EHAM.Apron"), 35.f, MountYaw) };
+			AGMICamera* Camera = Spawn(FVector(Bay.XM, Bay.YM, Bay.ZM) * 100.0, FString::Printf(TEXT("GMI-%s"), Bay.Ref), Bay.YawDeg);
+			const FString Name = FString::Printf(TEXT("Cam.EHAM.Bay%s"), Bay.Ref);
+			Camera->PTZ->Presets = { LookAlong(*Name, 0.f, Bay.TiltDeg, 24.f), LookAlong(*(Name + TEXT(".Left")), -20.f, Bay.TiltDeg + 5.f, 45.f),
+				LookAlong(*(Name + TEXT(".Right")), 20.f, Bay.TiltDeg + 5.f, 45.f) };
+			Bays.Add(Camera);
 		}
 
-		// Their screens in the tower model, one camera each
+		// Their screens in the tower model
 		TArray<FString> Keys = ScreenKeys;
 		if (Keys.Num() == 0)
 		{
@@ -2145,17 +2163,26 @@ namespace ATCSetup
 		{
 			Faces = ATCTowerScreens::WorkingScreens(World, Eye, ViewYaw);
 		}
-		for (int32 Index = 0; Index < FMath::Min(Faces.Num(), Cameras.Num()); ++Index)
+		TArray<AGMICamera*> Shown = { Dome, Runway27 };
+		for (const TCHAR* Ref : EHAMFirstBays)
 		{
-			AMonitorDisplay* Monitor = ATCTowerScreens::PlaceMonitor(World, MonitorClass, Faces[Index], Cameras[Index], Index + 1);
+			Shown.Add(*Bays.FindByPredicate([Ref](const AGMICamera* Camera) { return Camera->CameraId == FName(*FString::Printf(TEXT("GMI-%s"), Ref)); }));
+		}
+		for (int32 Index = 0; Index < FMath::Min(Faces.Num(), Shown.Num()); ++Index)
+		{
+			AMonitorDisplay* Monitor = ATCTowerScreens::PlaceMonitor(World, MonitorClass, Faces[Index], Shown[Index], Index + 1);
 			Monitor->Tags.Add(SetupTag);
 			Monitor->Tags.Add(TrafficTag);
-			UE_LOG(LogATC, Display, TEXT("ATC.SetupGMI: screen %d (%s, %.0fx%.0f cm) shows %s"), Index + 1, *Faces[Index].Key(), Faces[Index].WidthCm,
-				Faces[Index].HeightCm, *Cameras[Index]->CameraId.ToString());
+			if (Bays.Contains(Shown[Index]))
+			{
+				Monitor->CycleCameras = Bays;
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.SetupGMI: screen %d (%s, %.0fx%.0f cm) shows %s%s"), Index + 1, *Faces[Index].Key(), Faces[Index].WidthCm,
+				Faces[Index].HeightCm, *Shown[Index]->CameraId.ToString(), Monitor->CycleCameras.Num() > 0 ? TEXT(", goes round the bays") : TEXT(""));
 		}
-		if (Faces.Num() < Cameras.Num())
+		if (Faces.Num() < Shown.Num())
 		{
-			UE_LOG(LogATC, Warning, TEXT("ATC.SetupGMI: %d screens for %d cameras; the others only with ATC.Monitor <screen> <camera>"), Faces.Num(), Cameras.Num());
+			UE_LOG(LogATC, Warning, TEXT("ATC.SetupGMI: %d screens for %d pictures; the others only with ATC.Monitor <screen> <camera>"), Faces.Num(), Shown.Num());
 		}
 		UEditorLoadingAndSavingUtils::SavePackages({ CameraClass->GetOutermost(), MonitorClass->GetOutermost() }, false);
 	}
@@ -2235,7 +2262,7 @@ namespace ATCSetup
 	}
 
 	FAutoConsoleCommand SetupGMICommand(TEXT("ATC.SetupGMI"),
-		TEXT("ATC.SetupGMI [actor/material ...]: GMI cameras of Schiphol (tower roof dome with runway presets, four apron cameras) on the screens of Tower Centrum; saves the map"),
+		TEXT("ATC.SetupGMI [actor/material ...]: GMI cameras of Schiphol (tower roof dome, runway 27, the bays) on the screens of Tower Centrum; saves the map"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&SetupGMI));
 
 	/**

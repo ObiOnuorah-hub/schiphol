@@ -62,6 +62,26 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Monitor")
 	int32 MonitorNumber = 1;
 
+	/**
+	 * A screen that goes round: every CycleSeconds it shows the next of these cameras that is on no other screen (the bays
+	 * of Schiphol). Empty: it stays on its camera.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Monitor")
+	TArray<TObjectPtr<AGMICamera>> CycleCameras;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Monitor", meta = (Units = "s"))
+	float CycleSeconds = 20.f;
+
+	/** When you choose or move its camera yourself the screen stays on it this long, then it goes round again. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Monitor", meta = (Units = "s"))
+	float CycleHoldSeconds = 60.f;
+
+	/** The viewer chose or moved the camera on this screen: it stays for CycleHoldSeconds. */
+	void HoldCycle();
+
+	/** This screen shows the camera (the one that is about to come on counts, the one that is about to go does not). */
+	bool Shows(const AGMICamera* Camera) const { return Camera && (NextCamera ? NextCamera == Camera : SourceCamera == Camera); }
+
 	/** Show another camera on this screen (camera switcher in the tower). */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Monitor")
 	void SetSourceCamera(AGMICamera* NewCamera);
@@ -116,6 +136,16 @@ private:
 	void PlaceButtons(float CenterZ, float FrontX);
 	void ArrangeButtons();
 	void UpdateButtonLook();
+	void StartCycle(float Seconds);
+	void PrepareNext();
+	void ShowNext();
+
+	/** The camera this screen shows next: already rendering, so its picture is there at once. */
+	UPROPERTY(Transient)
+	TObjectPtr<AGMICamera> NextCamera;
+
+	bool bCycleHeld = false;
+	FTimerHandle CycleTimer;
 
 	bool bFocused = false;
 	/** Height of the label strip's middle and of the picture's middle, in the actor's space. */

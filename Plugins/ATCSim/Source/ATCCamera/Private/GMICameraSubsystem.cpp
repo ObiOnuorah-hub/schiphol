@@ -324,6 +324,13 @@ AGMICamera* UGMICameraSubsystem::OperatedCamera()
 	{
 		SelectCamera(Looked);
 	}
+	for (const TWeakObjectPtr<AMonitorDisplay>& Monitor : Monitors)
+	{
+		if (Monitor.IsValid() && SelectedCamera.IsValid() && Monitor->SourceCamera == SelectedCamera.Get())
+		{
+			Monitor->HoldCycle();
+		}
+	}
 	return SelectedCamera.Get();
 }
 
@@ -625,6 +632,14 @@ TArray<UGMICameraSubsystem::FPointer> UGMICameraSubsystem::GetPointers() const
 		Pointers.Add({ Eye, Forward, INDEX_NONE });
 	}
 	return Pointers;
+}
+
+bool UGMICameraSubsystem::IsOnAnotherScreen(const AGMICamera* Camera, const AMonitorDisplay* Screen) const
+{
+	return Monitors.ContainsByPredicate([Camera, Screen](const TWeakObjectPtr<AMonitorDisplay>& Monitor)
+	{
+		return Monitor.IsValid() && Monitor.Get() != Screen && Monitor->Shows(Camera);
+	});
 }
 
 AMonitorDisplay* UGMICameraSubsystem::MonitorAt(const FVector& Origin, const FVector& Direction, float& OutDistance, int32& OutButton) const

@@ -45,7 +45,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Time 21:30` | Simulatietijd in UTC (optioneel datum: `ATC.Time 06:00 2026-12-21`) |
 | `ATC.TimeScale 60` | Klok 60x sneller (alleen de zon, niet het verkeer) |
 | `ATC.Cmd KLM1023 Hold` | Opdracht: `Pushback`, `Taxi`, `Hold` of `Continue` (+ optioneel tag) |
-| `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-G7 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
+| `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
 | `ATC.CameraStats 10` | Meet 10 s: beelden per seconde per camera en GPU-tijd per frame (vergelijk met `atc.CameraCaptures 0`) |
 | `ATC.LookAt KLM1023 30` | Kijk naar een vliegtuig, met beeldhoek 30° (verrekijker), of naar een torenscherm (`ATC.LookAt Screen2`) |
@@ -57,7 +57,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Spawn Route.EHAM.G4.Rwy24 A320 EZY12AB 900` | Vliegtuig op een route (of `Spawn.EHAM.Rwy36L`): type, callsign, start in m, eindstop; `-` = standaard |
 | `ATC.Despawn EZY12AB` | Vliegtuig weg (`all` = iedereen) |
 | `ATC.Radio 0` | Radioverkeer uit (`1` = aan, zonder getal: de laatste uitzendingen) |
-| `ATC.Monitor 1 GMI-E6` | Welke camera scherm 1 in de toren toont (`next` = volgende) |
+| `ATC.Monitor 4 GMI-DE` | Welke camera scherm 4 in de toren toont (`next` = volgende) |
 | `ATC.Turn -36` | Kijkrichting draaien in graden (rondkijken zonder muis); `ATC.Turn 0 -20` kijkt ook 20° omlaag |
 | `ATC.Tower Tower.EHAM.West` | Naar een torenpositie (zonder tag: de eerste toren van de luchthaven) |
 | `ATC.Status` | Klok, zon, weer en alle vliegtuigen in de log |
@@ -89,6 +89,7 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.GeoFit EHAM RunwayMarkings 52.3075170 4.7624393 -90` | Legt de OSM-banen over de baanverf en meet noordrichting en verschuiving |
 | `ATC.PlotOsm EHLE 52.4612 5.5230 150` | OSM-data rond een punt, om stands te kiezen |
 | `ATC.CreatePrecipitation` | Regen en sneeuw (Niagara + materialen) opnieuw |
+| `ATC.CreateAircraftLights` | Lamp-mesh en -materiaal van de vliegtuiglampen (`/ATCSim/Lights`) opnieuw |
 | `ATC.CreateTaxiLights` | Lamp-mesh en -materiaal (`/ATCSim/Lights`), het gele lijnmateriaal en het schermmateriaal opnieuw |
 
 ## Wat zit waar
@@ -108,6 +109,9 @@ Blueprints (laag "samenstelling"): `/ATCSim/Blueprints/BP_Aircraft_Base`, `BP_St
 - **Vliegtuigtype**: dupliceer `DA_AircraftType_B738`, vul afmetingen en snelheden in. Zonder mesh krijg je een blok-placeholder op ware grootte.
   Een andere maatschappij met een eigen model: voeg een `Livery` toe (`Airline` = ICAO-code, bijv. `DLH`, plus `Mesh` en `MeshOffset`).
   Een vliegtuig met callsign DLH123 krijgt dan dat model. `ATC.SetupFleet` rekent de `MeshOffset` zelf uit.
+  Alleen een andere beschildering: `Mesh` = een romp uit `/Game/Aircraft/Fleet/Bodies` en `Paint` = een materiaal uit `Fleet/Liveries` (komt op het vak `PAINT`).
+  `OneIn` = 4: maar 1 op de 4 vluchten van die maatschappij heeft hem (de OrangePride van KLM). Zelf maken: zie `Art/README.md`.
+- **Vrachtvliegtuigen** (747-400F, 777F) komen alleen op de vrachtstands (`CargoStands` van de `TrafficDirector`), passagiersvliegtuigen nooit.
 - **Weerbeeld**: dupliceer een `DA_Weather_*` in `/Game/Environment/Weather`. `ATC.Weather <naam>` werkt meteen.
 - **Route**: sleep een `TaxiRoute` in de map, teken de spline over de taxibaan en geef een `RouteTag` (tags staan in `Plugins/ATCSim/Config/Tags/ATCSimTags.ini`). Stops: sleep een `TaxiStopMarker` naast de lijn en zet hem in `Stop Markers`. Snelheidszones en waypoints gaan op afstand (cm).
   - **Uit stukken**: vul `Legs` met losse taxibaanstukken (routes). De spline volgt ze achter elkaar met een ronde bocht op elke aansluiting (`JoinRadiusCm`); stops, waypoints en zones komen mee. Tijdens het spelen: `StartTaxiVia([stukken])` op de TaxiController (Blueprint), of `ATaxiRoute::JoinRoutes`.
@@ -219,17 +223,57 @@ ze over de lead-in-lijn binnen en zijn alle gates opnieuw gebouwd.
 - multiplayer met instructeur;
 - taxiroutes op aanvraag (A* tijdens het spelen) in plaats van vooraf per gate.
 
+## Hoe de vliegtuigen bewegen
+**Vertrekken** (`FATCFlightPlan`). Elke vlucht heeft een echte bestemming van zijn maatschappij (uit de callsign, dus altijd dezelfde).
+- De koers is de grootcirkel vanaf Schiphol, binnen de richtingen van dat werelddeel: Noord-Amerika 268–318°, Zuid-Amerika 212–248°,
+  Midden-Oosten en India 112–145°, Oost-Azië 55–100°, Zuidoost-Azië 90–135°, Afrika 152–198°, Europa naar de stad zelf.
+- 70% vliegt recht naar zijn koers, 30% eerst een andere kant op (later draaien of 25–45° ernaast) en daarna terug. KLM kiest willekeurig.
+- Van 24 is de eerste bocht na 0,6–1,9 km, van de Polderbaan na 1,8–3,6 km. Meer dan 100° draaien gaat in twee bochten met een recht stuk ertussen.
+- De namen (BERGI, GORLO, VALKO, LEKKO, LOPIK, ARNEM, ANDIK) horen bij de richting. De punten zelf komen **niet** van de LVNL-kaart.
+
+**Start en landing per type** (`UAircraftTypeData::Handling`, gevuld door `ATC.SetupFleet`): VR, pitch, rotatiesnelheid, startlengte, klimhoek,
+grondeffect, flare, float, neus omhoog houden, rolsnelheid. Elke vlucht heeft zijn eigen gewicht, dus niemand roteert op dezelfde plek.
+Pitch, bank en klimhoek hebben traagheid: geen schokken. Na de landing komen de spoilers (kleine knik van de neus), gaat de neus langzaam
+omlaag en komen de remmen geleidelijk in. Waait het in het weerbeeld (14 kt of meer), dan landt hij met die zijwind; op een natte baan zet
+hij hem vaker stevig neer. Daarna rolt hij zonder sprong de afrit op (`BlendOffset`).
+
+**Taxiën.** De oorsprong is het midden van het hoofdlandingsgestel, gemeten op het model (bij de A380 zat dat 5 m verkeerd). De neus stuurt op
+een punt vlak voor het hoofdgestel (`SteerPointShare`, 16% van de wielbasis), dus de achterwielen zijn het draaipunt en de neus zwaait naar buiten.
+De snelheid klopt nu ook op lange rechte stukken (de afstand langs een spline liep daar tot 12% verkeerd). Achter een heavy houdt hij 25% meer
+afstand, achter een A380 60%. Rechtuit 18–25 kt, bochten 5–10 kt, scherpe bochten 3–5 kt. Gas en remmen komen geleidelijk in (`JerkMs3`), zware toestellen sturen trager.
+
+**Piloten** (`FATCPilot`): 30% rustig, 48% gewoon, 22% vlot. Scheelt iets in taxisnelheid, rotatie, line-up, bank en landing.
+
+**Lampen** (`UAircraftLightsComponent`): navigatielampen altijd, beacon vanaf de pushback, taxilicht bij het rijden, strobes en landingslichten op de
+baan en in de lucht. De lamp zelf maak je met `ATC.CreateAircraftLights`.
+
+**Grondvoertuigen** (`UGroundServiceSubsystem`, `AGroundVehicle`): per stand een duwtruck, tankwagen, catering, transportband en bagage, bij grote
+toestellen en vracht containerladers. Ze komen als de motoren uit zijn, gaan weg als de deuren dichtgaan en wachten op rijdende vliegtuigen.
+Een follow-me-auto brengt A380's, 747's en soms een andere naar de gate. In sneeuw komen de de-icingwagens. Uit: `atc.GroundVehicles 0`.
+Modellen: `Art/Voertuigen`.
+
+**Verkeersleiding.** Zogturbulentie bij vertrek: 2 min achter een heavy, 3 min achter een A380. Maatschappijen gaan meestal naar hun eigen pieren
+(`PiersOf`). Is de klok gezet (scenario of `ATC.Time`), dan verandert het verkeer over de dag: 's ochtends Europa en KLM, 's avonds langeafstand,
+'s nachts weinig passagiers en meer vracht.
+
+De 747-400F is voor zogturbulentie een *heavy* (ICAO), niet *super*; in gewicht en besturing telt hij wel als superzwaar.
+
 ## GMI-camera's op de torenschermen
 Een GMI-camera kan pannen, kantelen en optisch zoomen, met presets en vloeiende overgangen. Het beeld gaat naar een render target en staat
 real-time op een scherm van het torenmodel.
 
-**Schiphol (Toren Centrum).** Vijf camera's, elk op een echt scherm van de consoles (`ATC.SetupGMI`):
+**Schiphol (Toren Centrum).** Acht camera's, op zes echte schermen van de consoles (`ATC.SetupGMI`):
 | Scherm | Camera | Wat |
 |---|---|---|
-| 1: je eigen console, het middelste scherm (waar de vluchtlijst stond) | `GMI-TWR` | Koepelcamera op het dak van de toren (108 m) die helemaal rond draait. Een preset per baankop, in de volgorde waarin het verkeer ze gebruikt: `Cam.EHAM.Threshold36L`, `24`, `36C`, `36R`, `18R`, `06`, `18C`, `18L`, `27`, `09`, `22`, `04` |
-| 2 t/m 5: de console rechts (cameradesk) | `GMI-G7`, `GMI-E6`, `GMI-D43`, `GMI-C9` | Platformcamera's, 22 m hoog aan de terminalkant van hun gate, met hun voorkant naar de gate. Presets: de gate en het platform erachter |
+| 1: je eigen console, het rechterscherm | `GMI-TWR` | Koepelcamera op het dak van de toren (108 m) die helemaal rond draait. Begint op `Cam.EHAM.Polderbaan`: de hele taxiroute naar de Polderbaan. Daarna een preset per baankop: `Cam.EHAM.Threshold36L`, `24`, `36C`, `36R`, `18R`, `06`, `18C`, `18L`, `27`, `09`, `22`, `04` |
+| 2: het scherm daarnaast (middelste) | `GMI-27` | Baan 27 vanaf de kop van de E-pier. Presets: de hele landing (`Runway27`), de final dichtbij (`Final27`), de afritten (`Exits27`) |
+| 3 t/m 6: de console rechts (cameradesk) | `GMI-GH`, `FG`, `EF`, `DE`, `CD`, `BC` | Elk een hele baai tussen twee pieren, 45 tot 50 m hoog. Presets: de hele baai, de linker- en de rechterkant |
 
-De radar en de strips van je eigen console blijven. Het scherm wordt zwart, het beeld (16:9) staat bovenaan en eronder camera-ID, UTC-tijd,
+**Wisselen.** De vier schermen van de cameradesk gaan elke 20 s naar de volgende baai (`AMonitorDisplay::CycleCameras`, `CycleSeconds`), altijd
+vier verschillende; onder het beeld staat dan AUTO. Zelf kiezen kan met de knoppen op het scherm (`<CAM`, `CAM>`, `<PRE`, `PRE>`), door te pannen of
+te zoomen, of met `ATC.Monitor 4 GMI-DE`. Dan blijft dat scherm een minuut op jouw keuze (`CycleHoldSeconds`) en gaat het daarna weer verder.
+
+De strips en het informatiescherm van je eigen console blijven. Het scherm wordt zwart, het beeld (16:9) staat bovenaan en eronder camera-ID, UTC-tijd,
 brandpuntsafstand en preset, zoals op echte camerabeelden. Geel = de camera die je bestuurt.
 
 **Bediening** (Enhanced Input, `/ATCSim/Input/IMC_GMI`). De invoer gaat alleen naar de PTZ-controller, nooit naar de capture zelf.
@@ -251,8 +295,8 @@ lens is een extra regel. Het bereik staat op de camera: `FocalLimitsMm` (24 tot 
 **Renderbudget.** Elke camera rendert de scène opnieuw, dus:
 - alleen een camera waarvan een scherm in beeld is (of als het instructeurspaneel open is) tekent;
 - hoogstens twee tegelijk live, op 20 beelden/s (in VR 15): eerst de camera die je bestuurt, dan de schermen die het grootst in beeld zijn.
-  De rest tekent 5 beelden/s (`MaxLiveCameras`, `BackgroundRateHz`);
-- hoogstens twee beelden per frame (`MaxCapturesPerFrame`);
+  De rest tekent 3 beelden/s (`MaxLiveCameras`, `BackgroundRateHz`);
+- hoogstens één beeld per frame (`MaxCapturesPerFrame`);
 - 1280×720 en FXAA (temporele AA heeft de frames ervoor nodig), zonder motion blur, volumetrische mist, SSR, SSAO en contact shadows;
 - niets verder dan de luchthavengrens vanaf die camera (de verste baankop + 500 m);
 - de belichting past zich snel aan, zoals bij een camera: een scherm dat net in beeld komt is niet eerst donker.
@@ -268,7 +312,7 @@ Dat is binnen het budget van 1,5 ms per actieve camera. Eén beeld kost ongeveer
 niet elk frame, maakt het verschil.
 
 **Instructeur.** `ATC.CameraUI` zet alle camerabeelden rechtsboven op het desktopscherm (UMG, dezelfde render targets). In de headset zie je
-het niet. Wisselen wat een torenscherm toont: `ATC.Monitor 2 next` of `ATC.Monitor 1 GMI-C9`.
+het niet. Wisselen wat een torenscherm toont: `ATC.Monitor 3 next` of `ATC.Monitor 4 GMI-DE`.
 
 ## Radioverkeer
 Alles wat de vliegtuigen doen wordt radioverkeer in ICAO-fraseologie, met readbacks, op één frequentie (één uitzending tegelijk):
@@ -310,7 +354,7 @@ Er is maar één Windows-stem op deze pc (Zira). Met meer stemmen (Windows Inste
   In Shipping werkt de console niet: instructeursbediening moet dan via UI of Blueprint.
 
 ## Tests
-Session Frontend > Automation > `ATCSim` (19 tests), of zonder editor:
+Session Frontend > Automation > `ATCSim` (32 tests), of zonder editor:
 `UnrealEditor-Cmd.exe Import_testing_obi.uproject -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty" -nullrhi -FORCELOGFLUSH`
 (`-TestExit` stopt het proces hard; zonder `-FORCELOGFLUSH` mist het eind van de log soms, en lijkt het alsof er tests ontbreken.)
 
@@ -324,6 +368,10 @@ landing gaat vóór wie op de grond wacht), `DeadlockBreaker` (een kring wordt g
 een geparkeerd model krijgt een vliegtuig van dat type en die maatschappij; het model komt terug als dat vliegtuig weggaat zonder te
 vertrekken). De tests waarin gereden wordt,
 controleren ook dat niemand overlapt en dat het hoofdgestel binnen 1 cm op de lijn blijft.
+
+Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot:
+VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
+`SchipholOperations` (zogturbulentie, pieren, piloten), `Lights` en `GroundVehicles`.
 
 ## Weer: hoeveelheid neerslag
 `PrecipitationRate` (0..1) gaat via `MPC_Environment.PrecipitationRate` naar de materialen `M_RainStreak` en `M_SnowFlake`:
