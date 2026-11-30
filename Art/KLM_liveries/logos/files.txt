@@ -1,0 +1,32 @@
+THY|Turkish Airlines logo 2019 compact.svg
+THY2|Turkish Airlines logo 2019.svg
+PGT|Pegasus Airlines logo.svg
+CLX|Cargolux logo.svg
+GTI|Atlas Air logo.svg
+UPS|UPS Logo Shield 2017.svg
+CPA|Cathay Pacific logo.svg
+EVA|EVA Air logo.svg
+UAL|United Airlines Logo.svg
+LOT|LOT Polish Airlines.svg
+WZZ|Wizz Air logo.svg
+SAS|Scandinavian Airlines logo.svg
+CES|China Eastern Airlines logo.svg
+TSC|Air Transat logo.svg
+AUA|Austrian Airlines Logo 2018.svg
+DLA|Air Dolomiti logo.svg
+OAW|Helvetic Logo 2019 red.svg
+MPH|Martinair logo.svg
+AZG|Silk Way West Airlines logo.svg
+LAN|Latam-logo -v (Indigo).svg
+THA|Thai Airways logo.svg
+HVN|Vietnam Airlines logo 2015.svg
+UAE|Emirates logo.svg
+QTR|Qatar Airways Logo.svg
+BAW|British Airways.svg
+BAW2|BRITISH AIRWAYS logo.svg
+AAL|American Airlines logo 2013.svg
+DLH|Lufthansa Logo 2018 crane.svg
+DLH2|Lufthansa Logo 2018.svg
+CAL|China Airlines.svg
+KLM|KLM logo.svg
+FIE|FLYONE Armenia logo no background.png

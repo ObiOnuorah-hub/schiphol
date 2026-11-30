@@ -1,0 +1,35 @@
+{
+ "/Game/Aircraft/Fleet/SM_KLM_B789_HQ": {
+  "7": "/Game/Datasmith/Vliegtuigen/KLM_Boeing_787_9_Dreamliner/Materials/_Translucent_Glass_Gray_2._Translucent_Glass_Gray_2"
+ },
+ "/Game/Aircraft/Fleet/SM_KLM_B77W_HQ": {
+  "19": "/Game/Datasmith/Vliegtuigen/KLM_Boeing_777_306_ER/Materials/_Translucent_Glass_Gray_2._Translucent_Glass_Gray_2"
+ },
+ "/Game/Aircraft/Fleet/SM_UAE_A388_HQ": {
+  "11": "/Game/Datasmith/Vliegtuigen/Emirates_Airbus_A380_861_A6_EOI/Materials/_Translucent_Glass_Gray_1._Translucent_Glass_Gray_1"
+ },
+ "/Game/staticmeshplane/777koreanair": {
+  "4": "/Game/Datasmith/Vliegtuigen/Korean_Air_Korean_Air_Boeing_777/Materials/Material11.Material11"
+ },
+ "/Game/staticmeshplane/777airnewzealand": {
+  "6": "/Game/Datasmith/Vliegtuigen/Air_New_Zealand_Boeing_777/Materials/_Translucent_Glass_Gray_1._Translucent_Glass_Gray_1"
+ },
+ "/Game/staticmeshplane/777americanairline": {
+  "10": "/Game/Datasmith/Vliegtuigen/American_Airlines_Boeing_777_323_ER_2013/American_Airlines_Boeing_777_323_ER_2013/Materials/Material11.Material11"
+ },
+ "/Game/staticmeshplane/777fedex": {
+  "19": "/Game/Datasmith/Vliegtuigen/FedEx_Express_Boeing_777_/Materials/Material11.Material11"
+ },
+ "/Game/staticmeshplane/747nca": {
+  "14": "/Game/Datasmith/Vliegtuigen/NCA_Boeing_747/Materials/Translucent_Glass_Gray.Translucent_Glass_Gray"
+ },
+ "/Game/Datasmith/Vliegtuigen/A320_Vueling/A320_Vueling/Geometries/Group_144": {
+  "5": "/Game/Datasmith/Vliegtuigen/A320_Vueling/A320_Vueling/Materials/Translucent_Glass_Gray_7.Translucent_Glass_Gray_7"
+ },
+ "/Game/Datasmith/Vliegtuigen/KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281": {
+  "4": "/Game/Datasmith/Vliegtuigen/KLM_Cityhopper/KLM_Cityhopper/Materials/Object_Gray_Glass_.Object_Gray_Glass_"
+ },
+ "/Game/Aircraft/Fleet/KLM/b77w_orange/SM_KLM_B77W_OrangePride": {
+  "21": "/Game/Datasmith/Vliegtuigen/KLM_Boeing_777_306_ER/Materials/_Translucent_Glass_Gray_2._Translucent_Glass_Gray_2"
+ }
+}

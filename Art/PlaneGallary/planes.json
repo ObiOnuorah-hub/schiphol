@@ -1,0 +1,1452 @@
+[
+ {
+  "type": "E190",
+  "typename": "Embraer 190",
+  "airline": "KLM Cityhopper",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_E190.SM_Body_E190",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_e190_KLC.MI_e190_KLC",
+  "loc": [
+   138.8692790269845,
+   5.321283925979515,
+   -0.0
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.059059739112854,
+   1.1118234395980835,
+   1.1118234395980835
+  ],
+  "span": 28.700000762939453,
+  "length": 36.20000076293945,
+  "wheelbase": 14.0
+ },
+ {
+  "type": "E190",
+  "typename": "Embraer 190",
+  "airline": "LOT",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_E190.SM_Body_E190",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_e190_LOT.MI_e190_LOT",
+  "loc": [
+   138.8692790269845,
+   5.321283925979515,
+   -0.0
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.059059739112854,
+   1.1118234395980835,
+   1.1118234395980835
+  ],
+  "span": 28.700000762939453,
+  "length": 36.20000076293945,
+  "wheelbase": 14.0
+ },
+ {
+  "type": "E190",
+  "typename": "Embraer 190",
+  "airline": "Austrian",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_E190.SM_Body_E190",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_e190_AUA.MI_e190_AUA",
+  "loc": [
+   138.8692790269845,
+   5.321283925979515,
+   -0.0
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.059059739112854,
+   1.1118234395980835,
+   1.1118234395980835
+  ],
+  "span": 28.700000762939453,
+  "length": 36.20000076293945,
+  "wheelbase": 14.0
+ },
+ {
+  "type": "E190",
+  "typename": "Embraer 190",
+  "airline": "Air Dolomiti",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_E190.SM_Body_E190",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_e190_DLA.MI_e190_DLA",
+  "loc": [
+   138.8692790269845,
+   5.321283925979515,
+   -0.0
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.059059739112854,
+   1.1118234395980835,
+   1.1118234395980835
+  ],
+  "span": 28.700000762939453,
+  "length": 36.20000076293945,
+  "wheelbase": 14.0
+ },
+ {
+  "type": "E190",
+  "typename": "Embraer 190",
+  "airline": "Helvetic",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_E190.SM_Body_E190",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_e190_OAW.MI_e190_OAW",
+  "loc": [
+   138.8692790269845,
+   5.321283925979515,
+   -0.0
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.059059739112854,
+   1.1118234395980835,
+   1.1118234395980835
+  ],
+  "span": 28.700000762939453,
+  "length": 36.20000076293945,
+  "wheelbase": 14.0
+ },
+ {
+  "type": "A320",
+  "typename": "Airbus A320",
+  "airline": "Iberia Express",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_A320_Iberia.SM_Fleet_A320_Iberia",
+  "paint": null,
+  "loc": [
+   -168.79991155880361,
+   -0.00012762262485921383,
+   -1.482629454585549e-05
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0454845428466797,
+   1.0049442052841187,
+   1.0049442052841187
+  ],
+  "span": 35.79999923706055,
+  "length": 37.599998474121094,
+  "wheelbase": 12.600000381469727
+ },
+ {
+  "type": "A320",
+  "typename": "Airbus A320",
+  "airline": "easyJet",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_A320_easyJet.SM_Fleet_A320_easyJet",
+  "paint": null,
+  "loc": [
+   1711.199951171875,
+   1789.9999940335838,
+   -0.0
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0498534440994263,
+   1.1068986654281616,
+   1.1068986654281616
+  ],
+  "span": 35.79999923706055,
+  "length": 37.599998474121094,
+  "wheelbase": 12.600000381469727
+ },
+ {
+  "type": "A320",
+  "typename": "Airbus A320",
+  "airline": "Vueling",
+  "mesh": "/Game/Datasmith/Vliegtuigen/A320_Vueling/A320_Vueling/Geometries/Group_144.Group_144",
+  "paint": null,
+  "loc": [
+   1711.199951171875,
+   1789.9999774024473,
+   1.7273440176434178
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0407919883728027,
+   0.999518096446991,
+   0.999518096446991
+  ],
+  "span": 35.79999923706055,
+  "length": 37.599998474121094,
+  "wheelbase": 12.600000381469727
+ },
+ {
+  "type": "A320",
+  "typename": "Airbus A320",
+  "airline": "Wizz Air",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A320.SM_Body_A320",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a320_WZZ.MI_a320_WZZ",
+  "loc": [
+   -168.79991155880361,
+   -0.00012762262485921383,
+   -1.482629454585549e-05
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0454845428466797,
+   1.0049442052841187,
+   1.0049442052841187
+  ],
+  "span": 35.79999923706055,
+  "length": 37.599998474121094,
+  "wheelbase": 12.600000381469727
+ },
+ {
+  "type": "A320",
+  "typename": "Airbus A320",
+  "airline": "Lufthansa",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A320.SM_Body_A320",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a320_DLH.MI_a320_DLH",
+  "loc": [
+   -168.79991155880361,
+   -0.00012762262485921383,
+   -1.482629454585549e-05
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0454845428466797,
+   1.0049442052841187,
+   1.0049442052841187
+  ],
+  "span": 35.79999923706055,
+  "length": 37.599998474121094,
+  "wheelbase": 12.600000381469727
+ },
+ {
+  "type": "A320",
+  "typename": "Airbus A320",
+  "airline": "SAS",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A320.SM_Body_A320",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a320_SAS.MI_a320_SAS",
+  "loc": [
+   -168.79991155880361,
+   -0.00012762262485921383,
+   -1.482629454585549e-05
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0454845428466797,
+   1.0049442052841187,
+   1.0049442052841187
+  ],
+  "span": 35.79999923706055,
+  "length": 37.599998474121094,
+  "wheelbase": 12.600000381469727
+ },
+ {
+  "type": "A320",
+  "typename": "Airbus A320",
+  "airline": "FlyOne Armenia",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A320.SM_Body_A320",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a320_FIE.MI_a320_FIE",
+  "loc": [
+   -168.79991155880361,
+   -0.00012762262485921383,
+   -1.482629454585549e-05
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0454845428466797,
+   1.0049442052841187,
+   1.0049442052841187
+  ],
+  "span": 35.79999923706055,
+  "length": 37.599998474121094,
+  "wheelbase": 12.600000381469727
+ },
+ {
+  "type": "B738",
+  "typename": "Boeing 737-800",
+  "airline": "Transavia",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B738_Transavia.SM_Fleet_B738_Transavia",
+  "paint": null,
+  "loc": [
+   55.907251269948574,
+   24.842611336433038,
+   4.349754212707239
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9826899766921997,
+   0.9834457635879517,
+   0.9834457635879517
+  ],
+  "span": 35.79999923706055,
+  "length": 39.5,
+  "wheelbase": 15.600000381469727
+ },
+ {
+  "type": "B738",
+  "typename": "Boeing 737-800",
+  "airline": "TUI fly",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B738_TUI.SM_Fleet_B738_TUI",
+  "paint": null,
+  "loc": [
+   41.84684765338807,
+   3.1080919148153043,
+   -0.0
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9834297895431519,
+   0.9926024675369263,
+   0.9926024675369263
+  ],
+  "span": 35.79999923706055,
+  "length": 39.5,
+  "wheelbase": 15.600000381469727
+ },
+ {
+  "type": "B738",
+  "typename": "Boeing 737-800",
+  "airline": "KLM",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B738.SM_Body_B738",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b738_KLM.MI_b738_KLM",
+  "loc": [
+   55.907251269948574,
+   24.842611336433038,
+   4.349754212707239
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9826899766921997,
+   0.9834457635879517,
+   0.9834457635879517
+  ],
+  "span": 35.79999923706055,
+  "length": 39.5,
+  "wheelbase": 15.600000381469727
+ },
+ {
+  "type": "B738",
+  "typename": "Boeing 737-800",
+  "airline": "Turkish Airlines",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B738.SM_Body_B738",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b738_THY.MI_b738_THY",
+  "loc": [
+   55.907251269948574,
+   24.842611336433038,
+   4.349754212707239
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9826899766921997,
+   0.9834457635879517,
+   0.9834457635879517
+  ],
+  "span": 35.79999923706055,
+  "length": 39.5,
+  "wheelbase": 15.600000381469727
+ },
+ {
+  "type": "B738",
+  "typename": "Boeing 737-800",
+  "airline": "Pegasus",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B738.SM_Body_B738",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b738_PGT.MI_b738_PGT",
+  "loc": [
+   55.907251269948574,
+   24.842611336433038,
+   4.349754212707239
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9826899766921997,
+   0.9834457635879517,
+   0.9834457635879517
+  ],
+  "span": 35.79999923706055,
+  "length": 39.5,
+  "wheelbase": 15.600000381469727
+ },
+ {
+  "type": "B788",
+  "typename": "Boeing 787-8",
+  "airline": "Norwegian",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B788_Norwegian.SM_Fleet_B788_Norwegian",
+  "paint": null,
+  "loc": [
+   125.39988727800574,
+   -0.0001288127532461658,
+   -6.254752861423185e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0552340745925903,
+   1.0208231210708618,
+   1.0208231210708618
+  ],
+  "span": 60.099998474121094,
+  "length": 56.70000076293945,
+  "wheelbase": 22.799999237060547
+ },
+ {
+  "type": "B789",
+  "typename": "Boeing 787-9",
+  "airline": "KLM",
+  "mesh": "/Game/Aircraft/Fleet/SM_KLM_B789_HQ.SM_KLM_B789_HQ",
+  "paint": null,
+  "loc": [
+   203.60007881987167,
+   0.00012878244160674512,
+   -1.2131065432186006e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.054985761642456,
+   1.0373808145523071,
+   1.0373808145523071
+  ],
+  "span": 60.099998474121094,
+  "length": 62.79999923706055,
+  "wheelbase": 25.899999618530273
+ },
+ {
+  "type": "B789",
+  "typename": "Boeing 787-9",
+  "airline": "American Airlines",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B789.SM_Body_B789",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b789_AAL.MI_b789_AAL",
+  "loc": [
+   203.60007881987167,
+   0.00012878244160674512,
+   -1.2131065432186006e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.054985761642456,
+   1.0373808145523071,
+   1.0373808145523071
+  ],
+  "span": 60.099998474121094,
+  "length": 62.79999923706055,
+  "wheelbase": 25.899999618530273
+ },
+ {
+  "type": "B789",
+  "typename": "Boeing 787-9",
+  "airline": "United",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B789.SM_Body_B789",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b789_UAL.MI_b789_UAL",
+  "loc": [
+   203.60007881987167,
+   0.00012878244160674512,
+   -1.2131065432186006e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.054985761642456,
+   1.0373808145523071,
+   1.0373808145523071
+  ],
+  "span": 60.099998474121094,
+  "length": 62.79999923706055,
+  "wheelbase": 25.899999618530273
+ },
+ {
+  "type": "B789",
+  "typename": "Boeing 787-9",
+  "airline": "LOT",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B789.SM_Body_B789",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b789_LOT.MI_b789_LOT",
+  "loc": [
+   203.60007881987167,
+   0.00012878244160674512,
+   -1.2131065432186006e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.054985761642456,
+   1.0373808145523071,
+   1.0373808145523071
+  ],
+  "span": 60.099998474121094,
+  "length": 62.79999923706055,
+  "wheelbase": 25.899999618530273
+ },
+ {
+  "type": "B789",
+  "typename": "Boeing 787-9",
+  "airline": "LATAM",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B789.SM_Body_B789",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b789_LAN.MI_b789_LAN",
+  "loc": [
+   203.60007881987167,
+   0.00012878244160674512,
+   -1.2131065432186006e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.054985761642456,
+   1.0373808145523071,
+   1.0373808145523071
+  ],
+  "span": 60.099998474121094,
+  "length": 62.79999923706055,
+  "wheelbase": 25.899999618530273
+ },
+ {
+  "type": "B78X",
+  "typename": "Boeing 787-10",
+  "airline": "KLM",
+  "mesh": "/Game/Aircraft/Fleet/SM_KLM_B789_HQ.SM_KLM_B789_HQ",
+  "paint": null,
+  "loc": [
+   404.59960315108674,
+   0.00012878244160674512,
+   -1.3193503036745824e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.054985761642456,
+   1.1282343864440918,
+   1.1282343864440918
+  ],
+  "span": 60.099998474121094,
+  "length": 68.30000305175781,
+  "wheelbase": 30.0
+ },
+ {
+  "type": "A333",
+  "typename": "Airbus A330-300",
+  "airline": "Delta",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_A333_Delta.SM_Fleet_A333_Delta",
+  "paint": null,
+  "loc": [
+   139.90981174446506,
+   -0.0002458285598549992,
+   -7.620834594490589e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0069137811660767,
+   1.0038890838623047,
+   1.0038890838623047
+  ],
+  "span": 60.29999923706055,
+  "length": 63.70000076293945,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "A333",
+  "typename": "Airbus A330-300",
+  "airline": "KLM",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A333.SM_Body_A333",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a333_KLM.MI_a333_KLM",
+  "loc": [
+   139.90981174446506,
+   -0.0002458285598549992,
+   -7.620834594490589e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0069137811660767,
+   1.0038890838623047,
+   1.0038890838623047
+  ],
+  "span": 60.29999923706055,
+  "length": 63.70000076293945,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "A333",
+  "typename": "Airbus A330-300",
+  "airline": "Turkish Airlines",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A333.SM_Body_A333",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a333_THY.MI_a333_THY",
+  "loc": [
+   139.90981174446506,
+   -0.0002458285598549992,
+   -7.620834594490589e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0069137811660767,
+   1.0038890838623047,
+   1.0038890838623047
+  ],
+  "span": 60.29999923706055,
+  "length": 63.70000076293945,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "A333",
+  "typename": "Airbus A330-300",
+  "airline": "China Eastern",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A333.SM_Body_A333",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a333_CES.MI_a333_CES",
+  "loc": [
+   139.90981174446506,
+   -0.0002458285598549992,
+   -7.620834594490589e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0069137811660767,
+   1.0038890838623047,
+   1.0038890838623047
+  ],
+  "span": 60.29999923706055,
+  "length": 63.70000076293945,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "A333",
+  "typename": "Airbus A330-300",
+  "airline": "China Airlines",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A333.SM_Body_A333",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a333_CAL.MI_a333_CAL",
+  "loc": [
+   139.90981174446506,
+   -0.0002458285598549992,
+   -7.620834594490589e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0069137811660767,
+   1.0038890838623047,
+   1.0038890838623047
+  ],
+  "span": 60.29999923706055,
+  "length": 63.70000076293945,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "A333",
+  "typename": "Airbus A330-300",
+  "airline": "Air Transat",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A333.SM_Body_A333",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a333_TSC.MI_a333_TSC",
+  "loc": [
+   139.90981174446506,
+   -0.0002458285598549992,
+   -7.620834594490589e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0069137811660767,
+   1.0038890838623047,
+   1.0038890838623047
+  ],
+  "span": 60.29999923706055,
+  "length": 63.70000076293945,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "Finnair",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_A359_Finnair.SM_Fleet_A359_Finnair",
+  "paint": null,
+  "loc": [
+   331.59995031234394,
+   0.0001249581837328151,
+   -1.9565918591979425e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   1.004870057106018,
+   1.004870057106018
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "Qatar Airways",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_A359_Qatar.SM_Fleet_A359_Qatar",
+  "paint": null,
+  "loc": [
+   331.5996979185129,
+   0.00037487455119844526,
+   -1.943145662153256e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   0.9979643821716309,
+   0.9979643821716309
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "Singapore Airlines",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_A359_Singapore.SM_Fleet_A359_Singapore",
+  "paint": null,
+  "loc": [
+   331.6001445027341,
+   0.0001249581837328151,
+   -1.952764705492882e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   1.0029045343399048,
+   1.0029045343399048
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "KLM",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A359.SM_Body_A359",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a359_KLM.MI_a359_KLM",
+  "loc": [
+   331.59995031234394,
+   0.0001249581837328151,
+   -1.9565918591979425e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   1.004870057106018,
+   1.004870057106018
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "Cathay Pacific",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A359.SM_Body_A359",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a359_CPA.MI_a359_CPA",
+  "loc": [
+   331.59995031234394,
+   0.0001249581837328151,
+   -1.9565918591979425e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   1.004870057106018,
+   1.004870057106018
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "Emirates",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A359.SM_Body_A359",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a359_UAE.MI_a359_UAE",
+  "loc": [
+   331.59995031234394,
+   0.0001249581837328151,
+   -1.9565918591979425e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   1.004870057106018,
+   1.004870057106018
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "Thai Airways",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A359.SM_Body_A359",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a359_THA.MI_a359_THA",
+  "loc": [
+   331.59995031234394,
+   0.0001249581837328151,
+   -1.9565918591979425e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   1.004870057106018,
+   1.004870057106018
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "Vietnam Airlines",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A359.SM_Body_A359",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a359_HVN.MI_a359_HVN",
+  "loc": [
+   331.59995031234394,
+   0.0001249581837328151,
+   -1.9565918591979425e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   1.004870057106018,
+   1.004870057106018
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "A359",
+  "typename": "Airbus A350-900",
+  "airline": "Lufthansa",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_A359.SM_Body_A359",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_a359_DLH.MI_a359_DLH",
+  "loc": [
+   331.59995031234394,
+   0.0001249581837328151,
+   -1.9565918591979425e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0236574411392212,
+   1.004870057106018,
+   1.004870057106018
+  ],
+  "span": 64.80000305175781,
+  "length": 66.80000305175781,
+  "wheelbase": 28.700000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "Korean Air",
+  "mesh": "/Game/staticmeshplane/777koreanair.777koreanair",
+  "paint": null,
+  "loc": [
+   311.80060611269255,
+   0.0006103393388912082,
+   -8.678144695295487e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999799728393555,
+   1.0000147819519043,
+   1.0000147819519043
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "KLM OrangePride",
+  "mesh": "/Game/Aircraft/Fleet/KLM/b77w_orange/SM_KLM_B77W_OrangePride.SM_KLM_B77W_OrangePride",
+  "paint": null,
+  "loc": [
+   311.8003619684587,
+   0.00048827147111296654,
+   -4.8633919504936785e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999799728393555,
+   1.0000147819519043,
+   1.0000147819519043
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "KLM",
+  "mesh": "/Game/Aircraft/Fleet/SM_KLM_B77W_HQ.SM_KLM_B77W_HQ",
+  "paint": null,
+  "loc": [
+   311.8003619684587,
+   0.0006103393388912082,
+   -4.8633919504936785e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999799728393555,
+   1.0000147819519043,
+   1.0000147819519043
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "Air New Zealand",
+  "mesh": "/Game/staticmeshplane/777airnewzealand.777airnewzealand",
+  "paint": null,
+  "loc": [
+   311.8002818369405,
+   0.00026446516858413815,
+   -5.590379259956535e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0832493305206299,
+   1.1494985818862915,
+   1.1494985818862915
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "American Airlines",
+  "mesh": "/Game/staticmeshplane/777americanairline.777americanairline",
+  "paint": null,
+  "loc": [
+   311.8006539294711,
+   0.0006103393388912082,
+   -8.678145832163864e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999799728393555,
+   1.0000149011611938,
+   1.0000149011611938
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "Emirates",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B77W.SM_Body_B77W",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b77w_UAE.MI_b77w_UAE",
+  "loc": [
+   311.8003619684587,
+   0.00048827147111296654,
+   -4.8633919504936785e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999799728393555,
+   1.0000147819519043,
+   1.0000147819519043
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "Qatar Airways",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B77W.SM_Body_B77W",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b77w_QTR.MI_b77w_QTR",
+  "loc": [
+   311.8003619684587,
+   0.00048827147111296654,
+   -4.8633919504936785e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999799728393555,
+   1.0000147819519043,
+   1.0000147819519043
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "British Airways",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B77W.SM_Body_B77W",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b77w_BAW.MI_b77w_BAW",
+  "loc": [
+   311.8003619684587,
+   0.00048827147111296654,
+   -4.8633919504936785e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999799728393555,
+   1.0000147819519043,
+   1.0000147819519043
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77W",
+  "typename": "Boeing 777-300ER",
+  "airline": "EVA Air",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B77W.SM_Body_B77W",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b77w_EVA.MI_b77w_EVA",
+  "loc": [
+   311.8003619684587,
+   0.00048827147111296654,
+   -4.8633919504936785e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999799728393555,
+   1.0000147819519043,
+   1.0000147819519043
+  ],
+  "span": 64.80000305175781,
+  "length": 73.9000015258789,
+  "wheelbase": 31.200000762939453
+ },
+ {
+  "type": "B77L",
+  "typename": "Boeing 777F",
+  "airline": "FedEx",
+  "mesh": "/Game/staticmeshplane/777fedex.777fedex",
+  "paint": null,
+  "loc": [
+   169.40035652182814,
+   0.0007324072503251955,
+   -4.768741064253845e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9999800324440002,
+   0.9805526733398438,
+   0.9805526733398438
+  ],
+  "span": 64.80000305175781,
+  "length": 63.70000076293945,
+  "wheelbase": 25.899999618530273
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "China Airlines Cargo",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B744_ChinaAirlines.SM_Fleet_B744_ChinaAirlines",
+  "paint": null,
+  "loc": [
+   -126.60005918471325,
+   -0.0,
+   1.0251530966343125e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9730945229530334,
+   0.9970574378967285,
+   0.9970574378967285
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "Nippon Cargo",
+  "mesh": "/Game/staticmeshplane/747nca.747nca",
+  "paint": null,
+  "loc": [
+   -126.59982286545164,
+   0.00022444756177719682,
+   -1.602085148988408e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9193372130393982,
+   0.9112942218780518,
+   0.9112942218780518
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "Cargolux",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_CLX.MI_b744_CLX",
+  "loc": [
+   -126.60005918471325,
+   -0.0,
+   1.0251530966343125e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9730945229530334,
+   0.9970574378967285,
+   0.9970574378967285
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "Atlas Air",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_GTI.MI_b744_GTI",
+  "loc": [
+   -126.60005918471325,
+   -0.0,
+   1.0251530966343125e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9730945229530334,
+   0.9970574378967285,
+   0.9970574378967285
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "UPS",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_UPS.MI_b744_UPS",
+  "loc": [
+   -126.60005918471325,
+   -0.0,
+   1.0251530966343125e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9730945229530334,
+   0.9970574378967285,
+   0.9970574378967285
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "Cathay Pacific Cargo",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_CPA.MI_b744_CPA",
+  "loc": [
+   -126.60005918471325,
+   -0.0,
+   1.0251530966343125e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9730945229530334,
+   0.9970574378967285,
+   0.9970574378967285
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "Martinair Cargo",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_MPH.MI_b744_MPH",
+  "loc": [
+   -126.60005918471325,
+   -0.0,
+   1.0251530966343125e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9730945229530334,
+   0.9970574378967285,
+   0.9970574378967285
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "Silk Way West",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_AZG.MI_b744_AZG",
+  "loc": [
+   -126.60005918471325,
+   -0.0,
+   1.0251530966343125e-06
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   0.9730945229530334,
+   0.9970574378967285,
+   0.9970574378967285
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727
+ },
+ {
+  "type": "A388",
+  "typename": "Airbus A380-800",
+  "airline": "Emirates",
+  "mesh": "/Game/Aircraft/Fleet/SM_UAE_A388_HQ.SM_UAE_A388_HQ",
+  "paint": null,
+  "loc": [
+   437.39977039958285,
+   0.016323398929671384,
+   -1.1238942533964291e-05
+  ],
+  "rot": [
+   0.0,
+   0.0,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.0054231882095337,
+   0.9963024854660034,
+   0.9963024854660034
+  ],
+  "span": 79.80000305175781,
+  "length": 72.69999694824219,
+  "wheelbase": 32.0
+ }
+]

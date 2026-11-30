@@ -1,0 +1,11 @@
+b738 /Game/Datasmith/Vliegtuigen/737-8_Transavia/737-8_Transavia/Geometries/Group_219
+a320ib /Game/staticmeshplane/A320IBERIA
+b744cal /Game/staticmeshplane/747chinaairlinescargo
+b77w /Game/Aircraft/Fleet/SM_KLM_B77W_HQ
+b789 /Game/Aircraft/Fleet/SM_KLM_B789_HQ
+a333 /Game/staticmeshplane/a330airdelta
+a359 /Game/staticmeshplane/a350finnair
+e190 /Game/Datasmith/Vliegtuigen/KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281
+aal777 /Game/staticmeshplane/777americanairline
+qtr350 /Game/staticmeshplane/a350qatar
+uae380 /Game/Aircraft/Fleet/SM_UAE_A388_HQ
