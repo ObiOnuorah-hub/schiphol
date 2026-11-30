@@ -48,6 +48,14 @@ UATCSimSettings::UATCSimSettings()
 	// Looking at the tower screens: every camera picture renders the scene again (about 4 ms GPU at 3440x1440), the two
 	// live cameras at 20 Hz made almost every frame slower than 60 Hz there (18-11-2026). 15 Hz like in the headset
 	DesktopProfile.Add(TEXT("atc.CameraRateScale"), TEXT("0.75"));
+	// The render thread was the limit (2560x1440 on a GTX 1080 Ti and i7-7800X, 30-11-2026): 12.0 ms a frame, 4.5 of it
+	// waiting for the occlusion queries of 30,000 objects. An airport is open, they hide little: without them 6.4 ms and
+	// the slowest 1 % of the frames 17.7 -> 16.2 ms. The picture is the same (they only leave out what is hidden)
+	DesktopProfile.Add(TEXT("r.AllowOcclusionQueries"), TEXT("0"));
+	// The user's screen runs at 60 Hz: without VSync 80-90 pictures a second tear and judder on it. With it every refresh
+	// gets one whole picture (also in Play in the editor)
+	DesktopProfile.Add(TEXT("r.VSync"), TEXT("1"));
+	DesktopProfile.Add(TEXT("r.VSyncEditor"), TEXT("1"));
 
 	ValidatedPaths = { TEXT("/Game/Aircraft"), TEXT("/Game/Airports"), TEXT("/Game/Environment"), TEXT("/Game/Camera"), TEXT("/Game/Scenarios"), TEXT("/ATCSim") };
 	AllowedDependencyRoots = { TEXT("/Game/"), TEXT("/ATCSim/"), TEXT("/Script/"), TEXT("/Engine/"), TEXT("/Niagara/") };

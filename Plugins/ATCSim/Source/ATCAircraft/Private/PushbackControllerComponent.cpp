@@ -212,6 +212,11 @@ void UPushbackControllerComponent::TickComponent(float DeltaTime, ELevelTick Tic
 
 	const float Decel = AircraftType ? AircraftType->GetDecelerationCms2() * 0.25f : 25.f;  // gentle with a tug
 	Movement->bUrgent = false;
+	if (bTowerHold)
+	{
+		Movement->SetTargetSpeed(0.f);
+		return;
+	}
 	const float Remaining = Movement->GetRemainingDistance();
 	float Target = FMath::Min(GetPushSpeedCms(), FMath::Sqrt(2.f * Decel * Remaining));
 	Target = FMath::Max(Target, FMath::Min(15.f, Remaining / FMath::Max(DeltaTime, 0.001f)));

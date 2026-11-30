@@ -26,9 +26,208 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 
+static TAutoConsoleVariable<FString> CVarRunways(TEXT("atc.Runways"), TEXT(""),
+	TEXT("Runway combination of the traffic: empty = by the wind, else its name (EHAM: West, North, South)"));
+
 ATrafficDirector::ATrafficDirector()
 {
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	// Schiphol (LVNL): west and south-west wind, the most common: land 27, depart 24 and 36L (Polderbaan). North and east:
+	// land 06; south: land 18C. Departures only ever to 24 and 36L (user 30-11-2026: no routes to 36C or 18L): with wind from
+	// the north the gates of 24 that have a route to 36L take it, with wind from the south the gates of 36L that have one to 24
+	auto Add = [this](const TCHAR* Name, const TCHAR* Arrival, TMap<FString, FString> Departures)
+	{
+		FRunwayCombination& Combination = RunwayCombinations.AddDefaulted_GetRef();
+		Combination.Name = Name;
+		Combination.Arrival = Arrival;
+		Combination.Departures = MoveTemp(Departures);
+	};
+	Add(TEXT("West"), TEXT("27"), {});
+	Add(TEXT("North"), TEXT("06"), { { TEXT("24"), TEXT("36L") } });
+	Add(TEXT("South"), TEXT("18C"), { { TEXT("36L"), TEXT("24") } });
+}
+
+FGameplayTag ATrafficDirector::ForRunway(const FGameplayTag& Route, const FString& Runway)
+{
+	const FString Name = Route.ToString();
+	const int32 Arr = Name.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	const int32 Rwy = Name.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	const int32 At = FMath::Max(Arr, Rwy);
+	if (At == INDEX_NONE || Runway.IsEmpty())
+	{
+		return FGameplayTag();
+	}
+	return FGameplayTag::RequestGameplayTag(FName(*(Name.Left(At + 4) + Runway)), false);
+}
+
+int32 ATrafficDirector::ChooseRunwayCombination(const TArray<FRunwayCombination>& Combinations, const TArray<bool>& Available, int32 Current,
+	float WindKt, float WindFromDeg, float MaxTailwindKt, float MaxCrosswindKt, const TArray<FString>& OwnDepartureRunways)
+{
+	// Tailwind and crosswind on a runway: "27" points 270 degrees (Schiphol's variation of 2 degrees is left out)
+	auto Wind = [WindKt, WindFromDeg](const FString& Runway, float& OutTail, float& OutCross)
+	{
+		const float Heading = FCString::Atof(*Runway.Left(2)) * 10.f;
+		const float Angle = FMath::DegreesToRadians(WindFromDeg - Heading);
+		OutTail = -WindKt * FMath::Cos(Angle);
+		OutCross = FMath::Abs(WindKt * FMath::Sin(Angle));
+	};
+	auto Usable = [&](const FRunwayCombination& Combination)
+	{
+		TArray<FString> Runways = { Combination.Arrival };
+		for (const FString& Own : OwnDepartureRunways)
+		{
+			const FString* Swap = Combination.Departures.Find(Own);
+			Runways.AddUnique(Swap ? *Swap : Own);
+		}
+		for (const FString& Runway : Runways)
+		{
+			float Tail, Cross;
+			Wind(Runway, Tail, Cross);
+			if (Tail > MaxTailwindKt || Cross > MaxCrosswindKt)
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	if (Combinations.IsValidIndex(Current) && Available.IsValidIndex(Current) && Available[Current] && Usable(Combinations[Current]))
+	{
+		return Current;
+	}
+	int32 Best = INDEX_NONE;
+	float BestScore = -1e9f;
+	for (int32 Index = 0; Index < Combinations.Num(); ++Index)
+	{
+		if (!Available.IsValidIndex(Index) || !Available[Index])
+		{
+			continue;
+		}
+		float Tail, Cross;
+		Wind(Combinations[Index].Arrival, Tail, Cross);
+		// Usable ones first, then the most headwind; at the same, the earlier (preferred) one
+		const float Score = (Usable(Combinations[Index]) ? 1000.f : 0.f) - Tail - 0.01f * Index;
+		if (Score > BestScore)
+		{
+			BestScore = Score;
+			Best = Index;
+		}
+	}
+	return Best;
+}
+
+bool ATrafficDirector::IsSameRunwayOtherWay(const FString& A, const FString& B)
+{
+	auto Side = [](const FString& Runway) { return Runway.Len() > 2 ? Runway[2] : TEXT(' '); };
+	const TCHAR Mirrored = Side(A) == TEXT('L') ? TEXT('R') : Side(A) == TEXT('R') ? TEXT('L') : Side(A);
+	return A.Len() >= 2 && B.Len() >= 2 && FMath::Abs(FCString::Atoi(*A.Left(2)) - FCString::Atoi(*B.Left(2))) == 18 && Mirrored == Side(B);
+}
+
+const FRunwayCombination* ATrafficDirector::GetRunwayCombination() const
+{
+	return RunwayCombinations.IsValidIndex(RunwayCombination) ? &RunwayCombinations[RunwayCombination] : nullptr;
+}
+
+void ATrafficDirector::UpdateRunwayCombination()
+{
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	TArray<FString> Own;
+	for (const FTrafficGate& Gate : Gates)
+	{
+		const FString Route = Gate.DepartureRoute.ToString();
+		const int32 Rwy = Route.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+		if (Rwy != INDEX_NONE)
+		{
+			Own.AddUnique(Route.Mid(Rwy + 4));
+		}
+	}
+	int32 Choice = INDEX_NONE;
+	const FString Forced = CVarRunways.GetValueOnGameThread();
+	if (!Forced.IsEmpty())
+	{
+		Choice = RunwayCombinations.IndexOfByPredicate([&Forced](const FRunwayCombination& Combination) { return Combination.Name.Equals(Forced, ESearchCase::IgnoreCase); });
+		Choice = CombinationAvailable.IsValidIndex(Choice) && CombinationAvailable[Choice] ? Choice : INDEX_NONE;
+	}
+	if (Choice == INDEX_NONE)
+	{
+		Choice = ChooseRunwayCombination(RunwayCombinations, CombinationAvailable, RunwayCombination, Traffic ? Traffic->WindSpeedKt : 0.f,
+			Traffic ? Traffic->WindFromDeg : 240.f, MaxTailwindKt, MaxCrosswindKt, Own);
+	}
+	if (Choice != RunwayCombination)
+	{
+		const FRunwayCombination* Old = GetRunwayCombination();
+		RunwayCombination = Choice;
+		const FRunwayCombination* New = GetRunwayCombination();
+		TArray<FString> Runways;
+		for (const FString& Runway : Own)
+		{
+			const FString* Swap = New ? New->Departures.Find(Runway) : nullptr;
+			Runways.AddUnique(Swap ? *Swap : Runway);
+		}
+		const FString Departing = FString::Join(Runways, TEXT(" and "));
+		UE_LOG(LogATC, Display, TEXT("%s: runways %s -> %s: landing %s, departing %s (wind %03.0f/%.0f kt%s)"), *GetName(), Old ? *Old->Name : TEXT("-"),
+			New ? *New->Name : TEXT("-"), New ? *New->Arrival : TEXT("?"), *Departing, Traffic ? Traffic->WindFromDeg : 0.f,
+			Traffic ? Traffic->WindSpeedKt : 0.f, Forced.IsEmpty() ? TEXT("") : TEXT(", chosen by hand"));
+	}
+}
+
+FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
+{
+	const FTrafficGate& Of = Gates[Gate];
+	const FRunwayCombination* Combination = GetRunwayCombination();
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const FString Route = Of.DepartureRoute.ToString();
+	const int32 Rwy = Route.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	if (!Combination || !Traffic || Rwy == INDEX_NONE)
+	{
+		return Of.DepartureRoute;
+	}
+	// Its runway in this combination; without a route there, another departure runway of the combination
+	const FString Own = Route.Mid(Rwy + 4);
+	TArray<FString> Runways;
+	const FString* Swap = Combination->Departures.Find(Own);
+	Runways.Add(Swap ? *Swap : Own);
+	for (const TPair<FString, FString>& Pair : Combination->Departures)
+	{
+		Runways.AddUnique(Pair.Value);
+	}
+	for (const FTrafficGate& Other : Gates)
+	{
+		const FString OtherRoute = Other.DepartureRoute.ToString();
+		const FString OtherOwn = OtherRoute.Mid(OtherRoute.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4);
+		if (!Combination->Departures.Contains(OtherOwn))
+		{
+			Runways.AddUnique(OtherOwn);
+		}
+	}
+	for (const FString& Runway : Runways)
+	{
+		const FGameplayTag Tag = ForRunway(Of.DepartureRoute, Runway);
+		if (Tag.IsValid() && Traffic->FindRoute(Tag))
+		{
+			return Tag;
+		}
+	}
+	return Of.DepartureRoute;
+}
+
+FGameplayTag ATrafficDirector::ArrivalRouteOf(const FGameplayTag& OwnRoute) const
+{
+	const FRunwayCombination* Combination = GetRunwayCombination();
+	if (!Combination || !OwnRoute.IsValid())
+	{
+		return OwnRoute;
+	}
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const FGameplayTag Tag = ForRunway(OwnRoute, Combination->Arrival);
+	return Tag.IsValid() && Traffic && Traffic->FindRoute(Tag) ? Tag : FGameplayTag();
+}
+
+bool ATrafficDirector::IsArrivalOf(int32 Gate, const FGameplayTag& Route) const
+{
+	// Stand.EHAM.D7 -> Route.EHAM.D7.
+	const FString Prefix = TEXT("Route.") + Gates[Gate].Stand.ToString().RightChop(6) + TEXT(".");
+	const FString Name = Route.ToString();
+	return Name.StartsWith(Prefix) && Name.Contains(TEXT(".Arr"));
 }
 
 void ATrafficDirector::BeginPlay()
@@ -64,6 +263,24 @@ void ATrafficDirector::StartTraffic()
 	}
 	bRunning = true;
 	Traffic->OnAircraftEvent.AddUniqueDynamic(this, &ATrafficDirector::HandleAircraftEvent);
+
+	// The runway combinations whose landing routes are in the map (at least one gate has one)
+	CombinationAvailable.Reset();
+	FString Available;
+	for (const FRunwayCombination& Combination : RunwayCombinations)
+	{
+		bool bThere = false;
+		for (const FTrafficGate& Gate : Gates)
+		{
+			const FGameplayTag Tag = ForRunway(Gate.ArrivalRoute, Combination.Arrival);
+			bThere |= Tag.IsValid() && Traffic->FindRoute(Tag) != nullptr;
+		}
+		CombinationAvailable.Add(bThere);
+		Available += bThere ? Combination.Name + TEXT(" ") : FString();
+	}
+	RunwayCombination = INDEX_NONE;
+	UpdateRunwayCombination();
+	UE_LOG(LogATC, Display, TEXT("%s: runway combinations with routes: %s"), *GetName(), Available.IsEmpty() ? TEXT("none (the map's own routes)") : *Available);
 	Spawner->OnAircraftSpawned.AddUniqueDynamic(this, &ATrafficDirector::HandleSpawned);
 
 	// Every model of the fleet in the background now: loading one when its first aircraft spawns stalled the game
@@ -160,7 +377,21 @@ void ATrafficDirector::StartTraffic()
 		}
 		FAircraftSpawnRequest Request = It->MakeRequest();
 		Request.TrafficMix = Request.TrafficMix ? Request.TrafficMix.Get() : TrafficMix.Get();
-		for (const FTaxiStop& Stop : It->Route->GetAllStops())
+		// The same gate's route to this runway's stand-in in the combination in use (G4.Rwy24 -> G4.Rwy36L); none: no queue there
+		if (const FRunwayCombination* Combination = GetRunwayCombination())
+		{
+			const FString Route = It->Route->RouteTag.ToString();
+			const FString Own = Route.Mid(Route.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4);
+			const FString* Swap = Combination->Departures.Find(Own);
+			ATaxiRoute* Swapped = Swap ? Traffic->FindRoute(ForRunway(It->Route->RouteTag, *Swap)) : It->Route.Get();
+			if (!Swapped)
+			{
+				continue;
+			}
+			Request.Route = Swapped;
+		}
+		const ATaxiRoute* QueueRoute = Request.Route.Get();
+		for (const FTaxiStop& Stop : QueueRoute->GetAllStops())
 		{
 			if (Stop.bRequiresClearance)
 			{
@@ -518,6 +749,7 @@ void ATrafficDirector::SpawnArrival()
 {
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(ATC_SpawnArrival);
 	ScheduleArrival();
+	UpdateRunwayCombination();
 	UAircraftSpawnSubsystem* Spawner = GetWorld()->GetSubsystem<UAircraftSpawnSubsystem>();
 	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	UAircraftTypeData* Type = nullptr;
@@ -532,8 +764,13 @@ void ATrafficDirector::SpawnArrival()
 		{
 			break;
 		}
-		const ATaxiRoute* Route = Traffic->FindRoute(Gates[Candidate].ArrivalRoute);
+		const ATaxiRoute* Route = Traffic->FindRoute(ArrivalRouteOf(Gates[Candidate].ArrivalRoute));
 		const AStand* Stand = Traffic->FindStand(Gates[Candidate].Stand);
+		if (!Route)
+		{
+			Blocked.Add(Candidate);   // no way from the landing runway in use to this gate
+			continue;
+		}
 		TArray<FTransform> Poses;
 		AddPoses(Route, -60000.f, BIG_NUMBER, Type, false, Poses);
 		if (Route && Route->SpeedZones.Num() > 0)
@@ -556,12 +793,12 @@ void ATrafficDirector::SpawnArrival()
 	Request.Type = Type;
 	Request.Callsign = Spawner->MakeCallsign(Airlines);
 	Request.AircraftClass = TrafficMix->AircraftClass.LoadSynchronous();
-	Request.RouteTag = Gates[Gate].ArrivalRoute;
+	Request.RouteTag = ArrivalRouteOf(Gates[Gate].ArrivalRoute);
 	// The 787 leaves the runway at the small ones' early exit, an A350 now and then, the other wide-bodies roll on
-	if (Type && Type->EarlyRunwayExitShare > 0.f && Random.FRand() < Type->EarlyRunwayExitShare && Gates[Gate].EarlyExitArrivalRoute.IsValid()
-		&& Traffic->FindRoute(Gates[Gate].EarlyExitArrivalRoute))
+	const FGameplayTag EarlyExit = ArrivalRouteOf(Gates[Gate].EarlyExitArrivalRoute);
+	if (Type && Type->EarlyRunwayExitShare > 0.f && Random.FRand() < Type->EarlyRunwayExitShare && EarlyExit.IsValid() && Traffic->FindRoute(EarlyExit))
 	{
-		Request.RouteTag = Gates[Gate].EarlyExitArrivalRoute;
+		Request.RouteTag = EarlyExit;
 	}
 	// Now and then a small one flies the final and sidesteps late to the other runway (Schiphol: 27 -> Oostbaan 22),
 	// when nobody stands in the way of that arrival either
@@ -581,7 +818,7 @@ void ATrafficDirector::SpawnArrival()
 	// The other exits of its runway to the same gate: when the one it is planned on is taken it rolls on or takes an earlier one
 	if (!Request.ApproachRouteTag.IsValid())
 	{
-		for (const FGameplayTag& Other : { Gates[Gate].ArrivalRoute, Gates[Gate].EarlyExitArrivalRoute, Gates[Gate].LateExitArrivalRoute })
+		for (const FGameplayTag& Other : { ArrivalRouteOf(Gates[Gate].ArrivalRoute), EarlyExit, ArrivalRouteOf(Gates[Gate].LateExitArrivalRoute) })
 		{
 			if (Other.IsValid() && Other != Request.RouteTag && Traffic->FindRoute(Other))
 			{
@@ -672,7 +909,9 @@ void ATrafficDirector::Depart(FName Callsign)
 		}
 	}
 	// Nor through an aircraft that stands on the way: along the pushback and the first 600 m (or the whole apron part) of the taxi route
-	const ATaxiRoute* Taxi = Traffic->FindRoute(Gates[*Gate].DepartureRoute);
+	UpdateRunwayCombination();
+	const FGameplayTag DepartureRoute = DepartureRouteOf(*Gate);
+	const ATaxiRoute* Taxi = Traffic->FindRoute(DepartureRoute);
 	TArray<FTransform> Way;
 	AddPoses(Push, 0.f, BIG_NUMBER, Aircraft->AircraftType, true, Way);
 	AddPoses(Taxi, 0.f, FMath::Max(60000.f, Taxi && Taxi->SpeedZones.Num() > 0 ? Taxi->SpeedZones[0].EndDistance : 0.f), Aircraft->AircraftType, false, Way);
@@ -685,7 +924,7 @@ void ATrafficDirector::Depart(FName Callsign)
 	bPathClear = bPathClear && !InTheWay;
 
 	// Departure management: only a few departures on their way to one runway at a time, the next one waits at its gate
-	const FString RouteName = Gates[*Gate].DepartureRoute.ToString();
+	const FString RouteName = DepartureRoute.ToString();
 	const FString Runway = TEXT(".Rwy") + RouteName.Mid(RouteName.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4);
 	int32 Taxiing = 0;
 	for (AActor* OtherActor : Traffic->GetAllAircraft())
@@ -699,8 +938,19 @@ void ATrafficDirector::Depart(FName Callsign)
 	}
 	bPathClear = bPathClear && (MaxDeparturesTaxiing <= 0 || Taxiing < MaxDeparturesTaxiing);
 
+	// Never against the landings: in North (land 06) a gate whose only route goes to 24 waits at the gate until the runways
+	// change (06 and 24 are the same runway, the Kaagbaan)
+	const FRunwayCombination* Combination = GetRunwayCombination();
+	if (Combination && IsSameRunwayOtherWay(Runway.RightChop(4), Combination->Arrival))
+	{
+		UE_LOG(LogATC, Display, TEXT("%s waits at the gate: its route goes to %s, the landing runway %s the other way"), *Callsign.ToString(),
+			*Runway.RightChop(4), *Combination->Arrival);
+		bPathClear = false;
+	}
+
 	Aircraft->Identity->bRemoveAtRouteEnd = true;
 	Aircraft->Identity->RemoveDelaySeconds = LineUpSeconds;
+	Aircraft->Identity->AssignedTaxiRoute = DepartureRoute;
 	if (!bPathClear || !Traffic->SendCommand(Callsign, TAG_ATC_Cmd_Pushback, Gates[*Gate].PushbackOption))
 	{
 		// Something behind the stand (the pushback path is taken): try again a little later
@@ -717,9 +967,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 
 	// Arrived at the end of the arrival route (or the parallel lane it was given): on the stand, the turnaround starts
 	if (EventTag == TAG_ATC_Event_Taxi_Arrived && Gate && Aircraft && Aircraft->TaxiController->PlannedRoute
-		&& (Aircraft->TaxiController->PlannedRoute->RouteTag == Gates[*Gate].ArrivalRoute || Aircraft->TaxiController->PlannedRoute->RouteTag == Gates[*Gate].SidestepArrivalRoute
-			|| Aircraft->TaxiController->PlannedRoute->RouteTag == Gates[*Gate].EarlyExitArrivalRoute
-			|| Aircraft->TaxiController->PlannedRoute->RouteTag == Gates[*Gate].LateExitArrivalRoute))
+		&& IsArrivalOf(*Gate, Aircraft->TaxiController->PlannedRoute->RouteTag))
 	{
 		FTimerHandle Handle;
 		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign]() { Depart(Callsign); }),
@@ -803,7 +1051,9 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 FString ATrafficDirector::Describe() const
 {
 	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
-	FString Text = FString::Printf(TEXT("%s: %s, %d gates\n"), *GetName(), bRunning ? TEXT("running") : TEXT("stopped"), Gates.Num());
+	const FRunwayCombination* Combination = GetRunwayCombination();
+	FString Text = FString::Printf(TEXT("%s: %s, %d gates, runways %s\n"), *GetName(), bRunning ? TEXT("running") : TEXT("stopped"), Gates.Num(),
+		Combination ? *FString::Printf(TEXT("%s (landing %s)"), *Combination->Name, *Combination->Arrival) : TEXT("of the map's own routes"));
 	for (int32 Index = 0; Index < Gates.Num(); ++Index)
 	{
 		const AStand* Stand = Traffic ? Traffic->FindStand(Gates[Index].Stand) : nullptr;

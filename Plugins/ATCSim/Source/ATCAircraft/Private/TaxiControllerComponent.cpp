@@ -532,7 +532,7 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 	}
 	float StopRoom = BIG_NUMBER;
 	Target = FMath::Min(Target, GetTrafficSpeedLimit(DeltaTime, StopRoom));
-	Movement->SetTargetSpeed(Target);
+	Movement->SetTargetSpeed(bTowerHold ? 0.f : Target);
 
 	// Normally the planned braking of the type; when traffic or the end of the reservation needs more (just after a
 	// landing, or traffic seen late) it brakes harder, up to three times that, like a real aircraft can
@@ -540,6 +540,16 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 	const float Needed = StopRoom < BIG_NUMBER ? FMath::Square(Movement->Speed) / (2.f * FMath::Max(StopRoom, 50.f)) : 0.f;
 	Movement->DecelerationCms2 = FMath::Clamp(Needed * 1.2f, Planned, 3.f * Planned);
 	Movement->bUrgent = Needed > 0.95f * Planned;
+	if (bTowerHold)
+	{
+		// Stopped from the tower: the brakes come in at once, twice the planned braking
+		Movement->DecelerationCms2 = FMath::Max(Movement->DecelerationCms2, 2.f * Planned);
+		Movement->bUrgent = true;
+		if (Remaining > StopToleranceCm || Movement->Speed > KINDA_SMALL_NUMBER)
+		{
+			return;
+		}
+	}
 
 	if (State == ETaxiState::Taxiing && Remaining <= Movement->GetBrakingDistance() + 500.f)
 	{
@@ -574,7 +584,7 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 void UTaxiControllerComponent::TickHolding(float DeltaTime)
 {
 	Movement->SetTargetSpeed(0.f);
-	if (bHoldCommanded || bWaitingForClearance)
+	if (bHoldCommanded || bWaitingForClearance || bTowerHold)
 	{
 		return;
 	}

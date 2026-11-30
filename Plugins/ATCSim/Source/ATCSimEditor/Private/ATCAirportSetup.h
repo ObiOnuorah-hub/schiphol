@@ -171,6 +171,20 @@ namespace ATCSetup
 		bool bLateExit = false;
 		/** Wide-body gates: the arrival over the early (narrow-body) exit, for the 787 (AddEarlyExit). */
 		ATaxiRoute* EarlyExitRoute = nullptr;
+		/**
+		 * A gate that has its pushback already (ATC.AddRunwayRoutes): no new pushback, the taxi route starts at PushEnd with
+		 * the nose along PushEndHeading, the way the tug leaves it.
+		 */
+		bool bFromPushEnd = false;
+		FVector PushEnd = FVector::ZeroVector;
+		FVector2D PushEndHeading = FVector2D::ZeroVector;
+		/**
+		 * With bFromPushEnd: the gate's own departure route, a point every 10 m. When there is no way to the runway straight
+		 * from the pushback end, the taxi follows this one first and turns off it where it can.
+		 */
+		TArray<FVector> TaxiPrefix;
+		/** A route is refused when it runs this far along a painted line that counts as an edge line (beside the centreline). */
+		float SideLineLimitCm = 1000.f;
 	};
 
 	bool BuildDeparture(const FSite& Site, FDeparture& Departure);

@@ -59,6 +59,12 @@ public:
 	/** Fragments for a callsign: KLM1427 -> klm d1 d4 d2 d7; unknown airlines are spelled. Also used for the text. */
 	TArray<FName> SpellCallsign(FName Callsign, FString& OutText) const;
 
+	/** Ground stops one aircraft from the tower or lets it go again, with the readback ("KLM 1234, hold position"). */
+	void SayTowerHold(FName Callsign, bool bHold);
+
+	/** Ground stops every aircraft that moves, or lets them all go again ("All stations, hold position"). */
+	void SayAllHold(bool bHold);
+
 	/** 36L -> d3 d6 left, "three six left". */
 	static TArray<FName> SpellRunway(const FString& Runway, FString& OutText);
 

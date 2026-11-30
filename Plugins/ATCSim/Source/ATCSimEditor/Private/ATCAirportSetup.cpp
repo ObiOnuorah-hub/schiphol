@@ -14,6 +14,7 @@
 #include "MonitorDisplay.h"
 #include "PTZControllerComponent.h"
 #include "RadioLogDisplay.h"
+#include "TowerStripPanel.h"
 #include "TrafficDirector.h"
 #include "TrafficMixData.h"
 #include "AircraftTypeData.h"
@@ -717,8 +718,8 @@ namespace ATCSetup
 		return false;
 	}
 
-	/** True when the path follows an edge line beside the centreline for 10 m or more in a row. */
-	bool FollowsSideLine(const FSite& Site, const TArray<int32>& Path)
+	/** True when the path follows an edge line beside the centreline for 10 m or more in a row (OutWhere: where that run starts). */
+	bool FollowsSideLine(const FSite& Site, const TArray<int32>& Path, FVector* OutWhere = nullptr, float LimitCm = 1000.f)
 	{
 		double Run = 0.0;
 		for (int32 Index = 1; Index < Path.Num(); ++Index)
@@ -726,8 +727,12 @@ namespace ATCSetup
 			if (Site.IsSideLine(Path[Index]) && Site.IsSideLine(Path[Index - 1]))
 			{
 				Run += FVector::Dist2D(Site.Network->Nodes[Path[Index]], Site.Network->Nodes[Path[Index - 1]]);
-				if (Run >= 1000.0)
+				if (Run >= LimitCm)
 				{
+					if (OutWhere)
+					{
+						*OutWhere = Site.Network->Nodes[Path[Index]];
+					}
 					return true;
 				}
 			}
@@ -811,149 +816,202 @@ namespace ATCSetup
 			return false;
 		}
 
-		// First the route from the end of the lead-in: where it joins the taxilane and which way it goes from there
-		const TArray<int32> First = Network.FindPath(Tail, Goal, &Cost);
-		if (First.IsEmpty())
-		{
-			UE_LOG(LogATC, Error, TEXT("%s: no route from stand %s to runway %s (stand line end node %d in part %d, goal in part %d; main part %d)"), *Site.ICAO,
-				*D.StandRef, *D.Runway, Tail, Tail != INDEX_NONE ? Network.Part[Tail] : -1, Network.Part[Goal], Network.MainPart);
-			return false;
-		}
-		int32 JoinIndex = 0;
-		while (JoinIndex < First.Num() - 1 && Stand.LineNodes.Contains(First[JoinIndex]))
-		{
-			++JoinIndex;
-		}
-		// Past the gap between lead-in and taxilane (a bridge), the first painted node of the taxilane
-		const FVector Join = Network.Nodes[First[JoinIndex]];
-		FVector Ahead = Join;
-		double Walked = 0.0;
-		for (int32 Index = JoinIndex + 1; Index < First.Num(); ++Index)
-		{
-			Walked += FVector::Dist2D(Network.Nodes[First[Index]], Network.Nodes[First[Index - 1]]);
-			Ahead = Network.Nodes[First[Index]];
-			if (Walked >= 4000.0)
-			{
-				break;
-			}
-		}
-		const FVector TaxiDirection = (Ahead - Join).GetSafeNormal2D();
-		D.Face = CompassWord(Site, TaxiDirection);
-
-		// Pushback: tail first the other way along the taxilane, until the aircraft stands straight on it. A stand placed
-		// by hand has no line to follow: straight back to the taxilane first
+		// The pushback and the way out of the stand. A gate that has its pushback already (ATC.AddRunwayRoutes) starts its taxi
+		// where that pushback ends, nose the way the tug left it: forwards to the runway, round a block if it lies behind
 		TArray<FVector> PushPoints, TaxiPoints;
 		TArray<int32> TaxiPath;
-		// As a tug does it: straight back out of the stand, then one turn of at most 20 m radius (main gear) that ends
-		// on the taxilane, tail towards the other way than the aircraft will taxi; the taxi starts there, straight ahead
+		bool bPushSmooth = true;
+		if (D.bFromPushEnd)
 		{
-			const FVector2D Axis = -FVector2D(Stand.Direction).GetSafeNormal();
-			const FVector2D Along = FVector2D(TaxiDirection).GetSafeNormal();
-			const double Across = Axis ^ Along;
-			// Straight back to where the stand's axis crosses the taxilane
-			const double Back = ((FVector2D(Join) - FVector2D(MainGear)) ^ Along) / (FMath::Abs(Across) > 1e-3 ? Across : 1e-3);
-			const double Turn = FMath::Acos(FMath::Clamp(Axis | -Along, -1.0, 1.0));
-			// Only where the stand's axis meets the taxilane near the end of its lead-in, not somewhere far down the line
-			const bool bNear = Back < 12000.0 && FVector2D::Distance(FVector2D(MainGear) + Axis * Back, FVector2D(Join)) < 4000.0;
-			if (FMath::Abs(Across) > 0.5 && Back > 1000.0 && bNear && Turn < FMath::DegreesToRadians(150.0))
+			// From the pushback end, else from further along its own way out: where it can turn off towards this runway
+			TArray<FVector> Along = D.TaxiPrefix;
+			if (Along.IsEmpty())
 			{
-				const double Tan = FMath::Tan(Turn * 0.5);
-				const double Radius = FMath::Clamp((Back - 500.0) / Tan, 600.0, 2000.0);
-				const double Tangent = FMath::Min(Radius * Tan, Back);
-				const double Bend = Tangent / Tan;
-				const FVector2D Corner = FVector2D(MainGear) + Axis * Back;
-				const FVector2D ArcStart = Corner - Axis * Tangent;
-				// Turning left (Axis x -Along > 0): the centre lies left of the way back
-				const double Side = (Axis ^ -Along) > 0.0 ? 1.0 : -1.0;
-				const FVector2D Center = ArcStart + FVector2D(-Axis.Y, Axis.X) * Side * Bend;
-				TArray<FVector> Arc = { MainGear };
-				const int32 Steps = FMath::Clamp(FMath::CeilToInt(Bend * Turn / 100.0), 4, 60);
-				for (int32 Step = 0; Step <= Steps; ++Step)
+				Along.Add(D.PushEnd);
+			}
+			int32 Branch = INDEX_NONE;
+			for (int32 Index = 0; Index < Along.Num() && TaxiPath.IsEmpty(); Index += 5)
+			{
+				const FVector From = Index == 0 ? D.PushEnd : Along[Index];
+				const FVector2D Heading = Index == 0 ? D.PushEndHeading
+					: FVector2D(Along[FMath::Min(Index + 1, Along.Num() - 1)] - Along[Index - 1]).GetSafeNormal();
+				TArray<int32> Close;
+				Network.Query(From, 1500.f, Close);
+				int32 Start = INDEX_NONE;
+				for (const int32 Node : Close)
 				{
-					const FVector2D Point = Center + (ArcStart - Center).GetRotated(FMath::RadiansToDegrees(Side * Turn * Step / Steps));
-					Arc.Add(FVector(Point, MainGear.Z));
-				}
-				for (const float Extra : { Wheelbase + 3000.f, Wheelbase + 1500.f, Wheelbase + 500.f })
-				{
-					const FVector End(Corner - Along * FMath::Max<double>(Extra, Tangent + 100.0), Join.Z);
-					TArray<FVector> Candidate = Arc;
-					Candidate.Add(End);
-					if (!CutsOtherPlace(Site, D.StandRef, MainGear, Candidate))
+					if (Network.Part[Node] == Network.Part[Goal] && Cost[Node] <= 1.f
+						&& (Start == INDEX_NONE || FVector::DistSquared2D(Network.Nodes[Node], From) < FVector::DistSquared2D(Network.Nodes[Start], From)))
 					{
-						PushPoints = Candidate;
-						PushPoints.RemoveAt(0);   // MainGear goes in again below
-						TaxiPath = TArray<int32>(First.GetData() + JoinIndex, First.Num() - JoinIndex);
-						TaxiPoints = ToPoints(Network, TaxiPath);
+						Start = Node;
+					}
+				}
+				if (Start != INDEX_NONE)
+				{
+					TaxiPath = Network.FindPath(Start, Goal, &Cost, &Heading);
+					Branch = Index;
+				}
+			}
+			if (TaxiPath.IsEmpty())
+			{
+				UE_LOG(LogATC, Error, TEXT("%s: no route from the pushback end of %s to runway %s, nor from further along its own way out"), *Site.ICAO, *D.StandRef, *D.Runway);
+				return false;
+			}
+			TaxiPoints = ToPoints(Network, TaxiPath);
+			for (int32 Index = Branch; Index >= 1; --Index)
+			{
+				TaxiPoints.Insert(Along[Index], 0);
+			}
+			TaxiPoints.Insert(D.PushEnd, 0);
+			D.Face = CompassWord(Site, FVector(D.PushEndHeading, 0.0));
+			if (Branch > 0)
+			{
+				UE_LOG(LogATC, Display, TEXT("%s %s -> %s: follows its own way out for %d m first"), *Site.ICAO, *D.StandRef, *D.Runway, Branch * 10);
+			}
+		}
+		else
+		{
+			// First the route from the end of the lead-in: where it joins the taxilane and which way it goes from there
+			const TArray<int32> First = Network.FindPath(Tail, Goal, &Cost);
+			if (First.IsEmpty())
+			{
+				UE_LOG(LogATC, Error, TEXT("%s: no route from stand %s to runway %s (stand line end node %d in part %d, goal in part %d; main part %d)"), *Site.ICAO,
+					*D.StandRef, *D.Runway, Tail, Tail != INDEX_NONE ? Network.Part[Tail] : -1, Network.Part[Goal], Network.MainPart);
+				return false;
+			}
+			int32 JoinIndex = 0;
+			while (JoinIndex < First.Num() - 1 && Stand.LineNodes.Contains(First[JoinIndex]))
+			{
+				++JoinIndex;
+			}
+			// Past the gap between lead-in and taxilane (a bridge), the first painted node of the taxilane
+			const FVector Join = Network.Nodes[First[JoinIndex]];
+			FVector Ahead = Join;
+			double Walked = 0.0;
+			for (int32 Index = JoinIndex + 1; Index < First.Num(); ++Index)
+			{
+				Walked += FVector::Dist2D(Network.Nodes[First[Index]], Network.Nodes[First[Index - 1]]);
+				Ahead = Network.Nodes[First[Index]];
+				if (Walked >= 4000.0)
+				{
+					break;
+				}
+			}
+			const FVector TaxiDirection = (Ahead - Join).GetSafeNormal2D();
+			D.Face = CompassWord(Site, TaxiDirection);
+
+			// Pushback: tail first the other way along the taxilane, until the aircraft stands straight on it. A stand placed
+			// by hand has no line to follow: straight back to the taxilane first
+			// As a tug does it: straight back out of the stand, then one turn of at most 20 m radius (main gear) that ends
+			// on the taxilane, tail towards the other way than the aircraft will taxi; the taxi starts there, straight ahead
+			{
+				const FVector2D Axis = -FVector2D(Stand.Direction).GetSafeNormal();
+				const FVector2D Along = FVector2D(TaxiDirection).GetSafeNormal();
+				const double Across = Axis ^ Along;
+				// Straight back to where the stand's axis crosses the taxilane
+				const double Back = ((FVector2D(Join) - FVector2D(MainGear)) ^ Along) / (FMath::Abs(Across) > 1e-3 ? Across : 1e-3);
+				const double Turn = FMath::Acos(FMath::Clamp(Axis | -Along, -1.0, 1.0));
+				// Only where the stand's axis meets the taxilane near the end of its lead-in, not somewhere far down the line
+				const bool bNear = Back < 12000.0 && FVector2D::Distance(FVector2D(MainGear) + Axis * Back, FVector2D(Join)) < 4000.0;
+				if (FMath::Abs(Across) > 0.5 && Back > 1000.0 && bNear && Turn < FMath::DegreesToRadians(150.0))
+				{
+					const double Tan = FMath::Tan(Turn * 0.5);
+					const double Radius = FMath::Clamp((Back - 500.0) / Tan, 600.0, 2000.0);
+					const double Tangent = FMath::Min(Radius * Tan, Back);
+					const double Bend = Tangent / Tan;
+					const FVector2D Corner = FVector2D(MainGear) + Axis * Back;
+					const FVector2D ArcStart = Corner - Axis * Tangent;
+					// Turning left (Axis x -Along > 0): the centre lies left of the way back
+					const double Side = (Axis ^ -Along) > 0.0 ? 1.0 : -1.0;
+					const FVector2D Center = ArcStart + FVector2D(-Axis.Y, Axis.X) * Side * Bend;
+					TArray<FVector> Arc = { MainGear };
+					const int32 Steps = FMath::Clamp(FMath::CeilToInt(Bend * Turn / 100.0), 4, 60);
+					for (int32 Step = 0; Step <= Steps; ++Step)
+					{
+						const FVector2D Point = Center + (ArcStart - Center).GetRotated(FMath::RadiansToDegrees(Side * Turn * Step / Steps));
+						Arc.Add(FVector(Point, MainGear.Z));
+					}
+					for (const float Extra : { Wheelbase + 3000.f, Wheelbase + 1500.f, Wheelbase + 500.f })
+					{
+						const FVector End(Corner - Along * FMath::Max<double>(Extra, Tangent + 100.0), Join.Z);
+						TArray<FVector> Candidate = Arc;
+						Candidate.Add(End);
+						if (!CutsOtherPlace(Site, D.StandRef, MainGear, Candidate))
+						{
+							PushPoints = Candidate;
+							PushPoints.RemoveAt(0);   // MainGear goes in again below
+							TaxiPath = TArray<int32>(First.GetData() + JoinIndex, First.Num() - JoinIndex);
+							TaxiPoints = ToPoints(Network, TaxiPath);
+							TaxiPoints.Insert(End, 0);
+							break;
+						}
+					}
+				}
+			}
+			const int32 PushStart = Stand.bSynthetic ? Tail : Network.Nearest(MainGear, 1000.f);
+			int32 PushEnd = Network.Nearest(Join - TaxiDirection * (Wheelbase + 3000.f), 2500.f);
+			TArray<int32> PushPath = PushPoints.IsEmpty() && PushEnd != INDEX_NONE && Cost[PushEnd] <= 1.f ? Network.FindPath(PushStart, PushEnd, &Cost) : TArray<int32>();
+			if (!PushPoints.IsEmpty())
+			{
+				// Done above
+			}
+			else if (PushPath.Num() > 0 && !PushPath.ContainsByPredicate([&Cost](int32 Node) { return Cost[Node] >= 100.f; }))
+			{
+				PushPoints = ToPoints(Network, PushPath);
+				// Taxi: from the end of the pushback to the runway
+				TaxiPath = Network.FindPath(PushEnd, Goal, &Cost);
+				TaxiPoints = ToPoints(Network, TaxiPath);
+			}
+			else
+			{
+				// No centreline that way (the end of a taxilane), or only through the parking place of the stand next door:
+				// back along its own lead-in and from there tail first onto the taxilane's own line, as far as that stays out
+				// of the other parking places; then it taxis out over the way found first
+				auto InOtherPlace = [&Site, &D, &MainGear](const FVector& Point)
+				{
+					const FVector Spot(MainGear.X, MainGear.Y, 0.0);
+					return Site.Stands.ContainsByPredicate([&](const FStandZone& Zone)
+					{
+						return Zone.Ref != D.StandRef && FMath::PointDistToSegment(Spot, Zone.Nose, Zone.Back) >= 2500.f && Zone.Contains(Point);
+					});
+				};
+				PushPath = Network.FindPath(PushStart, First[JoinIndex], &Cost);
+				PushPoints = ToPoints(Network, PushPath);
+				TaxiPath = TArray<int32>(First.GetData() + JoinIndex, First.Num() - JoinIndex);
+				TaxiPoints = ToPoints(Network, TaxiPath);
+				for (const float Back : { Wheelbase + 3000.f, Wheelbase + 1500.f, Wheelbase + 500.f })
+				{
+					const FVector End = Join - TaxiDirection * Back;
+					if (!InOtherPlace(End) && !InOtherPlace((End + Join) * 0.5))
+					{
+						PushPoints.Add(End);
 						TaxiPoints.Insert(End, 0);
 						break;
 					}
 				}
+				UE_LOG(LogATC, Display, TEXT("%s stand %s: no centreline to push back along, pushback onto the line of its taxilane (%d points)"), *Site.ICAO,
+					*D.StandRef, PushPoints.Num());
 			}
-		}
-		const int32 PushStart = Stand.bSynthetic ? Tail : Network.Nearest(MainGear, 1000.f);
-		int32 PushEnd = Network.Nearest(Join - TaxiDirection * (Wheelbase + 3000.f), 2500.f);
-		TArray<int32> PushPath = PushPoints.IsEmpty() && PushEnd != INDEX_NONE && Cost[PushEnd] <= 1.f ? Network.FindPath(PushStart, PushEnd, &Cost) : TArray<int32>();
-		if (!PushPoints.IsEmpty())
-		{
-			// Done above
-		}
-		else if (PushPath.Num() > 0 && !PushPath.ContainsByPredicate([&Cost](int32 Node) { return Cost[Node] >= 100.f; }))
-		{
-			PushPoints = ToPoints(Network, PushPath);
-			// Taxi: from the end of the pushback to the runway
-			TaxiPath = Network.FindPath(PushEnd, Goal, &Cost);
-			TaxiPoints = ToPoints(Network, TaxiPath);
-		}
-		else
-		{
-			// No centreline that way (the end of a taxilane), or only through the parking place of the stand next door:
-			// back along its own lead-in and from there tail first onto the taxilane's own line, as far as that stays out
-			// of the other parking places; then it taxis out over the way found first
-			auto InOtherPlace = [&Site, &D, &MainGear](const FVector& Point)
+			if (PushPoints.Num() == 0 || TaxiPoints.Num() == 0)
 			{
-				const FVector Spot(MainGear.X, MainGear.Y, 0.0);
-				return Site.Stands.ContainsByPredicate([&](const FStandZone& Zone)
-				{
-					return Zone.Ref != D.StandRef && FMath::PointDistToSegment(Spot, Zone.Nose, Zone.Back) >= 2500.f && Zone.Contains(Point);
-				});
-			};
-			PushPath = Network.FindPath(PushStart, First[JoinIndex], &Cost);
-			PushPoints = ToPoints(Network, PushPath);
-			TaxiPath = TArray<int32>(First.GetData() + JoinIndex, First.Num() - JoinIndex);
-			TaxiPoints = ToPoints(Network, TaxiPath);
-			for (const float Back : { Wheelbase + 3000.f, Wheelbase + 1500.f, Wheelbase + 500.f })
-			{
-				const FVector End = Join - TaxiDirection * Back;
-				if (!InOtherPlace(End) && !InOtherPlace((End + Join) * 0.5))
-				{
-					PushPoints.Add(End);
-					TaxiPoints.Insert(End, 0);
-					break;
-				}
+				UE_LOG(LogATC, Error, TEXT("%s: no pushback or taxi route for stand %s"), *Site.ICAO, *D.StandRef);
+				return false;
 			}
-			UE_LOG(LogATC, Display, TEXT("%s stand %s: no centreline to push back along, pushback onto the line of its taxilane (%d points)"), *Site.ICAO,
-				*D.StandRef, PushPoints.Num());
+			PushPoints.Insert(MainGear, 0);
+			// Simplify: the nodes of painted lines zigzag a few decimetres, which the curve speed limit would read as bends.
+			// No bend tighter than a tug turns an airliner (about 11 m at the main gear)
+			// A tug turns the aircraft almost about its main gear: down to 6 m there. But no loops: a pushback turns the
+			// aircraft at most about half round
+			D.Push = ATCMapSurvey::SmoothBends(ATCMapSurvey::Simplify(PushPoints, 20.f), 600.f, &bPushSmooth);
+			double PushTurn = 0.0;
+			for (int32 Index = 2; Index < D.Push.Num(); ++Index)
+			{
+				const FVector2D In = FVector2D(D.Push[Index - 1] - D.Push[Index - 2]).GetSafeNormal();
+				const FVector2D Out = FVector2D(D.Push[Index] - D.Push[Index - 1]).GetSafeNormal();
+				PushTurn += FMath::Acos(FMath::Clamp(In | Out, -1.0, 1.0));
+			}
+			bPushSmooth &= PushTurn < FMath::DegreesToRadians(200.0);
 		}
-		if (PushPoints.Num() == 0 || TaxiPoints.Num() == 0)
-		{
-			UE_LOG(LogATC, Error, TEXT("%s: no pushback or taxi route for stand %s"), *Site.ICAO, *D.StandRef);
-			return false;
-		}
-		PushPoints.Insert(MainGear, 0);
-		// Simplify: the nodes of painted lines zigzag a few decimetres, which the curve speed limit would read as bends.
-		// No bend tighter than a tug turns an airliner (about 11 m at the main gear)
-		// A tug turns the aircraft almost about its main gear: down to 6 m there. But no loops: a pushback turns the
-		// aircraft at most about half round
-		bool bPushSmooth = true;
-		D.Push = ATCMapSurvey::SmoothBends(ATCMapSurvey::Simplify(PushPoints, 20.f), 600.f, &bPushSmooth);
-		double PushTurn = 0.0;
-		for (int32 Index = 2; Index < D.Push.Num(); ++Index)
-		{
-			const FVector2D In = FVector2D(D.Push[Index - 1] - D.Push[Index - 2]).GetSafeNormal();
-			const FVector2D Out = FVector2D(D.Push[Index] - D.Push[Index - 1]).GetSafeNormal();
-			PushTurn += FMath::Acos(FMath::Clamp(In | Out, -1.0, 1.0));
-		}
-		bPushSmooth &= PushTurn < FMath::DegreesToRadians(200.0);
 
 		const FVector Last = TaxiPoints.Last();
 		const double LastAlong = (Last - RunwayStart) | RunwayDirection;
@@ -978,9 +1036,12 @@ namespace ATCSetup
 				break;
 			}
 		}
-		if (CutsOtherPlace(Site, D.StandRef, MainGear, D.Push) || CutsOtherPlace(Site, D.StandRef, MainGear, D.Taxi) || FollowsSideLine(Site, TaxiPath))
+		FVector SideAt = FVector::ZeroVector;
+		const bool bCutsPush = CutsOtherPlace(Site, D.StandRef, MainGear, D.Push), bCutsTaxi = CutsOtherPlace(Site, D.StandRef, MainGear, D.Taxi);
+		if (bCutsPush || bCutsTaxi || FollowsSideLine(Site, TaxiPath, &SideAt, D.SideLineLimitCm))
 		{
-			UE_LOG(LogATC, Warning, TEXT("%s: stand %s skipped, its way out runs through another parking place or along an edge line"), *Site.ICAO, *D.StandRef);
+			UE_LOG(LogATC, Warning, TEXT("%s: stand %s skipped for %s, its %s"), *Site.ICAO, *D.StandRef, *D.Runway, bCutsPush ? TEXT("pushback runs through another parking place")
+				: bCutsTaxi ? TEXT("way out runs through another parking place") : *FString::Printf(TEXT("way out runs along an edge line at %.0f %.0f m"), SideAt.X / 100.0, SideAt.Y / 100.0));
 			return false;
 		}
 		if (!bPushSmooth || !bTaxiSmooth)
@@ -1165,9 +1226,11 @@ namespace ATCSetup
 			UE_LOG(LogATC, Warning, TEXT("%s: no taxi route from the %s exit to stand %s"), *Site.ICAO, *D.ArrivalRunway, *D.StandRef);
 			return false;
 		}
-		if (FollowsSideLine(Site, Path))
+		FVector SideAt = FVector::ZeroVector;
+		if (FollowsSideLine(Site, Path, &SideAt, D.SideLineLimitCm))
 		{
-			UE_LOG(LogATC, Warning, TEXT("%s: stand %s skipped for %s, its taxi-in runs along an edge line"), *Site.ICAO, *D.StandRef, *D.ArrivalRunway);
+			UE_LOG(LogATC, Warning, TEXT("%s: stand %s skipped for %s, its taxi-in runs along an edge line at %.0f %.0f m"), *Site.ICAO, *D.StandRef, *D.ArrivalRunway,
+				SideAt.X / 100.0, SideAt.Y / 100.0);
 			return false;
 		}
 		// Worth knowing: a taxi-in that could not stay on the centrelines
@@ -2187,35 +2250,160 @@ namespace ATCSetup
 		UEditorLoadingAndSavingUtils::SavePackages({ CameraClass->GetOutermost(), MonitorClass->GetOutermost() }, false);
 	}
 
-	/** GMI cameras and tower screens, plus the radio log on the other side of the view. */
+	/**
+	 * The radio log and the strip panel on the console that looks out at runway 27 (user 30-11-2026: "put the radio log on a
+	 * screen in the tower, one that faces runway 27"; the strips within reach of a VR hand, on the desk). Of the screens of
+	 * the Tower Centrum model that show no camera: the upright one whose viewer looks most towards the middle of 09/27 (5
+	 * degrees count as much as a metre further from the eye), and the strip screen (EFSS, almost flat on the desk) of the
+	 * same console. Both lie over the model's screen. Earlier radio logs and strip panels go. Does not save the map.
+	 */
+	bool PlaceEHAMTowerPanels(UWorld* World, const FSite& Site, bool bListOnly)
+	{
+		const UAirportData* Airport = LoadObject<UAirportData>(nullptr, TEXT("/Game/Airports/EHAM/Data/DA_Airport_EHAM.DA_Airport_EHAM"));
+		const FTowerPosition* Tower = Airport ? Airport->FindTower(Tag(TEXT("Tower.EHAM.Centrum"))) : nullptr;
+		const FMapRunway* Runway = Site.Runways.FindByPredicate([](const FMapRunway& Candidate) { return Candidate.Ref.Contains(TEXT("27")); });
+		if (!Tower || !Runway)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.SetupTowerPanels: %s"), !Tower ? TEXT("no Tower.EHAM.Centrum in DA_Airport_EHAM") : TEXT("no runway 09/27 in the map"));
+			return false;
+		}
+		const FVector Eye = Tower->Transform.GetLocation() + FVector(0.f, 0.f, Tower->EyeHeightM * ATCUnits::MetersToCm);
+		const float Bearing = ((Runway->A + Runway->B) / 2.0 - Eye).Rotation().Yaw;
+		TArray<FString> Cameras;
+		for (const TCHAR* Key : EHAMCameraScreens)
+		{
+			Cameras.Add(Key);
+		}
+		const TArray<ATCTowerScreens::FScreenFace> Screens = ATCTowerScreens::FindScreens(World, Eye, 600.f);
+		// The viewer of a screen looks into it, against its normal
+		auto Score = [&](const ATCTowerScreens::FScreenFace& Face)
+		{
+			return FMath::Abs(FMath::FindDeltaAngleDegrees((-Face.Normal).Rotation().Yaw, Bearing)) + 5.0 * FVector::Dist(Face.Center, Eye) / 100.0;
+		};
+		auto Console = [](const ATCTowerScreens::FScreenFace& Face)
+		{
+			FString Left, Right;
+			Face.Key().Split(TEXT("/"), &Left, &Right);
+			return Left;
+		};
+		const ATCTowerScreens::FScreenFace* LogFace = nullptr;
+		for (const ATCTowerScreens::FScreenFace& Face : Screens)
+		{
+			const bool bUpright = Face.Normal.Z < 0.88 && !Face.Key().Contains(TEXT("EFSS"));
+			if (bUpright && Face.WidthCm >= 45.0 && !Cameras.Contains(Face.Key()) && (!LogFace || Score(Face) < Score(*LogFace)))
+			{
+				LogFace = &Face;
+			}
+		}
+		// The strip screen of the same console when it has a free one, else the best other one
+		const ATCTowerScreens::FScreenFace* StripFace = nullptr;
+		for (const ATCTowerScreens::FScreenFace& Face : Screens)
+		{
+			if (!Face.Key().Contains(TEXT("EFSS")) || Cameras.Contains(Face.Key()))
+			{
+				continue;
+			}
+			const bool bSame = LogFace && Console(Face) == Console(*LogFace);
+			const bool bBestSame = StripFace && LogFace && Console(*StripFace) == Console(*LogFace);
+			if (!StripFace || (bSame && !bBestSame) || (bSame == bBestSame && Score(Face) < Score(*StripFace)))
+			{
+				StripFace = &Face;
+			}
+		}
+		if (!LogFace || !StripFace)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.SetupTowerPanels: no free %s screen around the eye"), !LogFace ? TEXT("upright") : TEXT("strip"));
+			return false;
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.SetupTowerPanels: runway 27 lies at yaw %.0f from the eye (view yaw %.0f): radio log on %s (looks at %.0f, %.1f m), strips on %s (looks at %.0f, %.1f m)%s"),
+			Bearing, Tower->Transform.Rotator().Yaw, *LogFace->Key(), (-LogFace->Normal).Rotation().Yaw, FVector::Dist(LogFace->Center, Eye) / 100.0,
+			*StripFace->Key(), (-StripFace->Normal).Rotation().Yaw, FVector::Dist(StripFace->Center, Eye) / 100.0, bListOnly ? TEXT(" (list only)") : TEXT(""));
+		if (bListOnly)
+		{
+			return true;
+		}
+
+		TArray<AActor*> Old;
+		for (TActorIterator<ARadioLogDisplay> It(World); It; ++It)
+		{
+			Old.Add(*It);
+		}
+		for (TActorIterator<ATowerStripPanel> It(World); It; ++It)
+		{
+			Old.Add(*It);
+		}
+		for (AActor* Actor : Old)
+		{
+			World->EditorDestroyActor(Actor, true);
+		}
+		// +X out of the screen, +Z up in the picture; just in front of the model's screen
+		auto Place = [](AActor* Actor, const ATCTowerScreens::FScreenFace& Face, const TCHAR* Label)
+		{
+			Actor->SetActorLocationAndRotation(Face.Center + Face.Normal * 1.2, FRotationMatrix::MakeFromXZ(Face.Normal, Face.Up).Rotator());
+			Actor->SetActorLabel(Label);
+			Actor->SetFolderPath(TEXT("ATC"));
+			Actor->Tags.Add(SetupTag);
+			Actor->Tags.Add(TrafficTag);
+		};
+		UClass* RadioLogClass = ATCExample::MakeBlueprint(ARadioLogDisplay::StaticClass(), TEXT("/ATCSim/Blueprints"), TEXT("BP_RadioLogDisplay"));
+		ARadioLogDisplay* Log = World->SpawnActor<ARadioLogDisplay>(RadioLogClass, FTransform::Identity);
+		Log->WidthCm = LogFace->WidthCm;
+		Place(Log, *LogFace, TEXT("TowerRadioLog"));
+		Log->RerunConstructionScripts();
+		ATowerStripPanel* Strips = World->SpawnActor<ATowerStripPanel>(ATowerStripPanel::StaticClass(), FTransform::Identity);
+		Strips->WidthCm = StripFace->WidthCm;
+		Strips->HeightCm = StripFace->HeightCm;
+		Place(Strips, *StripFace, TEXT("TowerStripPanel"));
+		Strips->RerunConstructionScripts();
+		// Blueprints made here are new packages: without saving them the map would refer to classes that do not exist
+		UEditorLoadingAndSavingUtils::SavePackages({ RadioLogClass->GetOutermost() }, false);
+		return true;
+	}
+
+	/**
+	 * ATC.SetupTowerPanels [list]: the radio log and the strip panel (stop an aircraft by touching its strip) on the console
+	 * of the Tower Centrum model that looks out at runway 27. Saves the map, with a copy first in Saved/Backup_before_TowerPanels.
+	 */
+	void SetupTowerPanels(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
+		FSite Site;
+		if (!World || World->GetOutermost()->GetName() != MapPackage || !MakeEHAMSite(World, Site))
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.SetupTowerPanels: open %s first"), *MapPackage);
+			return;
+		}
+		const bool bListOnly = Args.Contains(TEXT("list"));
+		if (!bListOnly)
+		{
+			const FString MapFile = FPackageName::LongPackageNameToFilename(MapPackage, FPackageName::GetMapPackageExtension());
+			const FString Backup = FPaths::ProjectSavedDir() / TEXT("Backup_before_TowerPanels") / FPaths::GetCleanFilename(MapFile);
+			if (!FPaths::FileExists(Backup))
+			{
+				IFileManager::Get().Copy(*Backup, *MapFile);
+			}
+		}
+		if (PlaceEHAMTowerPanels(World, Site, bListOnly) && !bListOnly)
+		{
+			UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
+			UE_LOG(LogATC, Display, TEXT("ATC.SetupTowerPanels: done, map saved"));
+		}
+	}
+
+	FAutoConsoleCommand SetupTowerPanelsCommand(TEXT("ATC.SetupTowerPanels"),
+		TEXT("ATC.SetupTowerPanels [list]: radio log and strip panel on the tower console that looks out at runway 27; saves the map"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&SetupTowerPanels));
+
+	/** GMI cameras and tower screens, plus the radio log and the strips on the console of runway 27. */
 	void AddEHAMCameras(UWorld* World)
 	{
 		FSite Site;
 		if (MakeEHAMSite(World, Site))
 		{
 			AddEHAMCameras(World, Site, TArray<FString>());
+			PlaceEHAMTowerPanels(World, Site, false);
 		}
-		const UAirportData* Airport = LoadObject<UAirportData>(nullptr, TEXT("/Game/Airports/EHAM/Data/DA_Airport_EHAM.DA_Airport_EHAM"));
-		const FTowerPosition* Tower = Airport ? Airport->FindTower(Tag(TEXT("Tower.EHAM.Centrum"))) : nullptr;
-		if (!Tower)
-		{
-			return;
-		}
-		const FVector Eye = Tower->Transform.GetLocation() + FVector(0.f, 0.f, Tower->EyeHeightM * ATCUnits::MetersToCm);
-		// Radio log left of the main view
-		const float LogYaw = Tower->Transform.Rotator().Yaw - 36.f;
-		const FVector LogLocation = Eye + FRotator(0.f, LogYaw, 0.f).Vector() * 140.f + FVector(0.f, 0.f, -15.f);
-		UClass* RadioLogClass = ATCExample::MakeBlueprint(ARadioLogDisplay::StaticClass(), TEXT("/ATCSim/Blueprints"), TEXT("BP_RadioLogDisplay"));
-		ARadioLogDisplay* Log = World->SpawnActor<ARadioLogDisplay>(RadioLogClass, LogLocation, FRotator(0.f, LogYaw + 180.f, 0.f));
-		Log->WidthCm = 55.f;
-		Log->RerunConstructionScripts();
-		Log->SetActorLabel(TEXT("TowerRadioLog"));
-		Log->SetFolderPath(TEXT("ATC"));
-		Log->Tags.Add(SetupTag);
-		Log->Tags.Add(TrafficTag);
-
-		// Blueprints made here are new packages: without saving them the map would refer to classes that do not exist
-		UEditorLoadingAndSavingUtils::SavePackages({ RadioLogClass->GetOutermost() }, false);
 	}
 
 	/**
@@ -4358,6 +4546,98 @@ namespace ATCSetup
 		FConsoleCommandWithArgsDelegate::CreateStatic(&SetupEHAM));
 
 	/**
+	 * A new arrival (Far, from another runway exit) until it meets Own off the runway (both along the same line for 30 m),
+	 * then Own's way onto the stand; the small sideways difference runs out over the next 30 m. False: they never meet.
+	 */
+	bool MergeIntoRoute(const TArray<FVector>& Arrival, const ATaxiRoute* Own, const FMapRunway& Runway, TArray<FVector>& OutPoints)
+	{
+		auto Resample = [](const TArray<FVector>& Line, double Step)
+		{
+			TArray<FVector> Out;
+			double Next = 0.0;
+			for (int32 Index = 1; Index < Line.Num(); ++Index)
+			{
+				const double Length = FVector::Dist(Line[Index - 1], Line[Index]);
+				double At = Next;
+				for (; At < Length; At += Step)
+				{
+					Out.Add(FMath::Lerp(Line[Index - 1], Line[Index], At / Length));
+				}
+				Next = At - Length;
+			}
+			if (Line.Num() > 0)
+			{
+				Out.Add(Line.Last());
+			}
+			return Out;
+		};
+		constexpr double Step = 200.0;
+		TArray<FVector> Far = Resample(Arrival, Step);
+		TArray<FVector> Near;
+		for (float Distance = 0.f; Distance < Own->GetLength(); Distance += float(Step))
+		{
+			Near.Add(Own->GetLocationAt(Distance));
+		}
+		auto DirectionAt = [](const TArray<FVector>& Line, int32 Index)
+		{
+			const FVector Way = Line[FMath::Min(Index + 1, Line.Num() - 1)] - Line[FMath::Max(Index - 1, 0)];
+			return Way.GetSafeNormal2D();
+		};
+		int32 MergeFar = INDEX_NONE, MergeNear = INDEX_NONE;
+		for (int32 Index = 1; Index + 20 < Far.Num() && MergeFar == INDEX_NONE; ++Index)
+		{
+			double Along, Side;
+			Runway.Locate(Far[Index], Along, Side);
+			if (Side < Runway.HalfWidthCm + 6000.0)
+			{
+				continue;   // still on or beside the runway
+			}
+			int32 Closest = INDEX_NONE;
+			double BestDistance = 150.0;
+			for (int32 Other = 0; Other < Near.Num(); ++Other)
+			{
+				const double Distance = FVector::Dist2D(Far[Index], Near[Other]);
+				if (Distance < BestDistance && (DirectionAt(Far, Index) | DirectionAt(Near, Other)) > 0.995)
+				{
+					BestDistance = Distance;
+					Closest = Other;
+				}
+			}
+			bool bSame = Closest != INDEX_NONE && Closest + 16 < Near.Num();
+			for (int32 Ahead = 1; Ahead <= 15 && bSame; ++Ahead)
+			{
+				double Best = 1e9;
+				for (int32 Other = FMath::Max(0, Closest + Ahead - 2); Other <= FMath::Min(Near.Num() - 1, Closest + Ahead + 2); ++Other)
+				{
+					Best = FMath::Min(Best, FVector::Dist2D(Far[Index + Ahead], Near[Other]));
+				}
+				bSame = Best < 150.0;
+			}
+			if (bSame)
+			{
+				MergeFar = Index;
+				MergeNear = Closest;
+			}
+		}
+		if (MergeFar == INDEX_NONE)
+		{
+			return false;
+		}
+
+		// The new way to there, then the gate's own; the small sideways difference runs out over the next 30 m
+		OutPoints = TArray<FVector>(Far.GetData(), MergeFar + 1);
+		const FVector Offset = Far[MergeFar] - Near[MergeNear];
+		for (int32 Other = MergeNear + 1; Other < Near.Num(); ++Other)
+		{
+			const double Ran = (Other - MergeNear) * Step;
+			const double Fade = 1.0 - FMath::SmoothStep(0.0, 3000.0, Ran);
+			OutPoints.Add(Near[Other] + Offset * Fade);
+		}
+		OutPoints.Add(Own->GetLocationAt(Own->GetLength()));
+		return true;
+	}
+
+	/**
 	 * ATC.AddLateExits [list]: every narrow-body gate gets a second arrival on 27 over the far exit the wide-bodies take
 	 * (Route.EHAM.<gate>.Late.Arr27). When its own exit is taken a landing rolls on to that one (user 24-11-2026: "if the
 	 * exit is full, roll on to the next one or take one earlier; both full: go around"). The route runs from the far exit
@@ -4426,28 +4706,7 @@ namespace ATCSetup
 			Director->Modify();
 		}
 
-		auto Resample = [](const TArray<FVector>& Line, double Step)
-		{
-			TArray<FVector> Out;
-			double Next = 0.0;
-			for (int32 Index = 1; Index < Line.Num(); ++Index)
-			{
-				const double Length = FVector::Dist(Line[Index - 1], Line[Index]);
-				double At = Next;
-				for (; At < Length; At += Step)
-				{
-					Out.Add(FMath::Lerp(Line[Index - 1], Line[Index], At / Length));
-				}
-				Next = At - Length;
-			}
-			if (Line.Num() > 0)
-			{
-				Out.Add(Line.Last());
-			}
-			return Out;
-		};
 		const FMapRunway* Runway27 = Site.Runways.FindByPredicate([](const FMapRunway& Runway) { return Runway.Ref.Contains(TEXT("27")); });
-		constexpr double Step = 200.0;
 		int32 Added = 0, Failed = 0;
 		for (FTrafficGate& Gate : Director->Gates)
 		{
@@ -4483,74 +4742,15 @@ namespace ATCSetup
 				continue;
 			}
 
-			// Where the new line meets the gate's own arrival off the runway: both along the same line for 30 m
-			TArray<FVector> Far = Resample(D.Arrival, Step);
-			TArray<FVector> Near;
-			for (float Distance = 0.f; Distance < (*Own)->GetLength(); Distance += float(Step))
-			{
-				Near.Add((*Own)->GetLocationAt(Distance));
-			}
-			auto DirectionAt = [](const TArray<FVector>& Line, int32 Index)
-			{
-				const FVector Way = Line[FMath::Min(Index + 1, Line.Num() - 1)] - Line[FMath::Max(Index - 1, 0)];
-				return Way.GetSafeNormal2D();
-			};
-			int32 MergeFar = INDEX_NONE, MergeNear = INDEX_NONE;
-			for (int32 Index = 1; Index + 20 < Far.Num() && MergeFar == INDEX_NONE; ++Index)
-			{
-				double Along, Side;
-				Runway27->Locate(Far[Index], Along, Side);
-				if (Side < Runway27->HalfWidthCm + 6000.0)
-				{
-					continue;   // still on or beside the runway
-				}
-				int32 Closest = INDEX_NONE;
-				double BestDistance = 150.0;
-				for (int32 Other = 0; Other < Near.Num(); ++Other)
-				{
-					const double Distance = FVector::Dist2D(Far[Index], Near[Other]);
-					if (Distance < BestDistance && (DirectionAt(Far, Index) | DirectionAt(Near, Other)) > 0.995)
-					{
-						BestDistance = Distance;
-						Closest = Other;
-					}
-				}
-				bool bSame = Closest != INDEX_NONE && Closest + 16 < Near.Num();
-				for (int32 Ahead = 1; Ahead <= 15 && bSame; ++Ahead)
-				{
-					double Best = 1e9;
-					for (int32 Other = FMath::Max(0, Closest + Ahead - 2); Other <= FMath::Min(Near.Num() - 1, Closest + Ahead + 2); ++Other)
-					{
-						Best = FMath::Min(Best, FVector::Dist2D(Far[Index + Ahead], Near[Other]));
-					}
-					bSame = Best < 150.0;
-				}
-				if (bSame)
-				{
-					MergeFar = Index;
-					MergeNear = Closest;
-				}
-			}
-			if (MergeFar == INDEX_NONE)
+			TArray<FVector> Points;
+			if (!MergeIntoRoute(D.Arrival, *Own, *Runway27, Points))
 			{
 				UE_LOG(LogATC, Warning, TEXT("ATC.AddLateExits: %s: the way from the far exit never meets its own arrival"), *Name);
 				++Failed;
 				continue;
 			}
-
-			// The new way to there, then the gate's own; the small sideways difference runs out over the next 30 m
-			TArray<FVector> Points(Far.GetData(), MergeFar + 1);
-			const FVector Offset = Far[MergeFar] - Near[MergeNear];
-			for (int32 Other = MergeNear + 1; Other < Near.Num(); ++Other)
-			{
-				const double Ran = (Other - MergeNear) * Step;
-				const double Fade = 1.0 - FMath::SmoothStep(0.0, 3000.0, Ran);
-				Points.Add(Near[Other] + Offset * Fade);
-			}
-			Points.Add((*Own)->GetLocationAt((*Own)->GetLength()));
-			UE_LOG(LogATC, Display, TEXT("ATC.AddLateExits: %s: %.0f m over the far exit, meets %s after %.0f m (its %.0f m), %.0f m in all (own arrival %.0f m)"), *Name,
-				Far.Num() * Step / 100.0, *Gate.ArrivalRoute.ToString(), MergeFar * Step / 100.0, MergeNear * Step / 100.0, Points.Num() * Step / 100.0,
-				(*Own)->GetLength() / 100.0);
+			UE_LOG(LogATC, Display, TEXT("ATC.AddLateExits: %s: over the far exit, meets %s, %.0f m in all (own arrival %.0f m)"), *Name,
+				*Gate.ArrivalRoute.ToString(), Points.Num() * 2.0, (*Own)->GetLength() / 100.0);
 			++Added;
 			if (bListOnly)
 			{
@@ -4581,6 +4781,355 @@ namespace ATCSetup
 	FAutoConsoleCommand AddLateExitsCommand(TEXT("ATC.AddLateExits"),
 		TEXT("ATC.AddLateExits [list]: give every narrow-body gate a second 27 arrival over the far exit, to roll on to when its own exit is taken; saves the map"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&AddLateExits));
+
+	/**
+	 * ATC.AddRunwayRoutes <Rwy<new>:<now> | Arr<new>>... [list]: routes for another runway combination (user 30-11-2026: the
+	 * runways change with the wind), for the gates that are there, without touching their routes:
+	 *   Rwy36C:24  every gate that departs from 24 now also gets Route.EHAM.<gate>.Rwy36C, starting where its pushback ends;
+	 *   Arr06      every gate with an arrival gets Route.EHAM.<gate>.Arr06, from the exit of 06 to where it meets its own
+	 *              arrival, and from there along that one onto the stand.
+	 * The traffic director picks them by the wind (ATrafficDirector::RunwayCombinations). Tags must be in ATCSimTags.ini.
+	 * Afterwards ATC.CheckRoutes (runway data of the new routes). "list": only says what it would do.
+	 */
+	void AddRunwayRoutes(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
+		FSite Site;
+		if (!World || World->GetOutermost()->GetName() != MapPackage || Args.Num() == 0)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.AddRunwayRoutes Rwy<new>:<now>... Arr<new>... [list] (open %s first)"), *MapPackage);
+			return;
+		}
+		const bool bListOnly = Args.Contains(TEXT("list"));
+		struct FNewDeparture { FString Runway, Now, Fallback; };
+		TArray<FNewDeparture> NewDepartures;   // "Rwy36C:24/36L": 36C for the gates that depart from 24 now, else 36L
+		TArray<FString> NewArrivals, FarExitArrivals;
+		for (const FString& Arg : Args)
+		{
+			FString New, Rest, Now, Fallback;
+			if (Arg.StartsWith(TEXT("Rwy")) && Arg.RightChop(3).Split(TEXT(":"), &New, &Rest))
+			{
+				if (!Rest.Split(TEXT("/"), &Now, &Fallback))
+				{
+					Now = Rest;
+				}
+				NewDepartures.Add({ New, Now, Fallback });
+			}
+			else if (Arg.StartsWith(TEXT("Arr")))
+			{
+				// "Arr06:far": the narrow-bodies over the far exit too (on 06 their own is a right-angled one: 21 m turns on
+				// the runway at walking pace, the next landing went around, 30-11-2026)
+				FString Runway = Arg.RightChop(3), Option;
+				if (Runway.Split(TEXT(":"), &Runway, &Option) && Option == TEXT("far"))
+				{
+					FarExitArrivals.Add(Runway);
+				}
+				NewArrivals.Add(Runway);
+			}
+		}
+		ATCMapSurvey::LoadWholeWorld(World);
+		ATrafficDirector* Director = nullptr;
+		for (TActorIterator<ATrafficDirector> It(World); It; ++It)
+		{
+			Director = *It;
+		}
+		if (!Director || !MakeEHAMSite(World, Site))
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.AddRunwayRoutes: no traffic director in the map (ATC.SetupEHAM first)"));
+			return;
+		}
+		if (!bListOnly)
+		{
+			const FString MapFile = FPackageName::LongPackageNameToFilename(MapPackage, FPackageName::GetMapPackageExtension());
+			const FString Backup = FPaths::ProjectSavedDir() / TEXT("Backup_before_RunwayRoutes") / FPaths::GetCleanFilename(MapFile);
+			if (!FPaths::FileExists(Backup))
+			{
+				IFileManager::Get().Copy(*Backup, *MapFile);
+				UE_LOG(LogATC, Display, TEXT("ATC.AddRunwayRoutes: map backup %s"), *Backup);
+			}
+		}
+		TMap<FString, ATaxiRoute*> Routes;
+		TMap<FString, const AStand*> Stands;
+		for (TActorIterator<ATaxiRoute> It(World); It; ++It)
+		{
+			Routes.Add(It->RouteTag.ToString(), *It);
+		}
+		for (TActorIterator<AStand> It(World); It; ++It)
+		{
+			Stands.Add(It->StandTag.ToString(), *It);
+		}
+		auto Replace = [&](const FName& RouteTag)
+		{
+			if (ATaxiRoute* const* Old = Routes.Find(RouteTag.ToString()); Old && !bListOnly)
+			{
+				World->EditorDestroyActor(*Old, true);
+			}
+			return UGameplayTagsManager::Get().RequestGameplayTag(RouteTag, false).IsValid();
+		};
+		if (!bListOnly)
+		{
+			Director->Modify();
+		}
+
+		int32 Added = 0, Failed = 0;
+		TMap<FString, int32> PerRunway;
+		TArray<FDeparture> Plotted;
+		for (const FTrafficGate& Gate : Director->Gates)
+		{
+			const FString Name = Gate.Stand.ToString().RightChop(FString(TEXT("Stand.EHAM.")).Len());
+			const AStand* const* Stand = Stands.Find(Gate.Stand.ToString());
+			UAircraftTypeData* Type = !Gate.ParkedType.IsNull() ? Gate.ParkedType.LoadSynchronous() : LoadType(Gate.bWideBody ? TEXT("B789") : TEXT("A320"));
+			if (!Stand || !Type)
+			{
+				continue;
+			}
+			const FTransform Parking = (*Stand)->GetParkingTransform();
+			const FVector Direction = Parking.GetRotation().GetForwardVector().GetSafeNormal2D();
+			const FVector Nose = Parking.GetLocation() + Direction * Type->GetWheelbaseCm();
+			const FString Spot = FString::Printf(TEXT("#%.1f,%.1f,%.2f"), Nose.X, Nose.Y, Direction.Rotation().Yaw);
+			const FString Departure = Gate.DepartureRoute.ToString();
+			const FString Own = Departure.Mid(Departure.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4);
+
+			// Departures: from the end of its pushback, nose the way the tug leaves it
+			const ATaxiRoute* Push = (*Stand)->FindPushbackRoute(Gate.PushbackOption);
+			for (const FNewDeparture& Runway : NewDepartures)
+			{
+				if (Own != Runway.Now || !Push || Push->GetLength() < 300.f)
+				{
+					continue;
+				}
+				// The new runway; when there is no good way there, the other departure runway of that combination
+				FDeparture D;
+				bool bBuilt = false;
+				for (const FString& Try : { Runway.Runway, Runway.Fallback })
+				{
+					if (Try.IsEmpty() || bBuilt)
+					{
+						continue;
+					}
+					D = MakeGate(Name, Try, FString(), Type);
+					D.StandRef = Spot;
+					D.bFromPushEnd = true;
+					D.PushEnd = Push->GetLocationAt(Push->GetLength());
+					D.PushEndHeading = FVector2D(D.PushEnd - Push->GetLocationAt(Push->GetLength() - 200.f)).GetSafeNormal() * -1.0;
+					if (ATaxiRoute* const* OwnWay = Routes.Find(Gate.DepartureRoute.ToString()))
+					{
+						for (float Distance = 0.f; Distance < FMath::Min((*OwnWay)->GetLength() - 5000.f, 120000.f); Distance += 1000.f)
+						{
+							D.TaxiPrefix.Add((*OwnWay)->GetLocationAt(Distance));
+						}
+					}
+					if (!Replace(D.TaxiRouteTag))
+					{
+						UE_LOG(LogATC, Warning, TEXT("ATC.AddRunwayRoutes: tag %s is not in Config/Tags/ATCSimTags.ini"), *D.TaxiRouteTag.ToString());
+						continue;
+					}
+					bBuilt = BuildDeparture(Site, D);
+					if (!bBuilt)
+					{
+						UE_LOG(LogATC, Warning, TEXT("ATC.AddRunwayRoutes: %s: no way to %s"), *Name, *Try);
+					}
+				}
+				if (!bBuilt)
+				{
+					++Failed;
+					continue;
+				}
+				double Length = 0.0;
+				for (int32 Index = 1; Index < D.Taxi.Num(); ++Index)
+				{
+					Length += FVector::Dist2D(D.Taxi[Index - 1], D.Taxi[Index]);
+				}
+				UE_LOG(LogATC, Display, TEXT("ATC.AddRunwayRoutes: %s -> %s %.0f m"), *Name, *D.Runway, Length / 100.0);
+				++Added;
+				++PerRunway.FindOrAdd(TEXT("Rwy") + D.Runway);
+				Plotted.Add(D);
+				if (bListOnly)
+				{
+					continue;
+				}
+				ATaxiRoute* Route = SpawnRoute(World, D.TaxiRouteTag, D.Taxi);
+				FSpeedZone Apron;
+				Apron.StartDistance = 0.f;
+				Apron.EndDistance = UAircraftMovementComponent::GetDistanceClosestTo(Route->Spline, D.ApronEnd);
+				Apron.MaxSpeedKt = 10.f;
+				Route->SpeedZones = { Apron };
+				AddRunwayStops(Site, D, Route);
+				Route->RerunConstructionScripts();
+			}
+
+			// Arrivals: from the new runway's exit until it meets the gate's own arrival, then along that one
+			ATaxiRoute* const* OwnArrival = Routes.Find(Gate.ArrivalRoute.ToString());
+			for (const FString& Runway : NewArrivals)
+			{
+				if (!OwnArrival || Gate.ArrivalRoute.ToString().EndsWith(TEXT(".Arr") + Runway))
+				{
+					continue;
+				}
+				FDeparture D = MakeGate(Name, Own, Runway, Type);
+				D.StandRef = Spot;
+				D.bLateExit = !Gate.bWideBody && FarExitArrivals.Contains(Runway);
+				if (!Replace(D.ArrivalRouteTag))
+				{
+					UE_LOG(LogATC, Warning, TEXT("ATC.AddRunwayRoutes: tag %s is not in Config/Tags/ATCSimTags.ini"), *D.ArrivalRouteTag.ToString());
+					++Failed;
+					continue;
+				}
+				bool bBuilt = BuildArrival(Site, D);
+				if (!bBuilt)
+				{
+					// Where two painted curves cross (an S between parallel taxiways) one of them counts as an edge line
+					// (30-11-2026: every 18C arrival to the D-G piers, at -1431 -204 m); the old routes run there too
+					D.Arrival.Reset();
+					D.SideLineLimitCm = 4000.f;
+					bBuilt = BuildArrival(Site, D);
+					UE_LOG(LogATC, Display, TEXT("ATC.AddRunwayRoutes: %s <- %s: %s with up to 40 m on a line that counts as an edge line"), *Name, *Runway,
+						bBuilt ? TEXT("built") : TEXT("not even"));
+				}
+				// Another exit: a narrow-body gate over the far one, a wide-body gate over the early one (an exit that leads the
+				// other way makes the taxi-in turn round somewhere)
+				for (const bool bOther : { true, false })
+				{
+					if (bBuilt || !bOther)
+					{
+						continue;
+					}
+					D.Arrival.Reset();
+					D.SideLineLimitCm = 1000.f;
+					D.bLateExit = !Gate.bWideBody;
+					D.bEarlyExit = Gate.bWideBody;
+					bBuilt = BuildArrival(Site, D);
+					UE_LOG(LogATC, Display, TEXT("ATC.AddRunwayRoutes: %s <- %s over the %s exit: %s"), *Name, *Runway, Gate.bWideBody ? TEXT("early") : TEXT("far"),
+						bBuilt ? TEXT("built") : TEXT("no"));
+				}
+				if (!bBuilt)
+				{
+					UE_LOG(LogATC, Warning, TEXT("ATC.AddRunwayRoutes: %s: no arrival from %s"), *Name, *Runway);
+					++Failed;
+					continue;
+				}
+				FVector LandingStart, LandingDirection;
+				if (!FindTakeoff(Site, Runway, LandingStart, LandingDirection, D.ArrivalRunwayIndex))
+				{
+					++Failed;
+					continue;
+				}
+				const FMapRunway& Landing = Site.Runways[D.ArrivalRunwayIndex];
+				TArray<FVector> Points;
+				const bool bMerged = MergeIntoRoute(D.Arrival, *OwnArrival, Landing, Points);
+				if (!bMerged)
+				{
+					Points = D.Arrival;
+				}
+				double Length = 0.0;
+				for (int32 Index = 1; Index < Points.Num(); ++Index)
+				{
+					Length += FVector::Dist2D(Points[Index - 1], Points[Index]);
+				}
+				UE_LOG(LogATC, Display, TEXT("ATC.AddRunwayRoutes: %s <- %s %.0f m%s"), *Name, *Runway, Length / 100.0,
+					bMerged ? TEXT(", the last part along its own arrival") : TEXT(", its own way onto the stand"));
+				++Added;
+				++PerRunway.FindOrAdd(TEXT("Arr") + Runway);
+				{
+					FDeparture& Shown = Plotted.Add_GetRef(D);
+					Shown.Taxi.Reset();
+					Shown.Arrival = Points;
+				}
+				if (bListOnly)
+				{
+					continue;
+				}
+				ATaxiRoute* Route = SpawnRoute(World, D.ArrivalRouteTag, ATCMapSurvey::Simplify(Points, 15.f));
+				if (bMerged)
+				{
+					for (const FSpeedZone& Zone : (*OwnArrival)->SpeedZones)
+					{
+						FSpeedZone& Copy = Route->SpeedZones.Add_GetRef(Zone);
+						Copy.StartDistance = UAircraftMovementComponent::GetDistanceClosestTo(Route->Spline, (*OwnArrival)->GetLocationAt(Zone.StartDistance));
+						Copy.EndDistance = Route->GetLength();
+					}
+				}
+				else
+				{
+					FSpeedZone Apron;
+					Apron.StartDistance = UAircraftMovementComponent::GetDistanceClosestTo(Route->Spline, D.ArrivalApronStart);
+					Apron.EndDistance = Route->GetLength();
+					Apron.MaxSpeedKt = 10.f;
+					Route->SpeedZones = { Apron };
+				}
+				AddRunwayStops(Site, D, Route, true);
+				Route->RerunConstructionScripts();
+			}
+		}
+		FString Counts;
+		for (const TPair<FString, int32>& Pair : PerRunway)
+		{
+			Counts += FString::Printf(TEXT(" %s %d"), *Pair.Key, Pair.Value);
+		}
+		PlotSite(Site, Plotted, TEXT("eham_runway_routes"));
+		if (!bListOnly)
+		{
+			UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.AddRunwayRoutes: %d routes (%s), %d could not%s"), Added, *Counts.TrimStart(), Failed, bListOnly ? TEXT(" (list only)") : TEXT(", map saved"));
+	}
+
+	FAutoConsoleCommand AddRunwayRoutesCommand(TEXT("ATC.AddRunwayRoutes"),
+		TEXT("ATC.AddRunwayRoutes Rwy<new>:<now>... Arr<new>... [list]: routes to and from other runways for the gates there are; saves the map"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&AddRunwayRoutes));
+
+	/**
+	 * ATC.RemoveRoutes <tag ending>... [list]: takes the routes whose tag ends in one of these out of the EHAM map and saves
+	 * it (user 30-11-2026: "remove the spline going to runway 18L and 36C" = ATC.RemoveRoutes Rwy36C Rwy18L). Their tags can
+	 * go from ATCSimTags.ini afterwards, not before: a route whose tag is gone loads without one. "list": only says which.
+	 */
+	void RemoveRoutes(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
+		const bool bListOnly = Args.Contains(TEXT("list"));
+		TArray<FString> Endings;
+		for (const FString& Arg : Args)
+		{
+			if (Arg != TEXT("list"))
+			{
+				Endings.Add(TEXT(".") + Arg);
+			}
+		}
+		if (!World || World->GetOutermost()->GetName() != MapPackage || Endings.Num() == 0)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.RemoveRoutes <tag ending>... [list] (open %s first)"), *MapPackage);
+			return;
+		}
+		ATCMapSurvey::LoadWholeWorld(World);
+		TArray<ATaxiRoute*> Found;
+		for (TActorIterator<ATaxiRoute> It(World); It; ++It)
+		{
+			const FString Tag = It->RouteTag.ToString();
+			if (Endings.ContainsByPredicate([&Tag](const FString& Ending) { return Tag.EndsWith(Ending); }))
+			{
+				Found.Add(*It);
+			}
+		}
+		for (ATaxiRoute* Route : Found)
+		{
+			UE_LOG(LogATC, Display, TEXT("ATC.RemoveRoutes: %s"), *Route->RouteTag.ToString());
+			if (!bListOnly)
+			{
+				World->EditorDestroyActor(Route, true);
+			}
+		}
+		if (!bListOnly && Found.Num() > 0)
+		{
+			UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.RemoveRoutes: %d routes%s"), Found.Num(), bListOnly ? TEXT(" (list only)") : TEXT(" removed, map saved"));
+	}
+
+	FAutoConsoleCommand RemoveRoutesCommand(TEXT("ATC.RemoveRoutes"),
+		TEXT("ATC.RemoveRoutes <tag ending>... [list]: removes the EHAM routes whose tag ends in one of these (Rwy36C); saves the map"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&RemoveRoutes));
 
 	/**
 	 * ATC.ApplyLines [list]: lays the taxi routes of EHAM exactly over the map's yellow lines (user 24-11-2026: "check

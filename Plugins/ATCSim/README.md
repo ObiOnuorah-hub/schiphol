@@ -42,13 +42,15 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | Commando | Doet |
 |---|---|
 | `ATC.Weather Rain 20` | Weer naar Clear, Overcast, Rain, Mist of Snow in 20 s |
+| `ATC.Wind 040 15` | Wind uit 040° met 15 kt (ook zonder weerscenario). Het verkeer wisselt van banen als het moet, zie *Banen per windrichting* |
 | `ATC.Time 21:30` | Simulatietijd in UTC (optioneel datum: `ATC.Time 06:00 2026-12-21`) |
 | `ATC.TimeScale 60` | Klok 60x sneller (alleen de zon, niet het verkeer) |
+| `ATC.Strip KLM1023` | Stop dat vliegtuig vanuit de toren (of laat het weer gaan), net als een tik op zijn strip. `ATC.Strip all` = ALLES STOP, `ATC.Strip 2` = knop van strip 2, `ATC.Strip list` = wie er op de strips staat |
 | `ATC.Cmd KLM1023 Hold` | Opdracht: `Pushback`, `Taxi`, `Hold` of `Continue` (+ optioneel tag) |
 | `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
 | `ATC.CameraStats 10` | Meet 10 s: beelden per seconde per camera en GPU-tijd per frame (vergelijk met `atc.CameraCaptures 0`) |
-| `ATC.LookAt KLM1023 30` | Kijk naar een vliegtuig, met beeldhoek 30° (verrekijker), of naar een torenscherm (`ATC.LookAt Screen2`) |
+| `ATC.LookAt KLM1023 30` | Kijk naar een vliegtuig, met beeldhoek 30° (verrekijker), of naar een torenscherm (`ATC.LookAt Screen2`). `ATC.LookAt Strips` / `RadioLog`: naar de console van baan 27 lopen en ernaar kijken (terug met `ATC.Tower`) |
 | `ATC.Key PageUp 1.5` | Houdt een toets 1,5 s ingedrukt, via de gewone input-mapping (demo's, tests) |
 | `ATC.Watch KLM1023 80` | Volgcamera: kijk van dichtbij (80 m) naar een vliegtuig; terug met `ATC.Tower`. `ATC.Watch landing 300` / `ATC.Watch takeoff 300`: het vliegtuig dat nu landt of opstijgt |
 | `ATC.Lights 0` | Taxibaanlampen uit (`1` = aan, zonder getal: stand per route in de log) |
@@ -72,6 +74,7 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 |---|---|
 | `ATC.CreateExampleContent` | Alle voorbeeld-assets en de showcase-map opnieuw (gooi eerst `Map_Showcase_ATC.umap` weg) |
 | `ATC.SetupEHAM` | In de open EHAM-map: 26 gates met pushback-, vertrek- en aankomstroute over de gele lijnen, scenario's, en daarna `ATC.SetupEHAMTraffic`. Maakt eerst één keer een kopie in `Saved/Backup_before_ATCSetup` |
+| `ATC.SetupTowerPanels [list]` | Radiolog en strip-paneel op de console in de toren die naar baan 27 kijkt (vrije schermen van het torenmodel). Slaat de map op, kopie eerst in `Saved/Backup_before_TowerPanels` |
 | `ATC.SetupEHAMTraffic` | Alleen het verkeer: spawnpunten, traffic mix, traffic director, GMI-camera's op de torenschermen, radiolog, scenario's `EHAM_Dag`, `EHAM_DagZelf`, `EHAM_Verkeer`. Let op: dit bouwt ook de traffic director opnieuw (daarna `ATC.AddParkedGates`) |
 | `ATC.SetupGMI` | Alleen de GMI-camera's van Schiphol opnieuw, op de schermen van het torenmodel in Toren Centrum. Andere schermen: `ATC.SetupGMI SketchUp_Model13/TWR_Rechts_Mat SketchUp_Model15/CCIS_Mat ...` (in camera-volgorde). Kopie van de map in `Saved/Backup_before_GMI` |
 | `ATC.TowerScreens Tower.EHAM.Centrum 12` | Alle schermen van het torenmodel binnen 12 m van het oog, met naam (`actor/materiaal`), maat, richting en afstand |
@@ -81,6 +84,8 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.CheckRoutes` | Controleert of de taxiroutes van EHAM op het asfalt liggen (log + `Saved/ATC/route_check.png`), waarschuwt als een aankomstroute dwars op zijn stand eindigt, en zet bij elke aankomstroute hoeveel baan erachter ligt (voor de landing) |
 | `ATC.AddParallelRoutes` | Geeft elke EHAM-vertrek- en aankomstroute een parallelle variant over de andere taxibaan, waar die er is (`Alternatives`; plaatje `Saved/ATC/parallel_routes.png`). Opnieuw draaien vervangt ze. Kopie van de map in `Saved/Backup_before_ParallelRoutes` |
 | `ATC.AddParkedGates` | De vliegtuigen die in de EHAM-map geparkeerd staan (statische en skeletal modellen uit `Datasmith/Vliegtuigen`) doen mee in het verkeer: elk krijgt een gate op zijn stand, of houdt de verkeersgate waar hij al op staat. Nieuwe tags gaan eerst in `ATCSimTags.ini`: dan de editor opnieuw starten en nog een keer draaien. Daarna `ATC.CheckRoutes` en `ATC.AddParallelRoutes`. `list` = alleen laten zien. Kopie van de map in `Saved/Backup_before_ParkedGates` |
+| `ATC.AddRunwayRoutes Rwy36C:24/36L Rwy18L:36L/24 Arr06:far Arr18C` | Routes voor de andere baancombinaties bij de gates die er zijn: `Rwy36C:24/36L` = wie nu van 24 vertrekt krijgt ook een route naar 36C (lukt dat niet: 36L), vanaf het eind van zijn pushback; `Arr06` = elke gate een aankomst van 06, die op het laatst over zijn eigen aankomstroute gaat (`Arr06:far`: ook de smalle toestellen over de verre afrit). Tags eerst in `ATCSimTags.ini`. Daarna `ATC.CheckRoutes`. `list` = alleen laten zien (+ `Saved/ATC/eham_runway_routes.png`). Kopie van de map in `Saved/Backup_before_RunwayRoutes` |
+| `ATC.RemoveRoutes Rwy36C Rwy18L` | Haalt de routes weg waarvan de tag zo eindigt en slaat de map op. Daarna pas de tags uit `ATCSimTags.ini` halen. `list` = alleen laten zien |
 | `ATC.ProbeEHAMGates 36L 36C D7 E18` | Probeert routes voor stands zonder iets te plaatsen (log + `Saved/ATC/eham_probe.png`) |
 | `ATC.ImportRadioVoice` | Radiofragmenten uit `Plugins/ATCSim/Data/Radio` importeren (eerst `Tools/MakeRadioVoice.ps1`) |
 | `ATC.BuildSchematicMap EHRD` | Schematische map + stand + routes + scenario uit OSM (`EHRD`, `EHLE`, `EHGG`, `EHBK`) |
@@ -99,7 +104,7 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATCAircraft` | `AATCAircraft`, `UAircraftMovementComponent`, `UTaxiControllerComponent`, `UPushbackControllerComponent`, `ATaxiRoute`, `ATaxiStopMarker`, `AStand`, `UTrafficSubsystem`, `UTaxiNetworkSubsystem`, `UAircraftTypeData`, `IAircraftCommands`, `IAircraftInfo`, `UAircraftSpawnSubsystem`, `AAircraftSpawnPoint`, `UTrafficMixData`, `ATrafficDirector` |
 | `ATCCamera` | `AGMICamera`, `UPTZControllerComponent`, `AMonitorDisplay`, `ULensSetData`, `ULensLibrary`, `UGMICameraSubsystem` (renderbudget en bediening), `UGMICameraSettings` (Project Settings > Plugins > ATC Sim Camera), `UGMICameraPanel` |
 | `ATCEnvironment` | `UWeatherSubsystem`, `UTimeOfDaySubsystem`, `ULightingRigComponent` / `AEnvironmentRig`, `UWeatherPresetData`, `IWeatherListener`, `IDayNightListener` |
-| `ATCAirports` | `UAirportData`, `UScenarioData`, `UAirportSubsystem`, `AScenarioStarter`, `URadioSubsystem`, `URadioVoiceData`, `ARadioLogDisplay`, de console-commando's |
+| `ATCAirports` | `UAirportData`, `UScenarioData`, `UAirportSubsystem`, `AScenarioStarter`, `URadioSubsystem`, `URadioVoiceData`, `ARadioLogDisplay`, `ATowerStripPanel`, de console-commando's |
 | `ATCSimEditor` | Validatie van verwijzingen buiten het project, voorbeeldcontent, Schiphol-setup, radio-import, tests |
 
 Blueprints (laag "samenstelling"): `/ATCSim/Blueprints/BP_Aircraft_Base`, `BP_Stand`, `BP_GMICamera`, `BP_MonitorDisplay`, `BP_EnvironmentRig`,
@@ -223,6 +228,40 @@ ze over de lead-in-lijn binnen en zijn alle gates opnieuw gebouwd.
 - multiplayer met instructeur;
 - taxiroutes op aanvraag (A* tijdens het spelen) in plaats van vooraf per gate.
 
+## Banen per windrichting
+Welke banen in gebruik zijn hangt af van de wind (`ATrafficDirector::RunwayCombinations`, zoals bij LVNL):
+
+| Combinatie | Wind | Landen | Starten |
+|---|---|---|---|
+| West (voorkeur) | west, zuidwest, weinig wind | 27 | 24 (B, C, H) en 36L (D–G) |
+| Noord | noord, oost | 06 | 36L |
+| Zuid | zuid | 18C | 24 (F7: 36L) |
+
+Vertrekken gaan alleen naar 24 en 36L (30-11-2026: de routes naar 36C en 18L zijn weg, `ATC.RemoveRoutes Rwy36C Rwy18L`).
+Daarvoor in de plaats kreeg elke 24-gate een route naar 36L en elke 36L-gate een naar 24 (`ATC.AddRunwayRoutes Rwy36L:24 Rwy24:36L`).
+Nooit een start tegen de landingen in: 06 en 24 zijn dezelfde baan (Kaagbaan). In Noord wachten P5 en B36 (geen weg naar 36L)
+op hun gate tot de banen weer wisselen.
+
+- Een combinatie blijft in gebruik zolang geen van zijn banen meer dan 7 kt rugwind of 20 kt zijwind heeft (`MaxTailwindKt`, `MaxCrosswindKt`).
+  Daarna neemt de bruikbare combinatie met de meeste tegenwind het over. Bij windstil blijft het West.
+- De director kijkt bij elke aankomst en elk vertrek. Wie al onderweg is houdt zijn baan; de volgende krijgen de nieuwe. Log: `runways West -> North ...`.
+- De wind komt van het weer (scenario met lichtrig) of van `ATC.Wind`. Zelf kiezen: `atc.Runways North` (leeg = op de wind).
+- De routes vindt hij op naam: `Route.EHAM.D7.Arr27` → `Route.EHAM.D7.Arr06`. Een gate zonder route voor de baan krijgt geen aankomst
+  (vertrek: zijn eigen baan als hij geen route naar de andere heeft).
+- Een landing begint pas als de baan vrij is: staat er op 150 m voor de drempel nog iets op het stuk baan dat hij gebruikt, dan een doorstart.
+  Wie al geland is, wacht nooit op wat een landing in de lucht vooruit gereserveerd heeft, en landingen krijgen hun afrit in de volgorde
+  waarin ze landen (30-11-2026: op 06 delen de B-, C- en H-gates één afrit).
+- Op 06 nemen ook de smalle toestellen de verre afrit: de eigen afrit is haaks (bocht van 21 m), daar kropen ze met 3-5 kt over de baan
+  en ging de volgende landing door. De verre afrit en die van 18C hebben bochten van ~40 m. Proefritten van 40 spelminuten:
+
+  | Combinatie | Landingen | Starts | Doorstarts | Botsingen | Vastlopers |
+  |---|---|---|---|---|---|
+  | Noord | 17 | 9 (alle 36L) | 1 | 0 | 0 |
+  | Zuid | 15 | 14 (alle 24) | 1 | 0 | 0 |
+
+  (Na het weghalen van 36C en 18L, 30-11-2026. In Noord wachtten 2 toestellen op P5/B36 aan de gate. Doorstart = afrit nog bezet door
+  een toestel dat binnen taxiet.)
+
 ## Hoe de vliegtuigen bewegen
 **Vertrekken** (`FATCFlightPlan`). Elke vlucht heeft een echte bestemming van zijn maatschappij (uit de callsign, dus altijd dezelfde).
 - De koers is de grootcirkel vanaf Schiphol, binnen de richtingen van dat werelddeel: Noord-Amerika 268–318°, Zuid-Amerika 212–248°,
@@ -329,7 +368,7 @@ Cijfers en letters worden uitgesproken zoals ICAO het wil (tree, fife, niner, Go
 Opnieuw maken: `powershell -File Plugins\ATCSim\Tools\MakeRadioVoice.ps1`, daarna `ATC.ImportRadioVoice`.
 
 **Tekst.** Elke uitzending is ook een regel:
-- op het radiologscherm links in de toren;
+- op het radiologscherm in de toren (de console die naar baan 27 kijkt, zie *Strip-paneel*);
 - in de log;
 - als event `URadioSubsystem::OnRadioMessage`.
 
@@ -350,11 +389,39 @@ Er is maar één Windows-stem op deze pc (Zira). Met meer stemmen (Windows Inste
 - **Taxibaanlampen statisch** (2-11-2026). De lampen-ISM van elke `ATaxiRoute` stond op Movable: ~99.000 dynamische instanties die elk frame opnieuw door de visibility gingen.
   Ze schakelen via custom data, dus Static is genoeg. Meting EHAM vanuit de toren, 1280×720, 60 s `csvprofile`:
   frame 29,1 → 10,6 ms gemiddeld (34 → ~95 fps), p99 39 → 15 ms, render thread 29 → 10,6 ms, GPU 26,8 → 9,9 ms, wachten op visibility 18,7 → 4,0 ms.
+- **Vloeiend op 1440p** (30-11-2026, GTX 1080 Ti, i7-7800X, scherm 2560×1440 60 Hz). De render thread was de grens: 4,5 ms per frame wachten op
+  de occlusion queries van ~30.000 objecten. Op een open vliegveld verbergen die weinig. Het desktopprofiel zet ze uit (`r.AllowOcclusionQueries 0`)
+  en zet VSync aan (`r.VSync`, `r.VSyncEditor`). Het beeld blijft hetzelfde. Losse game, 2 min `csvprofile`:
+
+  | | Gemiddeld | 1% traagste | Frames > 16,7 ms |
+  |---|---|---|---|
+  | Eerst | 12,0 ms | 17,7 ms | 2,8% |
+  | Nu | 10,8 ms | 14,5 ms | 0,02% |
+
+  In Play in de editor kost de editor zelf (vensters, outliner, details) nog ~6 ms per frame op de game thread: daar 10,0 ms gemiddeld,
+  1% traagste 12,2 ms (eerst 27 haperingen > 25 ms in 2 min, nu 0). Het vloeiendst: Standalone Game of de package.
+- **Hardware.** Voor 1440p op 60 Hz is deze pc genoeg. Het project en de engine staan op een harde schijf (D:, 5900 rpm); dat merk je bij laden
+  en het eerste keer zien van textures, niet tijdens het spelen. VR op 90 Hz haalt de 1080 Ti niet (zie VR).
 - **Niet gedaan:** een volledige package/cook-run (het project is 52 GB, eerste shadercompilatie duurt erg lang) en een Shipping-build.
   In Shipping werkt de console niet: instructeursbediening moet dan via UI of Blueprint.
 
+## Strip-paneel in de toren
+Stop een vliegtuig met je hand (30-11-2026). Op het bureau van de console die naar baan 27 kijkt ligt het strip-scherm
+(`ATowerStripPanel`), met de radiolog erboven:
+
+- Elk vliegtuig dat op de grond rijdt (pushback of taxiën) krijgt een strip: callsign, type, van > naar, snelheid.
+  Blauw = vertrek, oranje = aankomst.
+- **STOP** aanraken met je VR-controller: Ground zegt "KLM 1234, hold position". Hij remt meteen (twee keer zo hard als normaal) en
+  blijft staan, ook als er een klaring komt. De knop wordt groen: **GO** laat hem weer rijden ("continue taxi").
+- **ALLES STOP** stopt iedereen die rijdt ("All stations, hold position"). Nog een keer = iedereen weer rijden.
+- Echt aanraken: de punt van de controller (8 cm voor de grip) moet tot 1,5 cm bij de knop komen. Je voelt een tik in de controller.
+  Blijven drukken of naar de volgende knop schuiven doet niets; eerst loslaten.
+- Een strip blijft op zijn plek zolang zijn vliegtuig rijdt of stilstaat; een nieuwe komt op de eerste lege strip. 6 strips.
+- Landen en opstijgen kun je niet stoppen.
+- Op de pc: `ATC.Strip <callsign>` en `ATC.LookAt Strips`. De console staat ongeveer 3 m achter de standaardplek, achter de pilaar.
+
 ## Tests
-Session Frontend > Automation > `ATCSim` (32 tests), of zonder editor:
+Session Frontend > Automation > `ATCSim` (34 tests), of zonder editor:
 `UnrealEditor-Cmd.exe Import_testing_obi.uproject -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty" -nullrhi -FORCELOGFLUSH`
 (`-TestExit` stopt het proces hard; zonder `-FORCELOGFLUSH` mist het eind van de log soms, en lijkt het alsof er tests ontbreken.)
 
@@ -371,7 +438,9 @@ controleren ook dat niemand overlapt en dat het hoofdgestel binnen 1 cm op de li
 
 Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot:
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
-`SchipholOperations` (zogturbulentie, pieren, piloten), `Lights` en `GroundVehicles`.
+`SchipholOperations` (zogturbulentie, pieren, piloten), `Lights`, `GroundVehicles` en `RunwayCombination` (welke banen bij welke wind, en dat de
+banen blijven tot de rugwind te groot wordt). `StripPanel` (in `ATCSimTests.cpp`): een vinger op STOP stopt het vliegtuig binnen 60 m, een
+klaring laat het niet gaan, GO wel, ALLES STOP stopt beide.
 
 ## Weer: hoeveelheid neerslag
 `PrecipitationRate` (0..1) gaat via `MPC_Environment.PrecipitationRate` naar de materialen `M_RainStreak` en `M_SnowFlake`:

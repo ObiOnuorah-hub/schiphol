@@ -1,6 +1,7 @@
 // Automation tests for the ATC building blocks. Run: Session Frontend > Automation > ATCSim,
 // or headless: -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty"
 
+#include "TowerStripPanel.h"
 #include "AircraftIdentityComponent.h"
 #include "AircraftSpawnSubsystem.h"
 #include "AirportData.h"
@@ -1331,6 +1332,71 @@ bool FATCMonitorButtonsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the leftmost key is <CAM"), Monitor->ButtonAt(Monitor->GetButtonLocation(0) + FVector(100.f, 0.f, 0.f), FVector(-1.f, 0.f, 0.f), Distance), 0);
 	Monitor->SetFocused(false);
 	TestTrue(TEXT("not pointed at: small in the label strip again"), Monitor->GetButtonLocation(1).Z < Monitor->GetPictureCenter().Z - Picture.Y * 0.5f);
+	ATCTest::DestroyPlayWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCStripPanelTest, "ATCSim.Aircraft.StripPanel", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * The strip panel on the tower desk (user 30-11-2026): every aircraft that taxis gets a strip. A fingertip on its STOP
+ * button stops it at once and it stands, also when a clearance comes; GO lets it taxi on; ALL STOP stops them all and
+ * then lets them all go. A finger 5 cm in front of a button does not press it yet.
+ */
+bool FATCStripPanelTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimStripWorld"));
+	ATaxiRoute* Long = ATCTest::MakeTaxiway(World, { FVector(0, 0, 0), FVector(250000, 0, 0) });
+	ATaxiRoute* Other = ATCTest::MakeTaxiway(World, { FVector(0, 30000, 0), FVector(250000, 30000, 0) });
+	UAircraftTypeData* Type = ATCTest::MakeNarrowBody();
+	AATCAircraft* One = ATCTest::StartOnRoute(World, Type, TEXT("KLM1"), Long, 0.f);
+	AATCAircraft* Two = ATCTest::StartOnRoute(World, Type, TEXT("TRA2"), Other, 0.f);
+	ATowerStripPanel* Panel = World->SpawnActor<ATowerStripPanel>(FVector(0.f, 0.f, 5000.f), FRotator::ZeroRotator);
+	ATCTest::Advance(World, 20.f);
+	Panel->RefreshStrips();
+	int32 Strip = INDEX_NONE;
+	bool bTwoShown = false;
+	for (int32 Index = 0; Index < ATowerStripPanel::NumStrips; ++Index)
+	{
+		Strip = Panel->GetStripAircraft(Index) == One ? Index : Strip;
+		bTwoShown |= Panel->GetStripAircraft(Index) == Two;
+	}
+	TestTrue(TEXT("both taxiing aircraft have a strip"), Strip != INDEX_NONE && bTwoShown);
+	if (Strip == INDEX_NONE)
+	{
+		ATCTest::DestroyPlayWorld(World);
+		return false;
+	}
+	const FVector Button = Panel->GetButtonLocation(Strip);
+	TestEqual(TEXT("a fingertip 5 cm in front of STOP: no press yet"), Panel->ButtonAtPoint(Button + FVector(5.f, 0.f, 0.f)), INDEX_NONE);
+	TestEqual(TEXT("1 cm in front of it: that button"), Panel->ButtonAtPoint(Button + FVector(1.f, 0.f, 0.f)), Strip);
+	TestEqual(TEXT("ALL STOP has its own button"), Panel->ButtonAtPoint(Panel->GetButtonLocation(ATowerStripPanel::AllButton)), int32(ATowerStripPanel::AllButton));
+
+	TestTrue(TEXT("KLM1 taxis"), One->Movement->Speed > 300.f);
+	const float PressedAt = One->Movement->Distance;
+	TestTrue(TEXT("STOP pressed"), Panel->PressButton(Strip));
+	TestTrue(TEXT("KLM1 is held"), One->IsTowerHeld());
+	ATCTest::Advance(World, 15.f);
+	TestTrue(TEXT("it stands within 15 s"), One->Movement->Speed < 1.f);
+	const float StoodAt = One->Movement->Distance;
+	AddInfo(FString::Printf(TEXT("Stopped %.0f m after the touch"), (StoodAt - PressedAt) / 100.f));
+	TestTrue(TEXT("within 60 m"), StoodAt - PressedAt < 6000.f);
+	One->TaxiController->ContinueTaxi();
+	ATCTest::Advance(World, 20.f);
+	TestEqual(TEXT("a clearance does not let it go"), One->Movement->Distance, StoodAt, 5.f);
+	TestTrue(TEXT("still on its strip"), Panel->GetStripAircraft(Strip) == One);
+	TestTrue(TEXT("TRA2 taxis on"), Two->Movement->Speed > 300.f);
+
+	TestTrue(TEXT("GO pressed"), Panel->PressButton(Strip));
+	ATCTest::Advance(World, 15.f);
+	TestTrue(TEXT("GO: it taxis again"), !One->IsTowerHeld() && One->Movement->Distance > StoodAt + 2000.f);
+
+	TestTrue(TEXT("ALL STOP pressed"), Panel->PressButton(ATowerStripPanel::AllButton));
+	TestTrue(TEXT("ALL STOP holds both"), One->IsTowerHeld() && Two->IsTowerHeld());
+	ATCTest::Advance(World, 15.f);
+	TestTrue(TEXT("both stand"), One->Movement->Speed < 1.f && Two->Movement->Speed < 1.f);
+	TestTrue(TEXT("ALL GO pressed"), Panel->PressButton(ATowerStripPanel::AllButton));
+	TestTrue(TEXT("ALL GO lets both go"), !One->IsTowerHeld() && !Two->IsTowerHeld());
 	ATCTest::DestroyPlayWorld(World);
 	return true;
 }

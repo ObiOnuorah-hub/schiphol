@@ -74,6 +74,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Pushback")
 	EPushbackState GetState() const { return State; }
 
+	/** Stopped from the tower (the strip panel): the tug stops and waits until it is let go. */
+	void SetTowerHold(bool bHold) { bTowerHold = bHold; }
+	bool IsTowerHeld() const { return bTowerHold; }
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Pushback")
 	TObjectPtr<const UAircraftTypeData> AircraftType;
 
@@ -106,6 +110,8 @@ public:
 	FOnPushbackStateChanged OnPushbackStateChanged;
 
 private:
+	bool bTowerHold = false;
+
 	void SetState(EPushbackState NewState);
 	void StartTugConnect();
 	void StartPushing();

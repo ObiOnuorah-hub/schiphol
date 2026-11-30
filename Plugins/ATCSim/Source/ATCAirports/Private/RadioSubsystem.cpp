@@ -240,6 +240,33 @@ FString URadioSubsystem::DepartureRunway(const AATCAircraft* Aircraft) const
 	return Runway;
 }
 
+void URadioSubsystem::SayTowerHold(FName Callsign, bool bHold)
+{
+	FString CallText;
+	const TArray<FName> Call = SpellCallsign(Callsign, CallText);
+	TArray<FName> Tokens;
+	FString Text;
+	Append(Tokens, Text, Call, CallText + TEXT(","));
+	Append(Tokens, Text, bHold ? TEXT("hold_position") : TEXT("continue_taxi"), bHold ? TEXT("hold position.") : TEXT("continue taxi."));
+	Say(false, Tokens, FString::Printf(TEXT("[Ground] %s"), *Text), 0.3f);
+
+	Tokens.Reset();
+	Text.Reset();
+	Append(Tokens, Text, bHold ? TEXT("holding_position") : TEXT("continue_taxi"), bHold ? TEXT("Holding position,") : TEXT("Continue taxi,"));
+	Append(Tokens, Text, Call, CallText + TEXT("."));
+	Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Callsign.ToString(), *Text), 0.5f);
+}
+
+void URadioSubsystem::SayAllHold(bool bHold)
+{
+	TArray<FName> Tokens;
+	FString Text;
+	Append(Tokens, Text, TEXT("all_stations"), TEXT("All stations,"));
+	Append(Tokens, Text, TEXT("schiphol_ground"), TEXT("Schiphol Ground,"));
+	Append(Tokens, Text, bHold ? TEXT("hold_position") : TEXT("continue_taxi"), bHold ? TEXT("hold position.") : TEXT("continue taxi."));
+	Say(false, Tokens, FString::Printf(TEXT("[Ground] %s"), *Text), 0.3f);
+}
+
 void URadioSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGameplayTag EventTag, const FString& Detail)
 {
 	AATCAircraft* Aircraft = Cast<AATCAircraft>(Actor);

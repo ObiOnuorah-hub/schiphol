@@ -56,6 +56,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
 	bool IsLanding() const { return bLanding; }
 
+	/**
+	 * Stop it from the tower or let it go again (the strip panel, user 30-11-2026): in a pushback the tug stops, taxiing it
+	 * brakes at once and stands. Only on the ground and on its own wheels or a tug (CanBeHeldFromTower).
+	 */
+	UFUNCTION(BlueprintCallable, Category = "ATC|Aircraft")
+	void SetTowerHold(bool bHold);
+
+	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
+	bool IsTowerHeld() const;
+
+	/** Moving on the ground under its own steam or a tug: in a pushback or taxiing; not landing, not taking off. */
+	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
+	bool CanBeHeldFromTower() const;
+
 	/** Down on the runway, rolling out. */
 	bool IsOnRunway() const { return bLanding && LandingToGoCm <= 0.f; }
 

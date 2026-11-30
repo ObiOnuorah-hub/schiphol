@@ -76,6 +76,29 @@ struct ATCAIRCRAFT_API FTrafficGate
 };
 
 /**
+ * A runway combination of the airport (Schiphol: "27 landing, 24 and 36L departing"): the landing runway, and for the
+ * gates that depart from one runway in the map's own plan, the runway they take in this combination. The routes are
+ * found by name: Route.EHAM.D7.Arr27 -> Route.EHAM.D7.Arr06 (made by ATC.AddRunwayRoutes).
+ */
+USTRUCT(BlueprintType)
+struct ATCAIRCRAFT_API FRunwayCombination
+{
+	GENERATED_BODY()
+
+	/** For the log and atc.Runways: "West". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Runways")
+	FString Name;
+
+	/** The landing runway: "27". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Runways")
+	FString Arrival;
+
+	/** Departure runway by the gate's own one (its DepartureRoute): "24" -> "36L". A runway that is not in here stays; a gate without a route to the new one keeps its own. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Runways")
+	TMap<FString, FString> Departures;
+};
+
+/**
  * Runs an airport's traffic on its own, the way a real day looks from the tower: arrivals roll out on the landing
  * runway, take the exit and taxi to a free gate; after the turnaround they push back, taxi to the departure runway,
  * line up and take off. With bAutoClearances a simulated colleague gives the runway crossing and line-up
@@ -97,6 +120,21 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
 	TObjectPtr<UTrafficMixData> TrafficMix;
+
+	/**
+	 * The runway combinations, the preferred one first (it stays in light wind). The runways change with the wind of the
+	 * weather (user 30-11-2026): a combination stays in use as long as no runway of it has more than MaxTailwindKt tailwind
+	 * or MaxCrosswindKt crosswind, as at Schiphol; then the one with the most headwind takes over. Only combinations whose
+	 * routes are in the map count. atc.Runways <name> chooses one by hand.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic|Runways")
+	TArray<FRunwayCombination> RunwayCombinations;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic|Runways", meta = (ClampMin = "0"))
+	float MaxTailwindKt = 7.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic|Runways", meta = (ClampMin = "0"))
+	float MaxCrosswindKt = 20.f;
 
 	/**
 	 * Start on plain Play (EHAM: on, set with ATC.TrafficOnPlay). Off: only a scenario, ATC.TrafficDirector start or
@@ -225,9 +263,44 @@ public:
 	/** One line per gate and the runway queue, for ATC.TrafficDirector status. */
 	FString Describe() const;
 
+	/** The runway combination in use now (nullptr: the map's own routes, no combinations). */
+	const FRunwayCombination* GetRunwayCombination() const;
+
+	/**
+	 * Which combination to use for this wind (true direction it comes from). Current stays while it is within the limits;
+	 * else the usable one with the most headwind on its landing runway; none usable: the least tailwind. Available: per
+	 * combination, whether its routes are there. INDEX_NONE when none is available.
+	 */
+	static int32 ChooseRunwayCombination(const TArray<FRunwayCombination>& Combinations, const TArray<bool>& Available, int32 Current,
+		float WindKt, float WindFromDeg, float MaxTailwindKt, float MaxCrosswindKt, const TArray<FString>& OwnDepartureRunways);
+
+	/** The same route for another runway: Route.EHAM.D7.Arr27 + "06" -> Route.EHAM.D7.Arr06 (none: an empty tag). */
+	static FGameplayTag ForRunway(const FGameplayTag& Route, const FString& Runway);
+
+	/** The same strip of asphalt the other way round: "24" and "06", "36L" and "18R"; not "36L" and "18C". */
+	static bool IsSameRunwayOtherWay(const FString& A, const FString& B);
+
 private:
 	void ScheduleArrival();
 	void SpawnArrival();
+
+	/** Looks at the wind and changes the runway combination when it has to. */
+	void UpdateRunwayCombination();
+
+	/** The departure route of a gate in the combination in use (its own when there is none for it). */
+	FGameplayTag DepartureRouteOf(int32 Gate) const;
+
+	/** An arrival route of a gate (ArrivalRoute, the early or late exit one) for the landing runway in use; empty if there is none. */
+	FGameplayTag ArrivalRouteOf(const FGameplayTag& OwnRoute) const;
+
+	/** The routes of the gate's arrivals, any runway: Route.EHAM.D7.* with .Arr in it. */
+	bool IsArrivalOf(int32 Gate, const FGameplayTag& Route) const;
+
+	/** Index in RunwayCombinations, INDEX_NONE = the map's own routes. */
+	int32 RunwayCombination = INDEX_NONE;
+
+	/** Per combination: its routes are in the map. */
+	TArray<bool> CombinationAvailable;
 	void Depart(FName Callsign);
 	void TryClear(FName Callsign, FString StopName);
 

@@ -88,6 +88,9 @@ void UAircraftLightsComponent::Setup(const FAircraftLightPoints& Points)
 		Lamps->bAffectDynamicIndirectLighting = false;
 		Lamps->bAffectDistanceFieldLighting = false;
 		Lamps->NumCustomDataFloats = 8;
+		// Never in the editor's hit proxy pass (what is under the mouse in Play in the editor): there the lamp material's
+		// pipeline could not be made on D3D12 and Play crashed ("Shader compilation failures are Fatal", 30-11-2026)
+		Lamps->bSelectable = false;
 		Lamps->SetupAttachment(this);
 		Lamps->RegisterComponent();
 	}

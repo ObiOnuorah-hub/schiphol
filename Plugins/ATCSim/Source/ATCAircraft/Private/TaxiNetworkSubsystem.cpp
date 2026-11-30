@@ -550,6 +550,12 @@ bool UTaxiNetworkSubsystem::IsFree(const TObjectKey<AActor>& Me, const FClaim* M
 	const FSample& Mine = Samples[Sample];
 	const float Reach = Radius + MaxHalfSpanCm + ClearanceCm;
 	const int32 Range = FMath::CeilToInt(Reach / HeldCellCm);
+	// A landing that is down already, taxiing in with priority: what one still in the air has reserved or wants does not stop
+	// it. That one is a minute or more away and checks that the runway is free before it lands; this one has to clear the
+	// runway and the exit for it (30-11-2026: on 06 the B to H gates share one exit, the one down stood still there and the
+	// next went around)
+	const AATCAircraft* MeAircraft = Cast<AATCAircraft>(Me.ResolveObjectPtr());
+	const bool bDown = MeAircraft && MeAircraft->TaxiController && MeAircraft->TaxiController->bPriority && !MeAircraft->IsLanding();
 	const FIntPoint Center = CellOf(Mine.Location, HeldCellCm);
 	for (int32 X = -Range; X <= Range; ++X)
 	{
@@ -559,7 +565,7 @@ bool UTaxiNetworkSubsystem::IsFree(const TObjectKey<AActor>& Me, const FClaim* M
 			for (const FHeld& Entry : Held ? *Held : TArray<FHeld>())
 			{
 				const FClaim* Other = Entry.Owner != Me ? Claims.Find(Entry.Owner) : nullptr;
-				if (Other && Conflicts(Sample, Radius, Entry.Sample, RadiusAt(*Other, Entry.Sample - Tracks[Other->Track].First)))
+				if (Other && !(bDown && Other->bAirborne) && Conflicts(Sample, Radius, Entry.Sample, RadiusAt(*Other, Entry.Sample - Tracks[Other->Track].First)))
 				{
 					OutBlocker = Entry.Owner;
 					return false;
@@ -574,6 +580,7 @@ bool UTaxiNetworkSubsystem::IsFree(const TObjectKey<AActor>& Me, const FClaim* M
 	// (holding no taxiway): that one can wait there, the landing would have to go around
 	const float MySince = MyClaim ? QueueSince(*MyClaim) : GetNow();
 	const bool bLanding = MyClaim && MyClaim->bPriority;
+	const AActor* MeActor = MeAircraft;
 	for (const TPair<TObjectKey<AActor>, FClaim>& Pair : Claims)
 	{
 		const FClaim& Other = Pair.Value;
@@ -595,11 +602,25 @@ bool UTaxiNetworkSubsystem::IsFree(const TObjectKey<AActor>& Me, const FClaim* M
 		{
 			bInItsWay = Other.WantedBox.ComputeSquaredDistanceToPoint(Samples[Tracks[MyClaim->Track].First + Local].Location) < Reach * Reach;
 		}
+		// Or it stands on that stretch itself before it holds a claim there: a landing that has just rolled onto its arrival
+		// route (30-11-2026: on 06 the B, C and H gates share one exit; the landing before stood still there for the next
+		// one's reservation and was landed on)
+		const int32 Base = Tracks[Other.WantedTrack].First;
+		// A landing that is down already (taxiing in with priority) never waits for one still in the air: it has to clear the
+		// runway and the exit for that one (30-11-2026: on 06 one stood still on the shared exit, the next went around)
+		bInItsWay |= Other.bAirborne && bDown;
+		if (Other.bAirborne && MeActor && !MeActor->IsPendingKillPending())
+		{
+			const float Touch = Radius + Other.HalfSpanCm;
+			for (int32 Local = Other.WantedFirst; Local <= Other.WantedLast && !bInItsWay; ++Local)
+			{
+				bInItsWay = FVector::DistSquared2D(Samples[Base + Local].Location, MeActor->GetActorLocation()) < Touch * Touch;
+			}
+		}
 		if (bInItsWay)
 		{
 			continue;
 		}
-		const int32 Base = Tracks[Other.WantedTrack].First;
 		for (int32 Local = Other.WantedFirst; Local <= Other.WantedLast; ++Local)
 		{
 			if (Conflicts(Sample, Radius, Base + Local, Other.HalfSpanCm))

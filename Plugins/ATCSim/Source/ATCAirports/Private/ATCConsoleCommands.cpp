@@ -11,8 +11,10 @@
 #include "ATCAircraft.h"
 #include "ATCScoreSubsystem.h"
 #include "MonitorDisplay.h"
+#include "RadioLogDisplay.h"
 #include "RadioSubsystem.h"
 #include "TrafficDirector.h"
+#include "TowerStripPanel.h"
 #include "ATCGameplayTags.h"
 #include "ATCSimClockSubsystem.h"
 #include "ATCUnits.h"
@@ -92,6 +94,93 @@ namespace ATCCommands
 			return;
 		}
 		WeatherSystem->SetWeather(Preset, Seconds);
+	}
+
+	/**
+	 * ATC.Wind <from degrees> <knots> [seconds]: the surface wind, also without a weather scenario. The traffic changes runways
+	 * with it (ATrafficDirector::RunwayCombinations) at its next arrival or departure, when the runways in use get too much
+	 * tailwind or crosswind. Example: ATC.Wind 040 15 (north-east: land 06, depart 36L).
+	 */
+	void Wind(const TArray<FString>& Args, UWorld* World)
+	{
+		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		if (Args.Num() < 2 || !Traffic)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.Wind <from degrees> <knots> [seconds], for example ATC.Wind 040 15"));
+			return;
+		}
+		const float From = FMath::Fmod(FMath::Fmod(FCString::Atof(*Args[0]), 360.f) + 360.f, 360.f);
+		const float Knots = FMath::Max(FCString::Atof(*Args[1]), 0.f);
+		if (UWeatherSubsystem* WeatherSystem = World->GetSubsystem<UWeatherSubsystem>())
+		{
+			FWeatherState State = WeatherSystem->GetCurrentWeather();
+			State.WindDirectionDeg = From;
+			State.WindSpeedKt = Knots;
+			WeatherSystem->SetWeatherState(State, Args.Num() > 2 ? FCString::Atof(*Args[2]) : 0.f);
+		}
+		Traffic->WindFromDeg = From;
+		Traffic->WindSpeedKt = Knots;
+		UE_LOG(LogATC, Display, TEXT("ATC.Wind: %03.0f degrees, %.0f kt; the traffic changes runways at its next arrival or departure when it has to"), From, Knots);
+	}
+
+	/**
+	 * ATC.Strip <Callsign | all | strip number | list>: what a touch on the strip panel in the tower does (user 30-11-2026):
+	 * stop that aircraft from the tower or let it go again; all = ALL STOP; a number = the button of that strip (1 = top);
+	 * list = who is on the strips.
+	 */
+	void Strip(const TArray<FString>& Args, UWorld* World)
+	{
+		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		ATowerStripPanel* Panel = nullptr;
+		for (TActorIterator<ATowerStripPanel> It(World); It && World; ++It)
+		{
+			Panel = *It;
+		}
+		if (!Traffic || Args.Num() == 0)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.Strip <Callsign | all | strip number | list>"));
+			return;
+		}
+		if (Args[0] == TEXT("all"))
+		{
+			if (Panel)
+			{
+				Panel->PressButton(ATowerStripPanel::AllButton);
+			}
+			else
+			{
+				ATowerStripPanel::HoldAll(World, ATowerStripPanel::AnyMovingNotHeld(World));
+			}
+		}
+		else if (Args[0] == TEXT("list") || Args[0].IsNumeric())
+		{
+			if (!Panel)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.Strip: no strip panel in this map (ATC.SetupTowerPanels)"));
+				return;
+			}
+			Panel->RefreshStrips();
+			if (Args[0].IsNumeric() && !Panel->PressButton(FCString::Atoi(*Args[0]) - 1))
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.Strip: strip %s is empty"), *Args[0]);
+			}
+			for (int32 Index = 0; Index < ATowerStripPanel::NumStrips; ++Index)
+			{
+				const AATCAircraft* Aircraft = Panel->GetStripAircraft(Index);
+				UE_LOG(LogATC, Display, TEXT("ATC.Strip %d: %s%s"), Index + 1, Aircraft ? *Aircraft->Identity->Callsign.ToString() : TEXT("-"),
+					Aircraft && Aircraft->IsTowerHeld() ? TEXT(" (held)") : TEXT(""));
+			}
+		}
+		else
+		{
+			AATCAircraft* Aircraft = Cast<AATCAircraft>(Traffic->FindAircraft(FName(*Args[0])));
+			if (!Aircraft || (!Aircraft->IsTowerHeld() && !Aircraft->CanBeHeldFromTower()))
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.Strip: %s does not move on the ground now"), *Args[0]);
+				return;
+			}
+			ATowerStripPanel::ToggleHold(Aircraft);
+		}
 	}
 
 	void Time(const TArray<FString>& Args, UWorld* World)
@@ -228,8 +317,9 @@ namespace ATCCommands
 	}
 
 	/**
-	 * ATC.LookAt <callsign | Screen<number>[.<button>]> [field of view]: look at an aircraft (binoculars: a small field of
-	 * view), at a tower screen, or at one of its touch buttons (Screen1.1 = "CAM>" of screen 1, where it is now).
+	 * ATC.LookAt <callsign | Screen<number>[.<button>] | Strips | RadioLog> [field of view]: look at an aircraft (binoculars:
+	 * a small field of view), at a tower screen, or at one of its touch buttons (Screen1.1 = "CAM>" of screen 1, where it is
+	 * now). Strips / RadioLog: walk to the console with the strip panel or the radio log (runway 27) and look at it.
 	 */
 	void LookAt(const TArray<FString>& Args, UWorld* World)
 	{
@@ -240,6 +330,33 @@ namespace ATCCommands
 			return;
 		}
 		TOptional<FVector> Target;
+		const FVector Eye = Controller->PlayerCameraManager->GetCameraLocation();
+		if (Args[0] == TEXT("Strips") || Args[0] == TEXT("RadioLog"))
+		{
+			AActor* Panel = nullptr;
+			for (TActorIterator<AActor> It(World); It; ++It)
+			{
+				Panel = (Args[0] == TEXT("Strips") ? It->IsA<ATowerStripPanel>() : It->IsA<ARadioLogDisplay>()) ? *It : Panel;
+			}
+			APawn* Pawn = Controller->GetPawn();
+			if (!Panel || !Pawn)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.LookAt: no %s in this map (ATC.SetupTowerPanels)"), *Args[0]);
+				return;
+			}
+			// The eye 80 cm in front of it and 45 cm above it, like standing at the desk; the pawn turns only round its
+			// vertical axis (its camera is above its middle), the control rotation looks down
+			const FVector NewEye = Panel->GetActorLocation() + Panel->GetActorForwardVector().GetSafeNormal2D() * 80.f + FVector(0.f, 0.f, 45.f);
+			const FRotator Look = (Panel->GetActorLocation() - NewEye).Rotation();
+			Pawn->SetActorLocationAndRotation(NewEye - (Eye - Pawn->GetActorLocation()), FRotator(0.f, Look.Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+			Controller->SetControlRotation(Look);
+			if (Args.Num() > 1)
+			{
+				Controller->PlayerCameraManager->SetFOV(FCString::Atof(*Args[1]));
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.LookAt: at the %s (leave with ATC.Tower)"), *Args[0]);
+			return;
+		}
 		if (Args[0].StartsWith(TEXT("Screen")))
 		{
 			for (TActorIterator<AMonitorDisplay> It(World); It; ++It)
@@ -264,7 +381,7 @@ namespace ATCCommands
 			UE_LOG(LogATC, Warning, TEXT("ATC.LookAt: %s not found"), *Args[0]);
 			return;
 		}
-		const FRotator Look = (Target.GetValue() - Controller->PlayerCameraManager->GetCameraLocation()).Rotation();
+		const FRotator Look = (Target.GetValue() - Eye).Rotation();
 		Controller->SetControlRotation(Look);
 		// The VR pawn's camera turns with the pawn, not with the control rotation: turn the pawn too
 		if (APawn* Pawn = Controller->GetPawn())
@@ -746,6 +863,10 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Scenario));
 	FAutoConsoleCommandWithWorldAndArgs WeatherCommand(TEXT("ATC.Weather"), TEXT("ATC.Weather <Clear|Overcast|Rain|Mist|Snow> [seconds] [precipitation rate 0..1]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Weather));
+	FAutoConsoleCommandWithWorldAndArgs WindCommand(TEXT("ATC.Wind"), TEXT("ATC.Wind <from degrees> <knots> [seconds]: surface wind; the traffic changes runways with it"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Wind));
+	FAutoConsoleCommandWithWorldAndArgs StripCommand(TEXT("ATC.Strip"), TEXT("ATC.Strip <Callsign | all | strip number | list>: stop an aircraft from the tower or let it go (the strip panel)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Strip));
 	FAutoConsoleCommandWithWorldAndArgs TimeCommand(TEXT("ATC.Time"), TEXT("ATC.Time <HH:MM> [YYYY-MM-DD]: simulation time in UTC"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Time));
 	FAutoConsoleCommandWithWorldAndArgs TimeScaleCommand(TEXT("ATC.TimeScale"), TEXT("ATC.TimeScale <factor>: speed of the clock (sun)"),

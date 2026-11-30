@@ -82,6 +82,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ATC|Taxi")
 	bool HoldPosition();
 
+	/**
+	 * Stopped from the tower (the strip panel, user 30-11-2026): it brakes at once, firmly, and stands until it is let go.
+	 * Clearances and the end of a timed stop do not let it go; it keeps its place in the taxi network.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "ATC|Taxi")
+	void SetTowerHold(bool bHold) { bTowerHold = bHold; }
+
+	UFUNCTION(BlueprintPure, Category = "ATC|Taxi")
+	bool IsTowerHeld() const { return bTowerHold; }
+
 	/** Clearance: continue after a stop or after HoldPosition. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Taxi")
 	bool ContinueTaxi();
@@ -234,6 +244,7 @@ private:
 	int32 NextWaypointIndex = 0;
 	int32 CurrentZoneIndex = INDEX_NONE;
 	bool bHoldCommanded = false;
+	bool bTowerHold = false;
 	bool bWaitingForClearance = false;
 	float HoldTimer = 0.f;
 };

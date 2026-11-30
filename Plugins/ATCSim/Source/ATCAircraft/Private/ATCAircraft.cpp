@@ -783,15 +783,28 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 		}
 		Route = LandingRoute.Get();
 	}
-	// Nobody else down on this runway any more when it crosses the threshold
+	// Nobody else down on this runway any more when it crosses the threshold: no landing still rolling out, and nothing
+	// standing on the part it will roll over (30-11-2026: a landing that had just turned onto its exit stood still on 06,
+	// the next one landed on it). The real rule: no landing clearance before the runway is free
 	if (LandingToGoCm > 0.f && LandingToGoCm < 15000.f)
 	{
 		UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 		for (AActor* Actor : Traffic ? Traffic->GetAllAircraft() : TArray<AActor*>())
 		{
 			const AATCAircraft* Other = Cast<AATCAircraft>(Actor);
-			if (Other && Other != this && Other->IsOnRunway() && (Other->LandingDirection | LandingDirection) > 0.98f
-				&& FMath::Abs(FVector::CrossProduct(LandingDirection, Other->GetActorLocation() - TouchdownPoint).Z) < 9000.f)
+			if (!Other || Other == this)
+			{
+				continue;
+			}
+			const FVector Offset = Other->GetActorLocation() - TouchdownPoint;
+			const float Along = FVector::DotProduct(Offset, LandingDirection);
+			const float Side = FMath::Abs(FVector::CrossProduct(LandingDirection, Offset).Z);
+			const bool bRollingOut = Other->IsOnRunway() && (Other->LandingDirection | LandingDirection) > 0.98f && Side < 9000.f;
+			// Standing still with its wings over the runway, or slow on the middle of it (one turning off at walking pace is
+			// gone in time)
+			const bool bStandingThere = !Other->IsLanding() && Offset.Z < 3000.f && Along > -30000.f && Along < RolloutCm + 10000.f
+				&& ((Side < 4000.f && Other->Movement->Speed < 100.f) || (Side < 2000.f && Other->Movement->Speed < 520.f));
+			if (bRollingOut || bStandingThere)
 			{
 				ExitBlocker = const_cast<AATCAircraft*>(Other);
 				StartGoAround();
@@ -1023,6 +1036,19 @@ bool AATCAircraft::ReserveRunwayExit()
 	if (!Network || Exits.Num() == 0)
 	{
 		return true;
+	}
+	// The exits go in the order of landing: not before a landing ahead of it on the same final has its own (30-11-2026: on 06
+	// one just put on final took the shared exit while the one ahead was 144 m from the threshold, and that one went around)
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	for (AActor* Actor : Traffic ? Traffic->GetAllAircraft() : TArray<AActor*>())
+	{
+		const AATCAircraft* Other = Cast<AATCAircraft>(Actor);
+		if (Other && Other != this && Other->bLanding && !Other->bExitReserved && Other->LandingToGoCm > 0.f && Other->LandingToGoCm < LandingToGoCm
+			&& (Other->LandingDirection | LandingDirection) > 0.98f && FMath::Abs(FVector::CrossProduct(LandingDirection, Other->TouchdownPoint - TouchdownPoint).Z) < 10000.f)
+		{
+			ExitBlocker = const_cast<AATCAircraft*>(Other);
+			return false;
+		}
 	}
 	// The first lane whose exit and way in are free, else the first whose exit is free; none free: it queues on the landing route
 	AActor* Blocker = nullptr;
@@ -1306,6 +1332,29 @@ bool AATCAircraft::RequestPushback_Implementation(const FPushbackRequest& Reques
 bool AATCAircraft::StartTaxi_Implementation(ATaxiRoute* Route)
 {
 	return TaxiController->StartTaxi(Route);
+}
+
+void AATCAircraft::SetTowerHold(bool bHold)
+{
+	TaxiController->SetTowerHold(bHold);
+	PushbackController->SetTowerHold(bHold);
+}
+
+bool AATCAircraft::IsTowerHeld() const
+{
+	return TaxiController->IsTowerHeld() || PushbackController->IsTowerHeld();
+}
+
+bool AATCAircraft::CanBeHeldFromTower() const
+{
+	if (bLanding || bTakingOff)
+	{
+		return false;
+	}
+	const EPushbackState Push = PushbackController->GetState();
+	const ETaxiState Taxi = TaxiController->GetState();
+	return Push == EPushbackState::TugConnecting || Push == EPushbackState::Pushing || Push == EPushbackState::Stopping
+		|| Push == EPushbackState::TugDisconnecting || Taxi == ETaxiState::Taxiing || Taxi == ETaxiState::Braking || Taxi == ETaxiState::Holding;
 }
 
 bool AATCAircraft::HoldPosition_Implementation()
