@@ -98,6 +98,25 @@ struct ATCAIRCRAFT_API FRunwayCombination
 	TMap<FString, FString> Departures;
 };
 
+/** The clearance an aircraft waits for: the button on its strip (ATowerStripPanel). */
+UENUM(BlueprintType)
+enum class EATCClearance : uint8
+{
+	None,
+	/** At the gate, the pushback asked for. */
+	Pushback,
+	/** Pushed back, ready for taxi. */
+	Taxi,
+	/** Holding short of a runway it crosses. */
+	Cross,
+	/** At the holding point of its departure runway: line up and wait. */
+	LineUp,
+	/** Lined up and waiting, or at the holding point when it lines up and goes in one (with AUTO). */
+	Takeoff,
+	/** On final. */
+	Land
+};
+
 /**
  * Runs an airport's traffic on its own, the way a real day looks from the tower: arrivals roll out on the landing
  * runway, take the exit and taxi to a free gate; after the turnaround they push back, taxi to the departure runway,
@@ -280,6 +299,29 @@ public:
 	/** The same strip of asphalt the other way round: "24" and "06", "36L" and "18R"; not "36L" and "18C". */
 	static bool IsSameRunwayOtherWay(const FString& A, const FString& B);
 
+	/** The clearance this aircraft waits for now (user 30-11-2026: the trainee gives them on the strip panel). */
+	static EATCClearance PendingClearance(const AATCAircraft* Aircraft);
+
+	/** On the button: PUSH, TAXI, CROSS, LINE UP, TAKE OFF, LAND (empty for none). */
+	static FString ClearanceLabel(EATCClearance Clearance);
+
+	/** Gives the clearance it waits for, with the radio call. False: it waits for none. */
+	UFUNCTION(BlueprintCallable, Category = "ATC|Traffic")
+	bool GiveClearance(AATCAircraft* Aircraft);
+
+	/**
+	 * AUTO on: a simulated colleague gives every clearance (what waits now gets its clearance too). Off: the trainee
+	 * gives them; new departures wait for PUSH, TAXI, LINE UP and TAKE OFF, landings need LAND before 1 km to touchdown.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "ATC|Traffic")
+	void SetAutoClearances(bool bAuto);
+
+	/**
+	 * Every half second while the traffic runs: landings get their clearance at 4 km with AUTO, without AUTO they go
+	 * around at 1 km when they have none; with AUTO also the pushbacks, taxis and takeoffs that wait from before.
+	 */
+	void UpdateClearances();
+
 private:
 	void ScheduleArrival();
 	void SpawnArrival();
@@ -398,6 +440,7 @@ private:
 	void WarmUpModels();
 
 	FTimerHandle ArrivalTimer;
+	FTimerHandle ClearanceTimer;
 	FRandomStream Random = FRandomStream(2026);
 	bool bRunning = false;
 };

@@ -30,3 +30,4 @@ DLH2|Lufthansa Logo 2018.svg
 CAL|China Airlines.svg
 KLM|KLM logo.svg
 FIE|FLYONE Armenia logo no background.png
+CND|Corendon Airlines Logo 2017.svg

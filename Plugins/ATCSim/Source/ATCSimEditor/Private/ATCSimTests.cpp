@@ -1401,6 +1401,98 @@ bool FATCStripPanelTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCClearancesTest, "ATCSim.Aircraft.Clearances", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * The trainee gives the clearances (user 30-11-2026: buttons on the strips, AUTO off). A departure waits at the holding
+ * point for LINE UP, lines up and waits on the runway until TAKE OFF. A landing without LAND goes around at 1 km to
+ * touchdown; with AUTO the colleague clears it at 4 km and it lands.
+ */
+bool FATCClearancesTest::RunTest(const FString& Parameters)
+{
+	auto MakeDirector = [](UWorld* World, bool bAuto)
+	{
+		ATrafficDirector* Director = World->SpawnActorDeferred<ATrafficDirector>(ATrafficDirector::StaticClass(), FTransform::Identity);
+		Director->bStartOnBeginPlay = false;
+		Director->bAutoClearances = bAuto;
+		Director->FinishSpawning(FTransform::Identity);
+		return Director;
+	};
+	{
+		UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimClearanceWorld"));
+		ATrafficDirector* Director = MakeDirector(World, false);
+		ATaxiRoute* Route = ATCTest::MakeTaxiway(World, { FVector(0, 0, 0), FVector(50000, 0, 0) });
+		FTaxiStop Hold;
+		Hold.Name = TEXT("Holding point 27");
+		Hold.Distance = 20000.f;
+		Hold.bRequiresClearance = true;
+		Route->Stops.Add(Hold);
+		Route->Rebuild();
+		AATCAircraft* One = ATCTest::StartOnRoute(World, ATCTest::MakeNarrowBody(), TEXT("KLM1"), Route, 0.f);
+		One->Identity->bRemoveAtRouteEnd = true;
+		One->Identity->RemoveDelaySeconds = 5.f;
+		One->Identity->bWaitForTakeoffClearance = true;
+		ATCTest::Advance(World, 60.f);
+		TestTrue(TEXT("waits at the holding point for LINE UP"), ATrafficDirector::PendingClearance(One) == EATCClearance::LineUp);
+		TestEqual(TEXT("the button says LINE UP"), ATrafficDirector::ClearanceLabel(ATrafficDirector::PendingClearance(One)), FString(TEXT("LINE UP")));
+		TestTrue(TEXT("LINE UP given"), Director->GiveClearance(One));
+		ATCTest::Advance(World, 60.f);
+		TestTrue(TEXT("lined up and waiting"), One->IsLinedUpWaiting());
+		TestTrue(TEXT("now it waits for TAKE OFF"), ATrafficDirector::PendingClearance(One) == EATCClearance::Takeoff);
+		ATCTest::Advance(World, 30.f);
+		TestFalse(TEXT("no takeoff without TAKE OFF"), One->IsTakingOff());
+		TestTrue(TEXT("TAKE OFF given"), Director->GiveClearance(One));
+		ATCTest::Advance(World, 10.f);
+		TestTrue(TEXT("it takes off"), One->IsTakingOff());
+		TestFalse(TEXT("nothing more to clear"), Director->GiveClearance(One));
+		ATCTest::DestroyPlayWorld(World);
+	}
+	for (const bool bAuto : { false, true })
+	{
+		UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimClearanceWorld"));
+		ATrafficDirector* Director = MakeDirector(World, bAuto);
+		ATaxiRoute* Route = ATCTest::MakeTaxiway(World, { FVector(0, 0, 0), FVector(30000, 0, 0), FVector(42000, 12000, 0), FVector(42000, 60000, 0) });
+		Route->SmoothEnds();
+		Route->RunwayBeforeStartCm = 200000.f;
+		Route->TouchdownFromEndCm = 40000.f;
+		AATCAircraft* Aircraft = World->SpawnActorDeferred<AATCAircraft>(AATCAircraft::StaticClass(), FTransform::Identity);
+		Aircraft->AircraftType = ATCTest::MakeNarrowBody();
+		Aircraft->Identity->Callsign = bAuto ? TEXT("KLM3") : TEXT("KLM2");
+		Aircraft->FinishSpawning(FTransform::Identity);
+		TWeakObjectPtr<AATCAircraft> Weak = Aircraft;
+		Aircraft->StartLanding(Route, 0.f, -1.f, 30.f);
+		TestTrue(TEXT("on final it waits for LAND"), ATrafficDirector::PendingClearance(Aircraft) == EATCClearance::Land);
+		bool bWentAround = false, bLanded = false, bClearedFar = false;
+		float SinceCheck = 0.f;
+		for (float Time = 0.f; Time < 300.f && Weak.IsValid() && !bWentAround && !bLanded; Time += 1.f / 30.f)
+		{
+			++GFrameCounter;
+			World->Tick(LEVELTICK_All, 1.f / 30.f);
+			SinceCheck += 1.f / 30.f;
+			if (SinceCheck >= 0.5f && Weak.IsValid())
+			{
+				SinceCheck = 0.f;
+				Director->UpdateClearances();
+				bClearedFar |= Aircraft->IsClearedToLand() && Aircraft->GetLandingToGoM() > 3000.f;
+			}
+			bWentAround = Weak.IsValid() && Aircraft->IsGoingAround();
+			bLanded = Weak.IsValid() && Aircraft->IsOnRunway();
+		}
+		if (bAuto)
+		{
+			TestTrue(TEXT("AUTO: cleared to land before 3 km"), bClearedFar);
+			TestTrue(TEXT("AUTO: it lands"), bLanded);
+		}
+		else
+		{
+			TestTrue(TEXT("without LAND it goes around"), bWentAround);
+			TestFalse(TEXT("and does not land"), bLanded);
+		}
+		ATCTest::DestroyPlayWorld(World);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCCargoGateTest, "ATCSim.Aircraft.CargoGates", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 /** Two wide-body stands far apart, the first on the cargo platform: freighters only stand there, passenger aircraft only on the other. */

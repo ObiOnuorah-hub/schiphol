@@ -19,3 +19,4 @@ UE_DEFINE_GAMEPLAY_TAG_COMMENT(TAG_ATC_Event_Traffic_Removed, "Event.Traffic.Rem
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(TAG_ATC_Event_Traffic_Takeoff, "Event.Traffic.Takeoff", "Takeoff roll started");
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(TAG_ATC_Event_Traffic_Landed, "Event.Traffic.Landed", "Landed, rolling out onto the arrival route");
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(TAG_ATC_Event_Traffic_GateAssigned, "Event.Traffic.GateAssigned", "Arrival assigned to a gate");
+UE_DEFINE_GAMEPLAY_TAG_COMMENT(TAG_ATC_Event_Clearance, "Event.Clearance", "A clearance was given (Detail: Pushback, Taxi, Takeoff, Land)");

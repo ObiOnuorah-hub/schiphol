@@ -25,6 +25,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Identity")
 	bool bAutoTaxiAfterPushback = true;
 
+	/** Its pushback waits for the controller's approval (the trainee gives every clearance: PUSH on its strip). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Identity")
+	bool bPushbackNeedsApproval = false;
+
+	/** Lined up at the end of its departure route it waits for the takeoff clearance (TAKE OFF on its strip). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Identity")
+	bool bWaitForTakeoffClearance = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Identity")
 	TObjectPtr<AStand> Stand;
 

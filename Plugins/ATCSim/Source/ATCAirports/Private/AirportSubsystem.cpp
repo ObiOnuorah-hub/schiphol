@@ -13,10 +13,12 @@
 #include "LightingRigComponent.h"
 #include "ScenarioData.h"
 #include "TimeOfDaySubsystem.h"
+#include "TowerStripPanel.h"
 #include "TrafficDirector.h"
 #include "TrafficMixData.h"
 #include "TrafficSubsystem.h"
 #include "WeatherSubsystem.h"
+#include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -46,6 +48,9 @@ namespace
 
 	TAutoConsoleVariable<int32> CVarRenderProfile(TEXT("atc.RenderProfile"), 0,
 		TEXT("Render profile when a map starts playing and at scenario start: 0 = VR when a headset (or stereo) is active, 1 = always desktop, 2 = always VR (to measure on a monitor)"));
+
+	TAutoConsoleVariable<int32> CVarStartAtStrips(TEXT("atc.StartAtStrips"), 1,
+		TEXT("Plain Play starts at the desk with the strip panel (console of runway 27) instead of the airport's PlayTower: 0 = never, 1 = in VR, 2 = always"));
 }
 
 void UAirportSubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -185,6 +190,32 @@ void UAirportSubsystem::ApplyPlayTower(TWeakObjectPtr<UWorld> WeakWorld, int32 A
 	ActiveAirport = Airport;
 	GoToTower(Airport->PlayTower);
 	UE_LOG(LogATC, Display, TEXT("Play without a scenario: %s, %s"), *Airport->ICAO.ToString(), *Airport->PlayTower.ToString());
+
+	// In VR the trainee starts at the desk with the strips, looking out at runway 27 (user 01-12-2026). The floor there is
+	// 0.5 m higher than at the PlayTower: VR puts the pawn on that floor, a desktop view puts its camera at eye height above it
+	const int32 AtStrips = CVarStartAtStrips.GetValueOnGameThread();
+	const FTowerPosition* Tower = Airport->FindTower(Airport->PlayTower);
+	APlayerController* PlayerController = World->GetFirstPlayerController();
+	APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+	for (TActorIterator<ATowerStripPanel> It(World); It && Tower && Pawn && (AtStrips == 2 || (AtStrips == 1 && IsVRActive())); ++It)
+	{
+		if (It->bPlayerStartsHere)
+		{
+			FVector Floor;
+			FRotator View;
+			It->GetStandSpot(Floor, View);
+			if (!IsVRActive())
+			{
+				const UCameraComponent* Camera = Pawn->FindComponentByClass<UCameraComponent>();
+				const double CameraAbovePawn = Camera ? Camera->GetComponentLocation().Z - Pawn->GetActorLocation().Z : Pawn->BaseEyeHeight;
+				Floor.Z += Tower->EyeHeightM * ATCUnits::MetersToCm - CameraAbovePawn;
+			}
+			Pawn->SetActorLocationAndRotation(Floor, FRotator(0.0, View.Yaw, 0.0), false, nullptr, ETeleportType::TeleportPhysics);
+			PlayerController->SetControlRotation(View);
+			UE_LOG(LogATC, Display, TEXT("Play starts at the strips of %s (%.1f, %.1f m, yaw %.0f)"), *It->GetActorNameOrLabel(), Floor.X / 100.0, Floor.Y / 100.0, View.Yaw);
+			break;
+		}
+	}
 }
 
 void UAirportSubsystem::ApplyScenario(UWorld* World, UScenarioData* Scenario)

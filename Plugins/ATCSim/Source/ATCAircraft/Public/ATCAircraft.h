@@ -70,6 +70,30 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
 	bool CanBeHeldFromTower() const;
 
+	/** Lined up on the runway at the end of its departure route, waiting for the takeoff clearance (Identity->bWaitForTakeoffClearance). */
+	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
+	bool IsLinedUpWaiting() const { return bLinedUpWaiting; }
+
+	/** Takeoff clearance for a lined-up aircraft that waits for it: the roll starts a few seconds later. False = it does not wait for one. */
+	UFUNCTION(BlueprintCallable, Category = "ATC|Aircraft")
+	bool ClearForTakeoff();
+
+	/** Landing clearance (the traffic director wants one before 1 km to touchdown when the trainee gives the clearances). */
+	UFUNCTION(BlueprintCallable, Category = "ATC|Aircraft")
+	bool ClearToLand();
+
+	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
+	bool IsClearedToLand() const { return bClearedToLand; }
+
+	/** Landing: metres to the touchdown point (negative: that far down the runway on the rollout). */
+	float GetLandingToGoM() const { return LandingToGoCm / 100.f; }
+
+	/** The arrival route it lands on (Route.EHAM.D7.Arr27): its runway and stand. */
+	const ATaxiRoute* GetLandingRoute() const { return LandingRoute.Get(); }
+
+	/** Missed approach for a reason of its own ("no landing clearance"); only while landing and still in the air. */
+	bool GoAround(const FString& Reason);
+
 	/** Down on the runway, rolling out. */
 	bool IsOnRunway() const { return bLanding && LandingToGoCm <= 0.f; }
 
@@ -255,6 +279,10 @@ private:
 	bool bTaxiInReserved = false;
 	float TaxiInRetrySeconds = 0.f;
 	bool bGoingAround = false;
+	/** Why it goes around when it is not its exit (GoAround). */
+	FString GoAroundReason;
+	bool bClearedToLand = false;
+	bool bLinedUpWaiting = false;
 	TWeakObjectPtr<AActor> ExitBlocker;
 	TArray<TWeakObjectPtr<AActor>> StoodInFor;
 	TWeakObjectPtr<ATaxiRoute> LandingRoute;

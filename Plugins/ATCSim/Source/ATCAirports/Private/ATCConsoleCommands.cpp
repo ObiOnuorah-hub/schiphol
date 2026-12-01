@@ -141,7 +141,14 @@ namespace ATCCommands
 			UE_LOG(LogATC, Warning, TEXT("ATC.Strip <Callsign | all | strip number | list>"));
 			return;
 		}
-		if (Args[0] == TEXT("all"))
+		if (Args[0] == TEXT("auto"))
+		{
+			if (ATrafficDirector* Director = ATowerStripPanel::FindDirector(World))
+			{
+				Director->SetAutoClearances(Args.Num() > 1 ? Args[1] != TEXT("0") : !Director->bAutoClearances);
+			}
+		}
+		else if (Args[0] == TEXT("all"))
 		{
 			if (Panel)
 			{
@@ -167,8 +174,8 @@ namespace ATCCommands
 			for (int32 Index = 0; Index < ATowerStripPanel::NumStrips; ++Index)
 			{
 				const AATCAircraft* Aircraft = Panel->GetStripAircraft(Index);
-				UE_LOG(LogATC, Display, TEXT("ATC.Strip %d: %s%s"), Index + 1, Aircraft ? *Aircraft->Identity->Callsign.ToString() : TEXT("-"),
-					Aircraft && Aircraft->IsTowerHeld() ? TEXT(" (held)") : TEXT(""));
+				UE_LOG(LogATC, Display, TEXT("ATC.Strip %d: %s%s%s"), Index + 1, Aircraft ? *Aircraft->Identity->Callsign.ToString() : TEXT("-"),
+					Aircraft && Aircraft->IsTowerHeld() ? TEXT(" (held)") : TEXT(""), *(Panel->GetClearLabel(Index).IsEmpty() ? FString() : TEXT(", waits for ") + Panel->GetClearLabel(Index)));
 			}
 		}
 		else
@@ -180,6 +187,34 @@ namespace ATCCommands
 				return;
 			}
 			ATowerStripPanel::ToggleHold(Aircraft);
+		}
+	}
+
+	/** ATC.Clear <Callsign | all>: the clearance it waits for (PUSH, TAXI, CROSS, LINE UP, TAKE OFF, LAND), as its strip's button gives it. */
+	void Clear(const TArray<FString>& Args, UWorld* World)
+	{
+		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		ATrafficDirector* Director = ATowerStripPanel::FindDirector(World);
+		// all: every clearance that waits now (an instructor who helps, or a test run)
+		if (Traffic && Director && Args.Num() > 0 && Args[0] == TEXT("all"))
+		{
+			int32 Given = 0;
+			for (AActor* Actor : Traffic->GetAllAircraft())
+			{
+				Given += Director->GiveClearance(Cast<AATCAircraft>(Actor)) ? 1 : 0;
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.Clear all: %d clearances"), Given);
+			return;
+		}
+		AATCAircraft* Aircraft = Traffic && Args.Num() > 0 ? Cast<AATCAircraft>(Traffic->FindAircraft(FName(*Args[0]))) : nullptr;
+		if (!Director || !Aircraft)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.Clear <Callsign>: %s"), !Director ? TEXT("no traffic director") : TEXT("aircraft not found"));
+			return;
+		}
+		if (!Director->GiveClearance(Aircraft))
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.Clear: %s waits for no clearance now"), *Args[0]);
 		}
 	}
 
@@ -610,8 +645,7 @@ namespace ATCCommands
 			}
 			else if (Action == TEXT("auto") && Args.Num() > 1)
 			{
-				It->bAutoClearances = Args[1] != TEXT("0");
-				UE_LOG(LogATC, Display, TEXT("ATC.TrafficDirector: clearances %s"), It->bAutoClearances ? TEXT("automatic") : TEXT("by the trainee"));
+				It->SetAutoClearances(Args[1] != TEXT("0"));
 			}
 			else if (Action == TEXT("rate") && Args.Num() > 1)
 			{
@@ -865,8 +899,10 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Weather));
 	FAutoConsoleCommandWithWorldAndArgs WindCommand(TEXT("ATC.Wind"), TEXT("ATC.Wind <from degrees> <knots> [seconds]: surface wind; the traffic changes runways with it"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Wind));
-	FAutoConsoleCommandWithWorldAndArgs StripCommand(TEXT("ATC.Strip"), TEXT("ATC.Strip <Callsign | all | strip number | list>: stop an aircraft from the tower or let it go (the strip panel)"),
+	FAutoConsoleCommandWithWorldAndArgs StripCommand(TEXT("ATC.Strip"), TEXT("ATC.Strip <Callsign | all | auto [0|1] | strip number | list>: stop an aircraft from the tower or let it go, AUTO clearances (the strip panel)"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Strip));
+	FAutoConsoleCommandWithWorldAndArgs ClearCommand(TEXT("ATC.Clear"), TEXT("ATC.Clear <Callsign | all>: give the clearance it waits for (PUSH, TAXI, CROSS, LINE UP, TAKE OFF, LAND)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Clear));
 	FAutoConsoleCommandWithWorldAndArgs TimeCommand(TEXT("ATC.Time"), TEXT("ATC.Time <HH:MM> [YYYY-MM-DD]: simulation time in UTC"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Time));
 	FAutoConsoleCommandWithWorldAndArgs TimeScaleCommand(TEXT("ATC.TimeScale"), TEXT("ATC.TimeScale <factor>: speed of the clock (sun)"),

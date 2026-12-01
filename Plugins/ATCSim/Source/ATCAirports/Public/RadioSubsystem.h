@@ -78,6 +78,14 @@ private:
 	void PlayNext();
 	void PlayFragment();
 	void SayArrival(FName Callsign);
+	/** The clearances, each with its readback. */
+	void SayPushbackApproval(const AATCAircraft* Aircraft, FName Callsign);
+	void SayTaxiClearance(const AATCAircraft* Aircraft, FName Callsign);
+	void SayLineUp(FName Callsign, const FString& Runway);
+	void SayTakeoffClearance(FName Callsign, const FString& Runway);
+	void SayLandingClearance(FName Callsign, const FString& Runway);
+	/** "wind 240 degrees, 10 knots,": the surface wind rounded to 10 degrees. */
+	void AppendWind(TArray<FName>& Tokens, FString& Text) const;
 	FString DepartureRunway(const AATCAircraft* Aircraft) const;
 
 	UPROPERTY(Transient)

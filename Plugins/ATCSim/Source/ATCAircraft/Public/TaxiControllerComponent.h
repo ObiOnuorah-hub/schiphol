@@ -106,6 +106,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Taxi")
 	ETaxiState GetState() const { return State; }
 
+	/** The stop it stands at waiting for a clearance ("Holding point 36L", "Runway crossing 18C/36C"); empty = none. */
+	FString GetWaitingStopName() const;
+
 	/** Allowed speed in a turn: v = sqrt(a / curvature). */
 	static float CurveSpeed(float CurvatureInvCm, float MaxLateralAccelCms2);
 

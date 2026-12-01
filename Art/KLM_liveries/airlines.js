@@ -28,6 +28,8 @@ const ii = (n, h, o = {}) => ({ img: n, h, w: h * RATIO[n], c: o.c, gap: o.gap, 
 const item = (s, c, cap, o = {}) => ({ s, c, cap, f: o.f || 'Arial', st: o.st === undefined ? 1 : o.st, ref: o.ref, k: o.k, gap: o.gap, dz: o.dz });
 const seq = (x0, z, ...items) => ({ t: 'seq', x0, z, items });
 const layer = f => ({ t: 'layer', f });
+// vlak met een kleurverloop van c (bij a) naar c2 (bij b); daarbuiten effen
+const grad = (c, c2, p, a, b) => ({ t: 'grad', c, c2, p: p.map(q => q.map(rd)), a: a.map(rd), b: b.map(rd) });
 function smooth(p, n = 14) {
 	const r = [];
 	for (let i = 0; i < p.length - 1; i++) {
@@ -59,9 +61,9 @@ function band(c, p, w) {
 const T = (B, h) => B.roll(B.zc + h * B.r);
 const FV = B => { const f = B.fin, w = f.x1 - f.x0, h = f.z1 - f.z0; return (a, q) => [f.x0 + a * w, f.z0 + q * h]; };
 // grijze deurlijsten voor rompen waar het model ze niet zelf (meer) heeft
-function doors(B, c = '#a3a9ae') {
-	if (!['b77w', 'b789', 'e190'].includes(B.key)) return [];
-	return B.doors.flatMap(([x0, x1, z0, z1]) => { const r = 0.12; return [band(c, [[x0 + r, z0], [x1 - r, z0]], 0.05), band(c, [[x1, z0 + r], [x1, z1 - r]], 0.05), band(c, [[x0 + r, z1], [x1 - r, z1]], 0.05), band(c, [[x0, z0 + r], [x0, z1 - r]], 0.05), band(c, [[x0 + r, z0], [x0, z0 + r]], 0.05), band(c, [[x1 - r, z0], [x1, z0 + r]], 0.05), band(c, [[x1 - r, z1], [x1, z1 - r]], 0.05), band(c, [[x0 + r, z1], [x0, z1 - r]], 0.05)]; });
+function doors(B, c = '#a3a9ae', list) {
+	if (!list && !['b77w', 'b789', 'e190'].includes(B.key)) return [];
+	return (list || B.doors).flatMap(([x0, x1, z0, z1]) => { const r = 0.12; return [band(c, [[x0 + r, z0], [x1 - r, z0]], 0.05), band(c, [[x1, z0 + r], [x1, z1 - r]], 0.05), band(c, [[x0 + r, z1], [x1 - r, z1]], 0.05), band(c, [[x0, z0 + r], [x0, z1 - r]], 0.05), band(c, [[x0 + r, z0], [x0, z0 + r]], 0.05), band(c, [[x1 - r, z0], [x1, z0 + r]], 0.05), band(c, [[x1 - r, z1], [x1, z1 - r]], 0.05), band(c, [[x0 + r, z1], [x0, z1 - r]], 0.05)]; });
 }
 // de voet van het kielvlak, die bij de romp hoort: alles boven de rug van de romp
 const finBase = (B, c) => B.top ? [poly(c, [...smooth(B.top).map(q => [q[0], q[1] + 0.03]), [B.L + 1, B.zTop + 1], [B.top[0][0], B.zTop + 1]])] : [];
@@ -343,10 +345,32 @@ const A = {
 	},
 };
 
+// Corendon: de 747 PH-BFB bij het Corendon Village Hotel in Badhoevedorp (foto's Wikimedia Commons). Een passagiers-747-400,
+// dus op de vrachtromp ramen en vijf deuren per kant geschilderd. De motoren worden rood met een eigen materiaal (geen motorvlak op de 747).
+A.corendon = B => {
+	const r = B.r, red = '#e2242b', org = '#f39a1e', w = '#f6f6f5';
+	const doorX = [[7.9, 8.95], [17.1, 18.15], [30.4, 31.45], [43.0, 44.05], [53.2, 54.2]];
+	const runs = [[5.2, 7.5], [9.4, 16.8], [18.6, 30.0], [31.9, 42.6], [44.5, 52.8], [54.6, 58.6]];
+	const wz = B.win - 0.15, ww = 0.24, wh = 0.36;
+	const windows = runs.flatMap(([a, b]) => Array.from({ length: Math.floor((b - a) / 0.51) + 1 }, (_, i) => a + i * 0.51).flatMap(x => [
+		poly('#30353b', [[x - ww / 2, wz - wh / 2 + ww / 2], [x + ww / 2, wz - wh / 2 + ww / 2], [x + ww / 2, wz + wh / 2 - ww / 2], [x - ww / 2, wz + wh / 2 - ww / 2]]),
+		disc('#30353b', x, wz - wh / 2 + ww / 2, ww / 2), disc('#30353b', x, wz + wh / 2 - ww / 2, ww / 2)]));
+	const finBox = [[B.fin.x0 - 1, B.fin.z0 - 1], [B.fin.x1 + 1, B.fin.z0 - 1], [B.fin.x1 + 1, B.fin.z1 + 1], [B.fin.x0 - 1, B.fin.z1 + 1]];
+	return {
+		base: w, tip: red,
+		skin: [fill(w), below(B, '#e1e4e7', [[0, T(B, -0.85)], [B.L * 0.5, T(B, -0.85)], [B.tailX, T(B, -0.72)], [B.L, T(B, 0.1)]]),
+			...windows, ...doors(B, '#a7adb3', doorX.map(([a, b]) => [a, b, 5.1, 7.1])),
+			grad(red, org, [[54.5, B.zBot - 1], [56.5, 4.6], [58.5, 6.2], [62, 7.3], [66, 8.4], [B.L + 1, 9.2], [B.L + 1, B.zBot - 1]], [57, 6.5], [68, 6.5]),
+			seq(22.5, 4.55, ii('CND_em', 2.6, { dz: -0.15, gap: -0.25 }), ii('CND_tx', 1.9)), reg(B, 'PH-BFB', '#5a5f64')],
+		fin: [grad(red, org, finBox, [64, 15.5], [70.5, 10.5]), img('CND_tx', 64.6, 14.3, 1.45, { c: '#ffffff', rot: 58 })],
+		engine: [],
+	};
+};
+
 // type, ICAO-code, ontwerp
 const LIST = [
 	['b738', 'KLM', B => A.klm(B)], ['b738', 'THY', A.turkish], ['b738', 'PGT', A.pegasus],
-	['b744', 'CLX', A.cargolux], ['b744', 'GTI', A.atlas], ['b744', 'UPS', A.ups], ['b744', 'CPA', B => A.cathay(B, true)], ['b744', 'MPH', A.martinair], ['b744', 'AZG', A.silkway],
+	['b744', 'CLX', A.cargolux], ['b744', 'GTI', A.atlas], ['b744', 'UPS', A.ups], ['b744', 'CPA', B => A.cathay(B, true)], ['b744', 'MPH', A.martinair], ['b744', 'AZG', A.silkway], ['b744', 'CND', A.corendon],
 	['b77w', 'UAE', A.emirates], ['b77w', 'QTR', A.qatar], ['b77w', 'BAW', A.british], ['b77w', 'EVA', A.eva],
 	['b789', 'AAL', A.american], ['b789', 'UAL', A.united], ['b789', 'LOT', A.lot], ['b789', 'LAN', A.latam],
 	['a320', 'WZZ', A.wizz], ['a320', 'DLH', A.lufthansa], ['a320', 'SAS', A.sas], ['a320', 'FIE', A.flyone],

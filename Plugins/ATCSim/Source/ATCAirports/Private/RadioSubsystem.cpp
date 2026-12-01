@@ -6,6 +6,7 @@
 #include "ATCGameplayTags.h"
 #include "ATCUnits.h"
 #include "EnvironmentTypes.h"
+#include "PushbackControllerComponent.h"
 #include "RadioVoiceData.h"
 #include "Stand.h"
 #include "TaxiControllerComponent.h"
@@ -267,6 +268,141 @@ void URadioSubsystem::SayAllHold(bool bHold)
 	Say(false, Tokens, FString::Printf(TEXT("[Ground] %s"), *Text), 0.3f);
 }
 
+void URadioSubsystem::AppendWind(TArray<FName>& Tokens, FString& Text) const
+{
+	FWeatherState Weather;
+	if (const UWeatherSubsystem* WeatherSystem = GetWorld()->GetSubsystem<UWeatherSubsystem>())
+	{
+		Weather = WeatherSystem->GetCurrentWeather();
+	}
+	const int32 Direction = (FMath::RoundToInt(Weather.WindDirectionDeg / 10.f) * 10 + 359) % 360 + 1;
+	FString DirectionText, SpeedText;
+	const TArray<FName> DirectionTokens = SpellCode(FString::Printf(TEXT("%03d"), Direction), DirectionText);
+	const TArray<FName> SpeedTokens = SpellCode(FString::FromInt(FMath::RoundToInt(Weather.WindSpeedKt)), SpeedText);
+	Append(Tokens, Text, TEXT("wind"), TEXT("wind"));
+	Append(Tokens, Text, DirectionTokens, DirectionText);
+	Append(Tokens, Text, TEXT("degrees"), TEXT("degrees,"));
+	Append(Tokens, Text, SpeedTokens, SpeedText);
+	Append(Tokens, Text, TEXT("knots"), TEXT("knots,"));
+}
+
+void URadioSubsystem::SayPushbackApproval(const AATCAircraft* Aircraft, FName Callsign)
+{
+	const AStand* Stand = Aircraft->Identity->Stand;
+	FString Direction = Stand && Stand->PushbackOptions.Num() > 0 ? Stand->PushbackOptions[0].OptionTag.ToString() : FString();
+	Direction.RemoveFromStart(TEXT("Pushback.Face"));
+	const FString DirectionText = Direction.ToLower();
+	if (DirectionText.IsEmpty())
+	{
+		return;
+	}
+	FString CallText;
+	const TArray<FName> Call = SpellCallsign(Callsign, CallText);
+	TArray<FName> Tokens;
+	FString Text;
+	Append(Tokens, Text, Call, CallText + TEXT(","));
+	Append(Tokens, Text, TEXT("pushback_approved_face"), TEXT("push back approved, face"));
+	Append(Tokens, Text, *DirectionText, *(DirectionText + TEXT(".")));
+	Say(false, Tokens, FString::Printf(TEXT("[Ground] %s"), *Text), 0.9f);
+
+	Tokens.Reset();
+	Text.Reset();
+	Append(Tokens, Text, TEXT("pushback_approved_face"), TEXT("Push back approved, face"));
+	Append(Tokens, Text, *DirectionText, *(DirectionText + TEXT(",")));
+	Append(Tokens, Text, Call, CallText + TEXT("."));
+	Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Callsign.ToString(), *Text), 0.5f);
+}
+
+void URadioSubsystem::SayTaxiClearance(const AATCAircraft* Aircraft, FName Callsign)
+{
+	FString RunwayText, CallText;
+	const TArray<FName> Runway = SpellRunway(DepartureRunway(Aircraft), RunwayText);
+	const TArray<FName> Call = SpellCallsign(Callsign, CallText);
+	if (Runway.Num() == 0)
+	{
+		return;
+	}
+	TArray<FName> Tokens;
+	FString Text;
+	Append(Tokens, Text, Call, CallText + TEXT(","));
+	Append(Tokens, Text, TEXT("taxi_to_holding_point"), TEXT("taxi to holding point, runway"));
+	Append(Tokens, Text, Runway, RunwayText + TEXT("."));
+	Say(false, Tokens, FString::Printf(TEXT("[Ground] %s"), *Text), 1.f);
+
+	Tokens.Reset();
+	Text.Reset();
+	Append(Tokens, Text, TEXT("taxi_to_holding_point"), TEXT("Taxi to holding point, runway"));
+	Append(Tokens, Text, Runway, RunwayText + TEXT(","));
+	Append(Tokens, Text, Call, CallText + TEXT("."));
+	Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Callsign.ToString(), *Text), 0.5f);
+}
+
+void URadioSubsystem::SayLineUp(FName Callsign, const FString& Runway)
+{
+	FString RunwayText, CallText;
+	const TArray<FName> RunwayTokens = SpellRunway(Runway, RunwayText);
+	const TArray<FName> Call = SpellCallsign(Callsign, CallText);
+	TArray<FName> Tokens;
+	FString Text;
+	Append(Tokens, Text, Call, CallText + TEXT(","));
+	Append(Tokens, Text, TEXT("runway"), TEXT("runway"));
+	Append(Tokens, Text, RunwayTokens, RunwayText + TEXT(","));
+	Append(Tokens, Text, TEXT("line_up_and_wait"), TEXT("line up and wait."));
+	Say(false, Tokens, FString::Printf(TEXT("[Tower] %s"), *Text), 0.6f);
+
+	Tokens.Reset();
+	Text.Reset();
+	Append(Tokens, Text, TEXT("lining_up_and_waiting"), TEXT("Lining up and waiting, runway"));
+	Append(Tokens, Text, RunwayTokens, RunwayText + TEXT(","));
+	Append(Tokens, Text, Call, CallText + TEXT("."));
+	Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Callsign.ToString(), *Text), 0.5f);
+}
+
+void URadioSubsystem::SayTakeoffClearance(FName Callsign, const FString& Runway)
+{
+	FString RunwayText, CallText;
+	const TArray<FName> RunwayTokens = SpellRunway(Runway, RunwayText);
+	const TArray<FName> Call = SpellCallsign(Callsign, CallText);
+	TArray<FName> Tokens;
+	FString Text;
+	Append(Tokens, Text, Call, CallText + TEXT(","));
+	AppendWind(Tokens, Text);
+	Append(Tokens, Text, TEXT("runway"), TEXT("runway"));
+	Append(Tokens, Text, RunwayTokens, RunwayText + TEXT(","));
+	Append(Tokens, Text, TEXT("cleared_for_takeoff"), TEXT("cleared for takeoff."));
+	Say(false, Tokens, FString::Printf(TEXT("[Tower] %s"), *Text), 0.6f);
+
+	Tokens.Reset();
+	Text.Reset();
+	Append(Tokens, Text, TEXT("cleared_for_takeoff"), TEXT("Cleared for takeoff,"));
+	Append(Tokens, Text, TEXT("runway"), TEXT("runway"));
+	Append(Tokens, Text, RunwayTokens, RunwayText + TEXT(","));
+	Append(Tokens, Text, Call, CallText + TEXT("."));
+	Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Callsign.ToString(), *Text), 0.5f);
+}
+
+void URadioSubsystem::SayLandingClearance(FName Callsign, const FString& Runway)
+{
+	FString RunwayText, CallText;
+	const TArray<FName> RunwayTokens = SpellRunway(Runway, RunwayText);
+	const TArray<FName> Call = SpellCallsign(Callsign, CallText);
+	TArray<FName> Tokens;
+	FString Text;
+	Append(Tokens, Text, Call, CallText + TEXT(","));
+	AppendWind(Tokens, Text);
+	Append(Tokens, Text, TEXT("runway"), TEXT("runway"));
+	Append(Tokens, Text, RunwayTokens, RunwayText + TEXT(","));
+	Append(Tokens, Text, TEXT("cleared_to_land"), TEXT("cleared to land."));
+	Say(false, Tokens, FString::Printf(TEXT("[Tower] %s"), *Text), 0.6f);
+
+	Tokens.Reset();
+	Text.Reset();
+	Append(Tokens, Text, TEXT("cleared_to_land"), TEXT("Cleared to land, runway"));
+	Append(Tokens, Text, RunwayTokens, RunwayText + TEXT(","));
+	Append(Tokens, Text, Call, CallText + TEXT("."));
+	Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Callsign.ToString(), *Text), 0.5f);
+}
+
 void URadioSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGameplayTag EventTag, const FString& Detail)
 {
 	AATCAircraft* Aircraft = Cast<AATCAircraft>(Actor);
@@ -281,16 +417,12 @@ void URadioSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamepl
 	const bool bSchiphol = Airports && Airports->GetActiveAirport() && Airports->GetActiveAirport()->ICAO == TEXT("EHAM");
 	const FString Who = Callsign.ToString();
 
-	// Request and approval of the pushback
+	// The pushback asked for: approved at once, or when the trainee approves it (Event.Clearance Pushback)
 	if (EventTag == TAG_ATC_Event_Pushback_State && Detail == TEXT("Requested"))
 	{
 		const AStand* Stand = Aircraft->Identity->Stand;
-		FString StandText, DirectionText;
+		FString StandText;
 		const TArray<FName> StandTokens = SpellCode(Stand ? Stand->StandTag.ToString().RightChop(Stand->StandTag.ToString().Find(TEXT("."), ESearchCase::IgnoreCase, ESearchDir::FromEnd) + 1) : FString(), StandText);
-		FString Direction = Stand && Stand->PushbackOptions.Num() > 0 ? Stand->PushbackOptions[0].OptionTag.ToString() : FString();
-		Direction.RemoveFromStart(TEXT("Pushback.Face"));
-		DirectionText = Direction.ToLower();
-
 		TArray<FName> Tokens;
 		FString Text;
 		if (bSchiphol)
@@ -305,49 +437,47 @@ void URadioSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamepl
 		}
 		Append(Tokens, Text, TEXT("request_pushback"), TEXT("request push back."));
 		Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Who, *Text), 1.2f);
-
-		if (!DirectionText.IsEmpty())
+		if (!Aircraft->PushbackController->GetRequest().bRequiresApproval)
 		{
-			Tokens.Reset();
-			Text.Reset();
-			Append(Tokens, Text, Call, CallText + TEXT(","));
-			Append(Tokens, Text, TEXT("pushback_approved_face"), TEXT("push back approved, face"));
-			Append(Tokens, Text, *DirectionText, *(DirectionText + TEXT(".")));
-			Say(false, Tokens, FString::Printf(TEXT("[Ground] %s"), *Text), 0.9f);
-
-			Tokens.Reset();
-			Text.Reset();
-			Append(Tokens, Text, TEXT("pushback_approved_face"), TEXT("Push back approved, face"));
-			Append(Tokens, Text, *DirectionText, *(DirectionText + TEXT(",")));
-			Append(Tokens, Text, Call, CallText + TEXT("."));
-			Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Who, *Text), 0.5f);
+			SayPushbackApproval(Aircraft, Callsign);
 		}
 	}
-	// After the pushback: taxi clearance to the holding point
+	// After the pushback: ready for taxi; the clearance at once, or when the trainee gives it (Event.Clearance Taxi)
 	else if (EventTag == TAG_ATC_Event_Pushback_Completed)
 	{
-		FString RunwayText;
-		const TArray<FName> Runway = SpellRunway(DepartureRunway(Aircraft), RunwayText);
 		TArray<FName> Tokens;
 		FString Text;
 		Append(Tokens, Text, Call, CallText + TEXT(","));
 		Append(Tokens, Text, TEXT("ready_for_taxi"), TEXT("ready for taxi."));
 		Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Who, *Text), 1.5f);
-		if (Runway.Num() > 0)
+		if (Aircraft->PushbackController->GetRequest().bAutoTaxi)
 		{
-			Tokens.Reset();
-			Text.Reset();
-			Append(Tokens, Text, Call, CallText + TEXT(","));
-			Append(Tokens, Text, TEXT("taxi_to_holding_point"), TEXT("taxi to holding point, runway"));
-			Append(Tokens, Text, Runway, RunwayText + TEXT("."));
-			Say(false, Tokens, FString::Printf(TEXT("[Ground] %s"), *Text), 1.f);
-
-			Tokens.Reset();
-			Text.Reset();
-			Append(Tokens, Text, TEXT("taxi_to_holding_point"), TEXT("Taxi to holding point, runway"));
-			Append(Tokens, Text, Runway, RunwayText + TEXT(","));
-			Append(Tokens, Text, Call, CallText + TEXT("."));
-			Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Who, *Text), 0.5f);
+			SayTaxiClearance(Aircraft, Callsign);
+		}
+	}
+	// The trainee (or AUTO) gave a clearance
+	else if (EventTag == TAG_ATC_Event_Clearance)
+	{
+		if (Detail == TEXT("Pushback"))
+		{
+			SayPushbackApproval(Aircraft, Callsign);
+		}
+		else if (Detail == TEXT("Taxi"))
+		{
+			SayTaxiClearance(Aircraft, Callsign);
+		}
+		else if (Detail == TEXT("Takeoff"))
+		{
+			SayTakeoffClearance(Callsign, DepartureRunway(Aircraft));
+		}
+		else if (Detail == TEXT("Land"))
+		{
+			FString Runway;
+			if (const ATaxiRoute* Landing = Aircraft->GetLandingRoute())
+			{
+				Landing->RouteTag.ToString().Split(TEXT(".Arr"), nullptr, &Runway);
+			}
+			SayLandingClearance(Callsign, Runway);
 		}
 	}
 	// At a stop bar: ready for departure, or holding short of a runway to cross
@@ -381,50 +511,31 @@ void URadioSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamepl
 		}
 		Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Who, *Text), 1.f);
 	}
-	// Moving again after waiting at a stop bar: the clearance was given (by the colleague or the trainee)
+	// Moving again after waiting at a stop bar: the clearance was given (by the colleague or the trainee). At the holding
+	// point: line up and wait when it waits on the runway for TAKE OFF, else line up and go in one
 	else if (EventTag == TAG_ATC_Event_Taxi_State && Detail == TEXT("Taxiing") && WaitingAt.Contains(Callsign))
 	{
 		const FString Stop = WaitingAt.FindAndRemoveChecked(Callsign);
 		FString Runway = Stop;
 		Runway.RemoveFromStart(TEXT("Holding point "));
 		Runway.RemoveFromStart(TEXT("Runway crossing "));
-		FString RunwayText;
-		const TArray<FName> RunwayTokens = SpellRunway(Runway, RunwayText);
-		TArray<FName> Tokens;
-		FString Text;
 		if (Stop.StartsWith(TEXT("Holding point")))
 		{
-			// Takeoff clearance with the surface wind, rounded to 10 degrees
-			FWeatherState Weather;
-			if (const UWeatherSubsystem* WeatherSystem = GetWorld()->GetSubsystem<UWeatherSubsystem>())
+			if (Aircraft->Identity->bWaitForTakeoffClearance)
 			{
-				Weather = WeatherSystem->GetCurrentWeather();
+				SayLineUp(Callsign, Runway);
 			}
-			const int32 Direction = (FMath::RoundToInt(Weather.WindDirectionDeg / 10.f) * 10 + 359) % 360 + 1;
-			FString DirectionText, SpeedText;
-			const TArray<FName> DirectionTokens = SpellCode(FString::Printf(TEXT("%03d"), Direction), DirectionText);
-			const TArray<FName> SpeedTokens = SpellCode(FString::FromInt(FMath::RoundToInt(Weather.WindSpeedKt)), SpeedText);
-			Append(Tokens, Text, Call, CallText + TEXT(","));
-			Append(Tokens, Text, TEXT("wind"), TEXT("wind"));
-			Append(Tokens, Text, DirectionTokens, DirectionText);
-			Append(Tokens, Text, TEXT("degrees"), TEXT("degrees,"));
-			Append(Tokens, Text, SpeedTokens, SpeedText);
-			Append(Tokens, Text, TEXT("knots"), TEXT("knots,"));
-			Append(Tokens, Text, TEXT("runway"), TEXT("runway"));
-			Append(Tokens, Text, RunwayTokens, RunwayText + TEXT(","));
-			Append(Tokens, Text, TEXT("cleared_for_takeoff"), TEXT("cleared for takeoff."));
-			Say(false, Tokens, FString::Printf(TEXT("[Tower] %s"), *Text), 0.6f);
-
-			Tokens.Reset();
-			Text.Reset();
-			Append(Tokens, Text, TEXT("cleared_for_takeoff"), TEXT("Cleared for takeoff,"));
-			Append(Tokens, Text, TEXT("runway"), TEXT("runway"));
-			Append(Tokens, Text, RunwayTokens, RunwayText + TEXT(","));
-			Append(Tokens, Text, Call, CallText + TEXT("."));
-			Say(true, Tokens, FString::Printf(TEXT("[%s] %s"), *Who, *Text), 0.5f);
+			else
+			{
+				SayTakeoffClearance(Callsign, Runway);
+			}
 		}
 		else
 		{
+			FString RunwayText;
+			const TArray<FName> RunwayTokens = SpellRunway(Runway, RunwayText);
+			TArray<FName> Tokens;
+			FString Text;
 			Append(Tokens, Text, Call, CallText + TEXT(","));
 			Append(Tokens, Text, TEXT("cross_runway"), TEXT("cross runway"));
 			Append(Tokens, Text, RunwayTokens, RunwayText + TEXT("."));

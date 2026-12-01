@@ -34,6 +34,7 @@
 #include "Engine/Blueprint.h"
 #include "Engine/SkinnedAsset.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "FileHelpers.h"
@@ -4116,6 +4117,141 @@ namespace ATCSetup
 		OutLengthCm = Front - Back;
 		return !OutDirection.IsNearlyZero();
 	}
+
+	/**
+	 * ATC.PlaceHotel747 [list]: the 747 in the garden of the Corendon Village Hotel in Badhoevedorp (user 01-12-2026: "give one
+	 * 747 the Corendon livery and put it by the hotel"). The map has a parked NCA 747 there, alone, 2.8 km from the apron. In
+	 * its place comes our 747 body in the colours of the real one (PH-BFB): MI_b744_CND, red engines (MI_b744_CND_Motor on
+	 * slot S03, the nacelles). The NCA model is hidden. Running it again puts it back first. Saves the map, with a copy first
+	 * in Saved/Backup_before_Corendon.
+	 */
+	void PlaceHotel747(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
+		if (!World || World->GetOutermost()->GetName() != MapPackage)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.PlaceHotel747: open %s first"), *MapPackage);
+			return;
+		}
+		const bool bListOnly = Args.Contains(TEXT("list"));
+		const FName PlaneTag(TEXT("Corendon747")), HiddenTag(TEXT("Corendon747.Hidden"));
+		UStaticMesh* Body = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F"));
+		UMaterialInterface* Paint = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Aircraft/Fleet/Liveries/MI_b744_CND.MI_b744_CND"));
+		UMaterialInterface* Engines = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Aircraft/Fleet/Liveries/MI_b744_CND_Motor.MI_b744_CND_Motor"));
+		if (!Body || !Paint || !Engines)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.PlaceHotel747: SM_Body_B744F, MI_b744_CND or MI_b744_CND_Motor missing (Art/KLM_liveries/import_bodies.py)"));
+			return;
+		}
+		// The hotel: OpenStreetMap node 340024452 (Schipholweg 275, Badhoevedorp)
+		FGeo Geo;
+		Geo.Latitude = 52.3075170;
+		Geo.Longitude = 4.7624393;
+		Geo.NorthYawDeg = -90.f;
+		const FVector Hotel = Geo.ToMap(FVector2D(52.3291782, 4.7854663));
+
+		// A second run: the model we hid comes back and the old Corendon goes
+		TArray<AActor*> OldPlanes;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->Tags.Contains(PlaneTag))
+			{
+				OldPlanes.Add(*It);
+			}
+			if (It->Tags.Contains(HiddenTag) && !bListOnly)
+			{
+				It->Modify();
+				It->Tags.Remove(HiddenTag);
+				TInlineComponentArray<UMeshComponent*> Components(*It);
+				for (UMeshComponent* Component : Components)
+				{
+					Component->Modify();
+					Component->SetVisibility(true);
+					Component->SetHiddenInGame(false);
+				}
+			}
+		}
+		if (bListOnly && OldPlanes.Num() > 0)
+		{
+			const FVector At = OldPlanes[0]->GetActorLocation();
+			UE_LOG(LogATC, Display, TEXT("ATC.PlaceHotel747: already there: %s at %.1f, %.1f m, yaw %.1f"), *OldPlanes[0]->GetActorNameOrLabel(), At.X / 100.0, At.Y / 100.0,
+				OldPlanes[0]->GetActorRotation().Yaw + 90.0);
+			return;
+		}
+
+		// The 747 model nearest to the hotel
+		const FParkedModel* Best = nullptr;
+		const TArray<FParkedModel> Models = FindParkedModels(World);
+		for (const FParkedModel& Parked : Models)
+		{
+			if (Parked.Model.Contains(TEXT("747")) && (!Best || FVector::Dist2D(Parked.Center, Hotel) < FVector::Dist2D(Best->Center, Hotel)))
+			{
+				Best = &Parked;
+			}
+		}
+		FVector NoseTip, Direction;
+		double LengthCm = 0.0;
+		if (!Best || FVector::Dist2D(Best->Center, Hotel) > 50000.0 || !ModelFrame(Best->Actor, NoseTip, Direction, LengthCm))
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.PlaceHotel747: no 747 model within 500 m of the hotel (%.0f, %.0f m)%s"), Hotel.X / 100.0, Hotel.Y / 100.0,
+				Best ? *FString::Printf(TEXT("; nearest %s at %.0f m"), *Best->Actor->GetActorNameOrLabel(), FVector::Dist2D(Best->Center, Hotel) / 100.0) : TEXT(""));
+			return;
+		}
+
+		// Where the real one stands: the aerial photo of the map shows it on the ground (top-down orthographic render,
+		// 01-12-2026). The model stands about 6 degrees and 4 m off it, so the photo's plane showed beside ours.
+		const FVector PhotoNose(157863.0, -235305.0, NoseTip.Z);
+		const double PhotoYaw = -171.5;
+		// Our body has its nose along +Y and its wheels at the bottom of its bounds: its nose on the photo's, on the model's ground
+		const FBox Bounds = Body->GetBoundingBox();
+		const FRotator Rotation(0.0, PhotoYaw - 90.0, 0.0);
+		const FVector Middle = PhotoNose - FRotator(0.0, PhotoYaw, 0.0).Vector() * (Bounds.GetSize().Y / 2.0);
+		const FVector Location = Middle - Rotation.RotateVector(FVector(Bounds.GetCenter().X, Bounds.GetCenter().Y, Bounds.Min.Z));
+		UE_LOG(LogATC, Display, TEXT("ATC.PlaceHotel747: %s (%s) at %.0f, %.0f m, %.0f m from the hotel, nose to yaw %.0f, %.1f m long; our 747 (%.1f m) on the photo: nose %.1f m off the model's, yaw %.1f"),
+			*Best->Actor->GetActorNameOrLabel(), *Best->Model, Best->Center.X / 100.0, Best->Center.Y / 100.0, FVector::Dist2D(Best->Center, Hotel) / 100.0,
+			Direction.Rotation().Yaw, LengthCm / 100.0, Bounds.GetSize().Y / 100.0, FVector::Dist2D(PhotoNose, NoseTip) / 100.0, PhotoYaw);
+		if (bListOnly)
+		{
+			return;
+		}
+
+		const FString MapFile = FPackageName::LongPackageNameToFilename(MapPackage, FPackageName::GetMapPackageExtension());
+		const FString Backup = FPaths::ProjectSavedDir() / TEXT("Backup_before_Corendon") / FPaths::GetCleanFilename(MapFile);
+		if (!FPaths::FileExists(Backup))
+		{
+			IFileManager::Get().Copy(*Backup, *MapFile);
+		}
+		for (AActor* Old : OldPlanes)
+		{
+			World->EditorDestroyActor(Old, true);
+		}
+		AStaticMeshActor* Plane = World->SpawnActor<AStaticMeshActor>(Location, Rotation);
+		Plane->SetActorLabel(TEXT("Corendon747_Hotel"));
+		Plane->Tags.Add(PlaneTag);
+		UStaticMeshComponent* Mesh = Plane->GetStaticMeshComponent();
+		Mesh->SetStaticMesh(Body);
+		Mesh->SetMaterialByName(TEXT("PAINT"), Paint);
+		Mesh->SetMaterialByName(TEXT("S03"), Engines);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+		AActor* Model = Best->Actor;
+		Model->Modify();
+		Model->Tags.AddUnique(HiddenTag);
+		TInlineComponentArray<UMeshComponent*> Components(Model);
+		for (UMeshComponent* Component : Components)
+		{
+			Component->Modify();
+			Component->SetVisibility(false);
+			Component->SetHiddenInGame(true);
+		}
+		UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
+		UE_LOG(LogATC, Display, TEXT("ATC.PlaceHotel747: Corendon747_Hotel placed, %s hidden, map saved"), *Model->GetActorNameOrLabel());
+	}
+
+	FAutoConsoleCommand PlaceHotel747Command(TEXT("ATC.PlaceHotel747"),
+		TEXT("ATC.PlaceHotel747 [list]: the 747 at the Corendon hotel in Badhoevedorp gets the Corendon livery (replaces the parked NCA model); saves the map"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&PlaceHotel747));
 
 	/** The OSM stand under a parked model: its lead-in line within 12 m of the model's middle (a stand point within 30 m). */
 	FString FindStandUnder(const FSite& Site, const FVector& Center)

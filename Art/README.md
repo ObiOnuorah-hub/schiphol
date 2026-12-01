@@ -5,7 +5,7 @@ Alles om de vliegtuigen een beschildering te geven. De modellen zelf zijn de mod
 | Map | Wat |
 |---|---|
 | `KLM_777_OrangePride` | De OrangePride: texturen, het SketchUp-bestand (`KLM_777_OrangePride.skp`) en een plaatje. `_v1` = de eerste versie, helemaal zelf gemodelleerd in SketchUp |
-| `KLM_liveries` | De andere maatschappijen: 8 rompen en 37 beschilderingen, en 10 bestaande modellen die alleen gerepareerd zijn (motoren, banden, ramen) |
+| `KLM_liveries` | De andere maatschappijen: 8 rompen en 38 beschilderingen (ook de Corendon-747 bij het hotel, `b744_CND`), en 10 bestaande modellen die alleen gerepareerd zijn (motoren, banden, ramen) |
 | `Voertuigen` | De grondvoertuigen (`vehicles.js` maakt ze, `import_vehicles.py` zet ze in `/Game/Airports/Vehicles`) |
 | `PlaneGallary` | Maakt het losse project `D:\PlaneGallary` met alle vliegtuigen op een rij |
 
@@ -16,6 +16,9 @@ Alles om de vliegtuigen een beschildering te geven. De modellen zelf zijn de mod
 3. Ontwerp in `airlines.js` (meters op de romp) en een regel in `LIST`. Dan `node airlines.js <map met .bin>` en `atlas.ps1 -Only <type>_<code>`.
 4. `import_bodies.py` in Unreal zet alles in `/Game/Aircraft/Fleet/Bodies` en `/Game/Aircraft/Fleet/Liveries`.
 5. Code toevoegen bij `AddPaints` en `FillEHAMTrafficMix` (`ATCExampleContent.cpp`), bouwen, `ATC.SetupFleet`.
+
+**Kleurverloop.** `grad(kleur, kleur2, punten, a, b)` in `airlines.js`: een vlak dat van kleur (bij a) naar kleur2 (bij b) loopt (Corendon-staart).
+**Motoren zonder vlak in de atlas** (747): `ENGINE_COLOR` in `import_bodies.py` maakt `MI_<naam>_Motor`; die zet je zelf op slot S03 (`ATC.PlaceHotel747` doet dat).
 
 **Vuil.** `weathering.py` geeft de verf een vage vervuiling (parameter `Dirt`): passagiers weinig, vracht meer.
 

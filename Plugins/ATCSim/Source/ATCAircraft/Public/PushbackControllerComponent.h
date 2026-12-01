@@ -74,6 +74,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Pushback")
 	EPushbackState GetState() const { return State; }
 
+	/** The pushback it was asked for last: whether it waits for approval, whether it taxis by itself after it. */
+	const FPushbackRequest& GetRequest() const { return ActiveRequest; }
+
 	/** Stopped from the tower (the strip panel): the tug stops and waits until it is let go. */
 	void SetTowerHold(bool bHold) { bTowerHold = bHold; }
 	bool IsTowerHeld() const { return bTowerHold; }

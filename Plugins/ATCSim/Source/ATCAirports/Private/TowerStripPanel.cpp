@@ -4,12 +4,15 @@
 #include "AircraftIdentityComponent.h"
 #include "AircraftMovementComponent.h"
 #include "AircraftTypeData.h"
+#include "EngineUtils.h"
 #include "MotionControllerComponent.h"
 #include "PushbackControllerComponent.h"
 #include "RadioSubsystem.h"
 #include "TaxiControllerComponent.h"
 #include "TaxiRoute.h"
+#include "TrafficDirector.h"
 #include "TrafficSubsystem.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
@@ -28,13 +31,28 @@ namespace
 	const FColor ArrivalColor(92, 66, 12);
 	const FColor StopColor(190, 25, 25);
 	const FColor GoColor(20, 150, 50);
+	const FColor ClearColor(0, 130, 150);
+	const FColor AutoOffColor(90, 90, 100);
 	const FColor TextColor(235, 235, 235);
 	const FColor HeldTextColor(255, 95, 95);
 
-	/** Moving on the ground or stopped from the tower: who gets a strip. */
+	bool InPushback(const AATCAircraft* Aircraft)
+	{
+		const EPushbackState State = Aircraft->PushbackController->GetState();
+		return State != EPushbackState::Parked && State != EPushbackState::Completed;
+	}
+
+	/** Who gets a strip: on final, waiting for a clearance, moving on the ground, or stopped from the tower. */
 	bool OnStrips(const AATCAircraft* Aircraft)
 	{
-		return Aircraft && (Aircraft->IsTowerHeld() || Aircraft->CanBeHeldFromTower());
+		return Aircraft && !Aircraft->IsGoingAround() && !Aircraft->IsTakingOff() && (Aircraft->IsTowerHeld() || Aircraft->CanBeHeldFromTower()
+			|| Aircraft->IsLanding() || ATrafficDirector::PendingClearance(Aircraft) != EATCClearance::None);
+	}
+
+	/** Who goes first when there are more than strips: a clearance to give, then held, then the others. */
+	int32 Rank(const AATCAircraft* Aircraft)
+	{
+		return ATrafficDirector::PendingClearance(Aircraft) != EATCClearance::None ? 0 : Aircraft->IsTowerHeld() ? 1 : 2;
 	}
 
 	TArray<AATCAircraft*> StripAircraft(UWorld* World)
@@ -54,34 +72,56 @@ namespace
 		return Found;
 	}
 
-	bool InPushback(const AATCAircraft* Aircraft)
+	/** The route it is on or will take: its departure at the gate and in the pushback, else the one it drives or lands on. */
+	FGameplayTag RouteOf(const AATCAircraft* Aircraft)
 	{
-		const EPushbackState State = Aircraft->PushbackController->GetState();
-		return State != EPushbackState::Parked && State != EPushbackState::Completed;
+		if (Aircraft->IsLanding() && Aircraft->GetLandingRoute())
+		{
+			return Aircraft->GetLandingRoute()->RouteTag;
+		}
+		const ATaxiRoute* Route = Aircraft->TaxiController->PlannedRoute ? Aircraft->TaxiController->PlannedRoute.Get() : Aircraft->TaxiController->Route.Get();
+		const bool bDeparting = InPushback(Aircraft) || ATrafficDirector::PendingClearance(Aircraft) == EATCClearance::Taxi;
+		return bDeparting || !Route ? Aircraft->Identity->AssignedTaxiRoute : Route->RouteTag;
 	}
 
 	/** "D7 > 36L" for a departure, "06 > D7" for an arrival, from the route's tag (Route.EHAM.D7.Rwy36L, Route.EHAM.D7.Early.Arr06). */
-	FString FromTo(const AATCAircraft* Aircraft)
+	FString FromTo(const FGameplayTag& Route)
 	{
-		const ATaxiRoute* Planned = Aircraft->TaxiController->PlannedRoute;
-		const FGameplayTag Tag = InPushback(Aircraft) || !Planned ? Aircraft->Identity->AssignedTaxiRoute : Planned->RouteTag;
 		TArray<FString> Parts;
-		Tag.ToString().ParseIntoArray(Parts, TEXT("."));
+		Route.ToString().ParseIntoArray(Parts, TEXT("."));
 		if (Parts.Num() < 4)
 		{
 			return FString();
 		}
 		const FString& Stand = Parts[2];
 		const FString& Last = Parts.Last();
-		if (Last.StartsWith(TEXT("Rwy")))
+		return Last.StartsWith(TEXT("Rwy")) ? Stand + TEXT(" > ") + Last.Mid(3) : Last.StartsWith(TEXT("Arr")) ? Last.Mid(3) + TEXT(" > ") + Stand : FString();
+	}
+
+	FString StateOf(const AATCAircraft* Aircraft)
+	{
+		if (Aircraft->IsTowerHeld())
 		{
-			return Stand + TEXT(" > ") + Last.Mid(3);
+			return TEXT("HOLD");
 		}
-		if (Last.StartsWith(TEXT("Arr")))
+		if (Aircraft->IsLanding())
 		{
-			return Last.Mid(3) + TEXT(" > ") + Stand;
+			return Aircraft->IsOnRunway() ? FString(TEXT("ROLLOUT")) : FString::Printf(TEXT("%.1f km%s"), Aircraft->GetLandingToGoM() / 1000.f,
+				Aircraft->IsClearedToLand() ? TEXT("  LAND") : TEXT(""));
 		}
-		return FString();
+		if (Aircraft->IsLinedUpWaiting())
+		{
+			return TEXT("LINED UP");
+		}
+		if (Aircraft->PushbackController->GetState() == EPushbackState::Requested)
+		{
+			return TEXT("AT GATE");
+		}
+		if (InPushback(Aircraft))
+		{
+			return TEXT("PUSH");
+		}
+		return FString::Printf(TEXT("%d kt"), FMath::RoundToInt(Aircraft->Movement->Speed / ATCUnits::KnotsToCms));
 	}
 
 	UStaticMeshComponent* MakeBox(AActor* Owner, UStaticMesh* Cube, const FName Name, USceneComponent* Parent)
@@ -118,19 +158,20 @@ ATowerStripPanel::ATowerStripPanel()
 	UStaticMesh* CubeMesh = Cube.Succeeded() ? Cube.Object : nullptr;
 	Panel = MakeBox(this, CubeMesh, TEXT("Panel"), RootComponent);
 	Title = MakeText(this, TEXT("Title"), RootComponent, EHTA_Left);
-	Title->SetText(FText::FromString(TEXT("GROUND  STRIPS")));
+	Title->SetText(FText::FromString(TEXT("STRIPS")));
 	Title->SetTextRenderColor(FColor(120, 255, 140));
 	for (int32 Index = 0; Index < NumStrips; ++Index)
 	{
 		StripFaces.Add(MakeBox(this, CubeMesh, *FString::Printf(TEXT("Strip%d"), Index), RootComponent));
 		StripTexts.Add(MakeText(this, *FString::Printf(TEXT("StripText%d"), Index), RootComponent, EHTA_Left));
 	}
-	for (int32 Index = 0; Index <= NumStrips; ++Index)
+	for (int32 Index = 0; Index < NumButtons; ++Index)
 	{
 		ButtonFaces.Add(MakeBox(this, CubeMesh, *FString::Printf(TEXT("Button%d"), Index), RootComponent));
 		ButtonTexts.Add(MakeText(this, *FString::Printf(TEXT("ButtonText%d"), Index), RootComponent, EHTA_Center));
 	}
 	ButtonTexts[AllButton]->SetText(FText::FromString(TEXT("ALLES STOP")));
+	ButtonTexts[AutoButton]->SetText(FText::FromString(TEXT("AUTO")));
 }
 
 void ATowerStripPanel::OnConstruction(const FTransform& Transform)
@@ -142,44 +183,66 @@ void ATowerStripPanel::OnConstruction(const FTransform& Transform)
 void ATowerStripPanel::Layout()
 {
 	// The actor faces +X; a viewer in front looks along -X, so left in the picture is +Y. The panel lies just behind
-	// the origin, the strips on it, the buttons stand out 1.2 cm
-	const float W = WidthCm, H = HeightCm, Margin = 1.f, Gap = 0.6f;
-	const float TitleH = H * 0.15f;
+	// the origin, the strips on it, the buttons stand out 1.2 cm. A strip: text, its clearance button, STOP on the right
+	if (StripFaces.Num() != NumStrips || StripTexts.Num() != NumStrips || ButtonFaces.Num() != NumButtons || ButtonTexts.Num() != NumButtons)
+	{
+		return;
+	}
+	const float W = WidthCm, H = HeightCm, Margin = 1.f, Gap = 0.5f;
+	const float TitleH = H * 0.13f;
 	const float RowH = (H - TitleH - 2.f * Margin) / NumStrips;
-	const float ButtonW = FMath::Min(12.f, W * 0.2f);
-	const float AllW = W * 0.3f;
+	const float StopW = FMath::Min(8.5f, W * 0.15f);
+	const float ClearW = FMath::Min(11.f, W * 0.19f);
+	const float AllW = W * 0.27f, AutoW = W * 0.22f;
 	const float ButtonDepth = 1.2f;
 	ButtonFrontX = ButtonDepth;
 	Panel->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(-0.5f, 0.f, 0.f), FVector(0.01f, W / 100.f, H / 100.f)));
 
+	const float Right = -W / 2.f + Margin;
 	const float TitleZ = H / 2.f - Margin / 2.f - TitleH / 2.f;
 	Title->SetRelativeLocation(FVector(0.3f, W / 2.f - Margin, TitleZ));
 	Title->SetWorldSize(TitleH * 0.45f);
 
-	ButtonCenters.SetNum(NumStrips + 1);
-	ButtonSizes.SetNum(NumStrips + 1);
-	ButtonCenters[AllButton] = FVector2D(-W / 2.f + Margin + AllW / 2.f, TitleZ);
+	ButtonCenters.SetNum(NumButtons);
+	ButtonSizes.SetNum(NumButtons);
+	ButtonCenters[AllButton] = FVector2D(Right + AllW / 2.f, TitleZ);
 	ButtonSizes[AllButton] = FVector2D(AllW, TitleH - Gap);
-	const float StripW = W - 2.f * Margin - ButtonW - Gap;
+	ButtonCenters[AutoButton] = FVector2D(Right + AllW + Gap + AutoW / 2.f, TitleZ);
+	ButtonSizes[AutoButton] = FVector2D(AutoW, TitleH - Gap);
+	const float StopY = Right + StopW / 2.f;
+	const float ClearY = Right + StopW + Gap + ClearW / 2.f;
+	const float StripLeft = W / 2.f - Margin;
+	const float StripW = StripLeft - (ClearY + ClearW / 2.f + Gap);
 	for (int32 Index = 0; Index < NumStrips; ++Index)
 	{
 		const float Z = H / 2.f - Margin - TitleH - RowH * (Index + 0.5f);
-		StripFaces[Index]->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(0.1f, W / 2.f - Margin - StripW / 2.f, Z),
+		StripFaces[Index]->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(0.1f, StripLeft - StripW / 2.f, Z),
 			FVector(0.002f, StripW / 100.f, (RowH - Gap) / 100.f)));
-		StripTexts[Index]->SetRelativeLocation(FVector(0.35f, W / 2.f - Margin - 0.8f, Z));
+		StripTexts[Index]->SetRelativeLocation(FVector(0.35f, StripLeft - 0.8f, Z));
 		StripTexts[Index]->SetWorldSize(RowH * 0.42f);
-		ButtonCenters[Index] = FVector2D(-W / 2.f + Margin + ButtonW / 2.f, Z);
-		ButtonSizes[Index] = FVector2D(ButtonW, RowH - Gap);
+		ButtonCenters[Index] = FVector2D(StopY, Z);
+		ButtonSizes[Index] = FVector2D(StopW, RowH - Gap);
+		ButtonCenters[FirstClearButton + Index] = FVector2D(ClearY, Z);
+		ButtonSizes[FirstClearButton + Index] = FVector2D(ClearW, RowH - Gap);
 	}
-	for (int32 Index = 0; Index <= NumStrips; ++Index)
+	for (int32 Index = 0; Index < NumButtons; ++Index)
 	{
-		const bool bPushed = Index == Flash;
-		const float FrontX = bPushed ? ButtonDepth * 0.35f : ButtonDepth;
+		const float FrontX = Index == Flash ? ButtonDepth * 0.35f : ButtonDepth;
 		ButtonFaces[Index]->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(FrontX / 2.f, ButtonCenters[Index].X, ButtonCenters[Index].Y),
 			FVector(FrontX / 100.f, ButtonSizes[Index].X / 100.f, ButtonSizes[Index].Y / 100.f)));
 		ButtonTexts[Index]->SetRelativeLocation(FVector(FrontX + 0.05f, ButtonCenters[Index].X, ButtonCenters[Index].Y));
-		ButtonTexts[Index]->SetWorldSize(FMath::Min(ButtonSizes[Index].Y * 0.5f, ButtonSizes[Index].X / 6.f));
+		ButtonTexts[Index]->SetWorldSize(FMath::Min(ButtonSizes[Index].Y * 0.5f, ButtonSizes[Index].X / 7.f));
 	}
+}
+
+void ATowerStripPanel::GetStandSpot(FVector& OutFloor, FRotator& OutView) const
+{
+	// Toward the player, along the floor: the face's normal (as ATC.LookAt Strips; the screen's "up" is no help, on the
+	// tilted desk screen it does not point away from the player)
+	const FVector Toward = GetActorForwardVector().GetSafeNormal2D();
+	const FVector Middle = GetActorLocation();
+	OutFloor = FVector(Middle.X + Toward.X * StandBackCm, Middle.Y + Toward.Y * StandBackCm, Middle.Z - FloorBelowCm);
+	OutView = FRotator(-20.0, (-Toward).Rotation().Yaw, 0.0);
 }
 
 void ATowerStripPanel::BeginPlay()
@@ -202,8 +265,8 @@ void ATowerStripPanel::BeginPlay()
 	// Lit like a screen: the monitor material with a picture of one colour
 	if (UMaterialInterface* Screen = LoadObject<UMaterialInterface>(nullptr, TEXT("/ATCSim/Materials/M_Monitor.M_Monitor"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
-		UMaterialInstanceDynamic* Back = Panel->CreateDynamicMaterialInstance(0, Screen);
-		Back->SetTextureParameterValue(TEXT("Feed"), ColorTexture(PanelColor));
+		PanelMaterial = Panel->CreateDynamicMaterialInstance(0, Screen);
+		SetColor(PanelMaterial, PanelColor, 1.f);
 		for (UStaticMeshComponent* Face : StripFaces)
 		{
 			StripMaterials.Add(Face->CreateDynamicMaterialInstance(0, Screen));
@@ -240,30 +303,34 @@ void ATowerStripPanel::Tick(float DeltaSeconds)
 
 void ATowerStripPanel::RefreshStrips()
 {
-	TArray<AATCAircraft*> Moving = StripAircraft(GetWorld());
+	TArray<AATCAircraft*> Candidates = StripAircraft(GetWorld());
 	Shown.SetNum(NumStrips);
-	// Who has a strip keeps it, as long as it moves or is held
+	// Who has a strip keeps it, as long as it is still one the tower works
 	for (TWeakObjectPtr<AATCAircraft>& Slot : Shown)
 	{
-		if (!Slot.IsValid() || !Moving.Contains(Slot.Get()))
+		if (!Slot.IsValid() || !Candidates.Contains(Slot.Get()))
 		{
 			Slot.Reset();
 		}
 	}
-	// The others in the free strips, the held ones first
-	Moving.StableSort([](const AATCAircraft& A, const AATCAircraft& B) { return A.IsTowerHeld() && !B.IsTowerHeld(); });
-	for (AATCAircraft* Aircraft : Moving)
+	// The others in the free strips: a clearance to give first, then held; one with a clearance to give may take the strip
+	// of one that only moves
+	Candidates.StableSort([](const AATCAircraft& A, const AATCAircraft& B) { return Rank(&A) < Rank(&B); });
+	for (AATCAircraft* Aircraft : Candidates)
 	{
 		if (Shown.Contains(Aircraft))
 		{
 			continue;
 		}
-		const int32 Free = Shown.IndexOfByPredicate([](const TWeakObjectPtr<AATCAircraft>& Slot) { return !Slot.IsValid(); });
-		if (Free == INDEX_NONE)
+		int32 Slot = Shown.IndexOfByPredicate([](const TWeakObjectPtr<AATCAircraft>& Strip) { return !Strip.IsValid(); });
+		if (Slot == INDEX_NONE && Rank(Aircraft) == 0)
 		{
-			break;
+			Slot = Shown.IndexOfByPredicate([](const TWeakObjectPtr<AATCAircraft>& Strip) { return Strip.IsValid() && Rank(Strip.Get()) == 2; });
 		}
-		Shown[Free] = Aircraft;
+		if (Slot != INDEX_NONE)
+		{
+			Shown[Slot] = Aircraft;
+		}
 	}
 	UpdateLook();
 }
@@ -273,32 +340,58 @@ AATCAircraft* ATowerStripPanel::GetStripAircraft(int32 Index) const
 	return Shown.IsValidIndex(Index) ? Shown[Index].Get() : nullptr;
 }
 
+FString ATowerStripPanel::GetClearLabel(int32 Index) const
+{
+	return ATrafficDirector::ClearanceLabel(ATrafficDirector::PendingClearance(GetStripAircraft(Index)));
+}
+
+ATrafficDirector* ATowerStripPanel::FindDirector(UWorld* World)
+{
+	if (World)
+	{
+		for (TActorIterator<ATrafficDirector> It(World); It; ++It)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
 void ATowerStripPanel::UpdateLook()
 {
+	if (StripTexts.Num() != NumStrips || ButtonTexts.Num() != NumButtons)
+	{
+		return;
+	}
 	auto Brightness = [this](int32 Button) { return Button == Flash ? 2.5f : Button == Hovered ? 1.6f : 1.f; };
+	auto Paint = [this, &Brightness](int32 Button, const FString& Label, const FColor& Color)
+	{
+		ButtonTexts[Button]->SetText(FText::FromString(Label));
+		SetColor(ButtonMaterials.IsValidIndex(Button) ? ButtonMaterials[Button].Get() : nullptr, Label.IsEmpty() ? EmptyColor : Color,
+			Label.IsEmpty() ? 1.f : Brightness(Button));
+	};
 	for (int32 Index = 0; Index < NumStrips; ++Index)
 	{
 		const AATCAircraft* Aircraft = GetStripAircraft(Index);
 		if (!Aircraft)
 		{
 			StripTexts[Index]->SetText(FText::GetEmpty());
-			ButtonTexts[Index]->SetText(FText::GetEmpty());
-			SetColor(Index, false, EmptyColor, 1.f);
-			SetColor(Index, true, EmptyColor, 1.f);
+			SetColor(StripMaterials.IsValidIndex(Index) ? StripMaterials[Index].Get() : nullptr, EmptyColor, 1.f);
+			Paint(Index, FString(), EmptyColor);
+			Paint(FirstClearButton + Index, FString(), EmptyColor);
 			continue;
 		}
 		const bool bHeld = Aircraft->IsTowerHeld();
-		const FString FromToText = FromTo(Aircraft);
+		const FGameplayTag Route = RouteOf(Aircraft);
 		const FString Type = Aircraft->AircraftType ? Aircraft->AircraftType->ICAOType.ToString() : FString();
-		const FString State = bHeld ? TEXT("HOLD") : InPushback(Aircraft) ? TEXT("PUSH")
-			: FString::Printf(TEXT("%d kt"), FMath::RoundToInt(Aircraft->Movement->Speed / ATCUnits::KnotsToCms));
-		StripTexts[Index]->SetText(FText::FromString(FString::Printf(TEXT("%s  %s   %s   %s"), *Aircraft->Identity->Callsign.ToString(), *Type, *FromToText, *State)));
+		StripTexts[Index]->SetText(FText::FromString(FString::Printf(TEXT("%s  %s   %s   %s"), *Aircraft->Identity->Callsign.ToString(), *Type,
+			*FromTo(Route), *StateOf(Aircraft))));
 		StripTexts[Index]->SetTextRenderColor(bHeld ? HeldTextColor : TextColor);
-		const ATaxiRoute* Planned = Aircraft->TaxiController->PlannedRoute;
-		const bool bArrival = !InPushback(Aircraft) && Planned && Planned->RouteTag.ToString().Contains(TEXT(".Arr"));
-		SetColor(Index, false, bArrival ? ArrivalColor : DepartureColor, 1.f);
-		ButtonTexts[Index]->SetText(FText::FromString(bHeld ? TEXT("GO") : TEXT("STOP")));
-		SetColor(Index, true, bHeld ? GoColor : StopColor, Brightness(Index));
+		const bool bArrival = Aircraft->IsLanding() || Route.ToString().Contains(TEXT(".Arr"));
+		SetColor(StripMaterials.IsValidIndex(Index) ? StripMaterials[Index].Get() : nullptr, bArrival ? ArrivalColor : DepartureColor, 1.f);
+		const bool bCanStop = bHeld || Aircraft->CanBeHeldFromTower();
+		Paint(Index, bCanStop ? (bHeld ? TEXT("GO") : TEXT("STOP")) : FString(), bHeld ? GoColor : StopColor);
+		Paint(FirstClearButton + Index, GetClearLabel(Index), ClearColor);
 	}
 	// ALL STOP: stops when one moves, else lets the held ones go
 	bool bAnyHeld = false;
@@ -307,14 +400,15 @@ void ATowerStripPanel::UpdateLook()
 		bAnyHeld |= Aircraft->IsTowerHeld();
 	}
 	const bool bStopAll = AnyMovingNotHeld(GetWorld()) || !bAnyHeld;
-	ButtonTexts[AllButton]->SetText(FText::FromString(bStopAll ? TEXT("ALLES STOP") : TEXT("ALLES GO")));
-	SetColor(AllButton, true, bStopAll ? StopColor : GoColor, Brightness(AllButton));
+	Paint(AllButton, bStopAll ? TEXT("ALLES STOP") : TEXT("ALLES GO"), bStopAll ? StopColor : GoColor);
+	const ATrafficDirector* Director = FindDirector(GetWorld());
+	Paint(AutoButton, !Director ? FString() : Director->bAutoClearances ? TEXT("AUTO AAN") : TEXT("AUTO UIT"),
+		Director && Director->bAutoClearances ? GoColor : AutoOffColor);
 }
 
-void ATowerStripPanel::SetColor(int32 Slot, bool bButton, const FColor& Color, float Brightness)
+void ATowerStripPanel::SetColor(UMaterialInstanceDynamic* Material, const FColor& Color, float Brightness)
 {
-	const TArray<TObjectPtr<UMaterialInstanceDynamic>>& Materials = bButton ? ButtonMaterials : StripMaterials;
-	if (UMaterialInstanceDynamic* Material = Materials.IsValidIndex(Slot) ? Materials[Slot].Get() : nullptr)
+	if (Material)
 	{
 		Material->SetTextureParameterValue(TEXT("Feed"), ColorTexture(Color));
 		Material->SetScalarParameterValue(TEXT("Brightness"), Brightness);
@@ -347,8 +441,8 @@ int32 ATowerStripPanel::ButtonAtPoint(const FVector& Point) const
 	const FVector Local = GetActorTransform().InverseTransformPosition(Point);
 	for (int32 Index = 0; Index < ButtonCenters.Num(); ++Index)
 	{
-		if (Local.X <= ButtonFrontX + PressDistanceCm && Local.X >= -8.f && FMath::Abs(Local.Y - ButtonCenters[Index].X) <= ButtonSizes[Index].X / 2.f + 0.3f
-			&& FMath::Abs(Local.Z - ButtonCenters[Index].Y) <= ButtonSizes[Index].Y / 2.f + 0.3f)
+		if (Local.X <= ButtonFrontX + PressDistanceCm && Local.X >= -8.f && FMath::Abs(Local.Y - ButtonCenters[Index].X) <= ButtonSizes[Index].X / 2.f + 0.25f
+			&& FMath::Abs(Local.Z - ButtonCenters[Index].Y) <= ButtonSizes[Index].Y / 2.f + 0.25f)
 		{
 			return Index;
 		}
@@ -364,12 +458,27 @@ FVector ATowerStripPanel::GetButtonLocation(int32 Index) const
 
 bool ATowerStripPanel::PressButton(int32 Index)
 {
+	UWorld* World = GetWorld();
 	bool bDone = false;
-	if (Index == AllButton)
+	if (Index == AutoButton)
 	{
-		bDone = HoldAll(GetWorld(), AnyMovingNotHeld(GetWorld())) > 0;
+		if (ATrafficDirector* Director = FindDirector(World))
+		{
+			Director->SetAutoClearances(!Director->bAutoClearances);
+			bDone = true;
+		}
 	}
-	else if (AATCAircraft* Aircraft = GetStripAircraft(Index))
+	else if (Index == AllButton)
+	{
+		bDone = HoldAll(World, AnyMovingNotHeld(World)) > 0;
+	}
+	else if (Index >= FirstClearButton && Index < AllButton)
+	{
+		AATCAircraft* Aircraft = GetStripAircraft(Index - FirstClearButton);
+		ATrafficDirector* Director = FindDirector(World);
+		bDone = Aircraft && Director && Director->GiveClearance(Aircraft);
+	}
+	else if (AATCAircraft* Aircraft = GetStripAircraft(Index); Aircraft && (Aircraft->IsTowerHeld() || Aircraft->CanBeHeldFromTower()))
 	{
 		ToggleHold(Aircraft);
 		bDone = true;
@@ -384,6 +493,27 @@ bool ATowerStripPanel::PressButton(int32 Index)
 	return bDone;
 }
 
+bool ATowerStripPanel::FindFingertip(const UMotionControllerComponent* Controller, int32 Hand, FVector& OutBase, FVector& OutTip) const
+{
+	// The VR hand on the controller (VRPawn: HandLeft / HandRight, MannyXR): the index finger's last two bones
+	const FName Last = Hand == 0 ? TEXT("index_03_l") : TEXT("index_03_r");
+	const FName Middle = Hand == 0 ? TEXT("index_02_l") : TEXT("index_02_r");
+	for (const USceneComponent* Child : Controller->GetAttachChildren())
+	{
+		const USkeletalMeshComponent* Mesh = Cast<USkeletalMeshComponent>(Child);
+		if (Mesh && Mesh->IsVisible() && Mesh->GetBoneIndex(Last) != INDEX_NONE && Mesh->GetBoneIndex(Middle) != INDEX_NONE)
+		{
+			OutBase = Mesh->GetBoneLocation(Middle);
+			const FVector Joint = Mesh->GetBoneLocation(Last);
+			OutTip = Joint + (Joint - OutBase).GetSafeNormal() * FingertipCm;
+			return true;
+		}
+	}
+	OutBase = Controller->GetComponentLocation();
+	OutTip = OutBase + Controller->GetForwardVector() * FingerReachCm;
+	return false;
+}
+
 void ATowerStripPanel::TickTouch(float DeltaSeconds)
 {
 	const APlayerController* Controller = GetWorld()->GetFirstPlayerController();
@@ -391,7 +521,7 @@ void ATowerStripPanel::TickTouch(float DeltaSeconds)
 	int32 NewHovered = INDEX_NONE;
 	for (int32 Hand = 0; Hand < 2; ++Hand)
 	{
-		// The grip of that hand (where the hand is) when the pawn has one, else its aim
+		// The grip of that hand (the hand mesh hangs on it) when the pawn has one, else its aim
 		const UMotionControllerComponent* Best = nullptr;
 		if (Pawn)
 		{
@@ -408,11 +538,12 @@ void ATowerStripPanel::TickTouch(float DeltaSeconds)
 		int32 Button = INDEX_NONE;
 		if (Best)
 		{
-			const FVector Start = Best->GetComponentLocation();
-			const FVector Tip = Start + Best->GetForwardVector() * FingerReachCm;
-			for (const float Along : { 1.f, 0.66f, 0.33f, 0.f })
+			FVector Base, Tip;
+			FindFingertip(Best, Hand, Base, Tip);
+			// The fingertip first, then along the finger: a finger pushed through a button still counts
+			for (const float Along : { 1.f, 0.5f, 0.f })
 			{
-				Button = ButtonAtPoint(FMath::Lerp(Start, Tip, Along));
+				Button = ButtonAtPoint(FMath::Lerp(Base, Tip, Along));
 				if (Button != INDEX_NONE)
 				{
 					break;

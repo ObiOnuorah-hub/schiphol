@@ -251,6 +251,16 @@ bool UTaxiControllerComponent::StartTaxiVia(const TArray<ATaxiRoute*>& InLegs)
 	return bStarted;
 }
 
+FString UTaxiControllerComponent::GetWaitingStopName() const
+{
+	if (State != ETaxiState::Holding || !bWaitingForClearance || !Route)
+	{
+		return FString();
+	}
+	const TArray<FTaxiStop>& Stops = Route->GetAllStops();
+	return Stops.IsValidIndex(NextStopIndex) ? Stops[NextStopIndex].Name.ToString() : FString();
+}
+
 bool UTaxiControllerComponent::HoldPosition()
 {
 	if (State != ETaxiState::Taxiing && State != ETaxiState::Braking)

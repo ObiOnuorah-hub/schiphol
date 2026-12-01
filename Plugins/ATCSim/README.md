@@ -45,7 +45,8 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Wind 040 15` | Wind uit 040° met 15 kt (ook zonder weerscenario). Het verkeer wisselt van banen als het moet, zie *Banen per windrichting* |
 | `ATC.Time 21:30` | Simulatietijd in UTC (optioneel datum: `ATC.Time 06:00 2026-12-21`) |
 | `ATC.TimeScale 60` | Klok 60x sneller (alleen de zon, niet het verkeer) |
-| `ATC.Strip KLM1023` | Stop dat vliegtuig vanuit de toren (of laat het weer gaan), net als een tik op zijn strip. `ATC.Strip all` = ALLES STOP, `ATC.Strip 2` = knop van strip 2, `ATC.Strip list` = wie er op de strips staat |
+| `ATC.Strip KLM1023` | Stop dat vliegtuig vanuit de toren (of laat het weer gaan), net als een tik op zijn strip. `ATC.Strip all` = ALLES STOP, `ATC.Strip auto 0` = AUTO uit, `ATC.Strip 2` = STOP van strip 2, `ATC.Strip list` = wie er op de strips staat en waar hij op wacht |
+| `ATC.Clear KLM1023` | Geef de klaring waar hij op wacht (PUSH, TAXI, CROSS, LINE UP, TAKE OFF, LAND), net als de knop op zijn strip. `ATC.Clear all` = alle wachtende klaringen |
 | `ATC.Cmd KLM1023 Hold` | Opdracht: `Pushback`, `Taxi`, `Hold` of `Continue` (+ optioneel tag) |
 | `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
@@ -75,6 +76,7 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.CreateExampleContent` | Alle voorbeeld-assets en de showcase-map opnieuw (gooi eerst `Map_Showcase_ATC.umap` weg) |
 | `ATC.SetupEHAM` | In de open EHAM-map: 26 gates met pushback-, vertrek- en aankomstroute over de gele lijnen, scenario's, en daarna `ATC.SetupEHAMTraffic`. Maakt eerst één keer een kopie in `Saved/Backup_before_ATCSetup` |
 | `ATC.SetupTowerPanels [list]` | Radiolog en strip-paneel op de console in de toren die naar baan 27 kijkt (vrije schermen van het torenmodel). Slaat de map op, kopie eerst in `Saved/Backup_before_TowerPanels` |
+| `ATC.PlaceHotel747 [list]` | De 747 in de tuin van het Corendon Village Hotel (Badhoevedorp) in Corendon-kleuren, op de plek van de echte uit de luchtfoto. Het NCA-model daar wordt verborgen. Nog een keer = opnieuw. Slaat de map op, kopie eerst in `Saved/Backup_before_Corendon` |
 | `ATC.SetupEHAMTraffic` | Alleen het verkeer: spawnpunten, traffic mix, traffic director, GMI-camera's op de torenschermen, radiolog, scenario's `EHAM_Dag`, `EHAM_DagZelf`, `EHAM_Verkeer`. Let op: dit bouwt ook de traffic director opnieuw (daarna `ATC.AddParkedGates`) |
 | `ATC.SetupGMI` | Alleen de GMI-camera's van Schiphol opnieuw, op de schermen van het torenmodel in Toren Centrum. Andere schermen: `ATC.SetupGMI SketchUp_Model13/TWR_Rechts_Mat SketchUp_Model15/CCIS_Mat ...` (in camera-volgorde). Kopie van de map in `Saved/Backup_before_GMI` |
 | `ATC.TowerScreens Tower.EHAM.Centrum 12` | Alle schermen van het torenmodel binnen 12 m van het oog, met naam (`actor/materiaal`), maat, richting en afstand |
@@ -402,26 +404,57 @@ Er is maar één Windows-stem op deze pc (Zira). Met meer stemmen (Windows Inste
   1% traagste 12,2 ms (eerst 27 haperingen > 25 ms in 2 min, nu 0). Het vloeiendst: Standalone Game of de package.
 - **Hardware.** Voor 1440p op 60 Hz is deze pc genoeg. Het project en de engine staan op een harde schijf (D:, 5900 rpm); dat merk je bij laden
   en het eerste keer zien van textures, niet tijdens het spelen. VR op 90 Hz haalt de 1080 Ti niet (zie VR).
-- **Niet gedaan:** een volledige package/cook-run (het project is 52 GB, eerste shadercompilatie duurt erg lang) en een Shipping-build.
-  In Shipping werkt de console niet: instructeursbediening moet dan via UI of Blueprint.
+- **Losse versie (package, 30-11-2026).** Development, Win64, in `D:/ATCSim_Package/Windows` (2,4 GB): start met `Import_testing_obi.exe`.
+  Met SteamVR aan start hij meteen in VR (`bStartInVR`); `-nohmd` = op het scherm. De console (`~`) werkt, dus alle `ATC.*`-commando's ook.
+  Gebouwd met `RunUAT BuildCookRun -platform=Win64 -clientconfig=Development -build -cook -stage -pak -iostore -archive
+  -archivedirectory=D:/ATCSim_Package` (1 u 17 min, 5954 packages). Daarvoor moest er nog een include in `AirportTools.cpp`
+  (stond alleen in een editor-blok) en worden `/Game/Airports`, `/Game/VRTemplate` en `/Game/Characters/MannequinsXR` altijd gecookt.
+  Getest: EHAM laadt in 1,5 s, verkeer, strips en radiolog werken, 0 overlaps. Bij het starten staan ~174 "Failed to create pipeline state"
+  meldingen in de log (PSO-precache vóór de map); het beeld klopt en hij crasht niet.
+- **Niet gedaan:** een Shipping-build. Daarin werkt de console niet: instructeursbediening moet dan via UI of Blueprint.
 
 ## Strip-paneel in de toren
-Stop een vliegtuig met je hand (30-11-2026). Op het bureau van de console die naar baan 27 kijkt ligt het strip-scherm
-(`ATowerStripPanel`), met de radiolog erboven:
+Op het bureau van de console die naar baan 27 kijkt ligt het strip-scherm (`ATowerStripPanel`), met de radiolog erboven
+(30-11-2026). Daarmee bestuurt de trainee het verkeer met de hand.
 
-- Elk vliegtuig dat op de grond rijdt (pushback of taxiën) krijgt een strip: callsign, type, van > naar, snelheid.
-  Blauw = vertrek, oranje = aankomst.
-- **STOP** aanraken met je VR-controller: Ground zegt "KLM 1234, hold position". Hij remt meteen (twee keer zo hard als normaal) en
-  blijft staan, ook als er een klaring komt. De knop wordt groen: **GO** laat hem weer rijden ("continue taxi").
+**Strips.** Elk vliegtuig waar de toren mee werkt krijgt een strip: in de nadering, aan de gate met een pushback-vraag, in de pushback,
+taxiënd en op de baan. Op de strip staan callsign, type, van > naar en de toestand (km tot de landing, AT GATE, PUSH, kt, LINED UP,
+HOLD). Blauw = vertrek, oranje = aankomst. Er zijn 8 strips. Een strip blijft op zijn plek, zodat er niets onder je vinger verschuift;
+wie op een klaring wacht gaat voor.
+
+**Knoppen per strip:**
+- **Klaring** (blauwgroen): de klaring waar hij op wacht. Aanraken = de controller geeft hem, met het radiogesprek erbij:
+
+  | Knop | Wanneer | Radio |
+  |---|---|---|
+  | PUSH | aan de gate, pushback gevraagd | "push back approved, face east" |
+  | TAXI | klaar met de pushback | "taxi to holding point, runway 36L" |
+  | CROSS | voor een baan die hij oversteekt | "cross runway 18C" |
+  | LINE UP | bij het holding point | "runway 36L, line up and wait" |
+  | TAKE OFF | opgesteld op de baan | "wind ..., runway 36L, cleared for takeoff" |
+  | LAND | in de nadering | "wind ..., runway 06, cleared to land" |
+
+- **STOP** (rood) zolang hij op de grond rijdt: "hold position", hij remt meteen en blijft staan, ook als er een klaring komt.
+  **GO** (groen) laat hem weer rijden.
+
+**Bovenaan:**
+- **AUTO AAN / UIT.** Aan: een gesimuleerde collega geeft alle klaringen (zoals altijd); jij kunt eerder drukken.
+  Uit: alles wacht op jou. Nieuwe vertrekkers wachten op PUSH, TAXI, LINE UP en TAKE OFF. Een landing zonder LAND maakt op 1 km voor
+  de landing een doorstart ("no landing clearance"). Zet je AUTO weer aan, dan krijgt alles wat wacht zijn klaring.
 - **ALLES STOP** stopt iedereen die rijdt ("All stations, hold position"). Nog een keer = iedereen weer rijden.
-- Echt aanraken: de punt van de controller (8 cm voor de grip) moet tot 1,5 cm bij de knop komen. Je voelt een tik in de controller.
-  Blijven drukken of naar de volgende knop schuiven doet niets; eerst loslaten.
-- Een strip blijft op zijn plek zolang zijn vliegtuig rijdt of stilstaat; een nieuwe komt op de eerste lege strip. 6 strips.
-- Landen en opstijgen kun je niet stoppen.
-- Op de pc: `ATC.Strip <callsign>` en `ATC.LookAt Strips`. De console staat ongeveer 3 m achter de standaardplek, achter de pilaar.
+
+**Drukken met je vinger.** Je drukt met de top van je wijsvinger: de VR-hand (MannyXR) heeft een vingerbot, en de top ligt 2 cm voorbij
+het laatste kootje. Met de Valve Index haal je je vinger van de trekker, dan wijst de hand. De vingertop moet tot 1,5 cm bij de knop komen;
+binnen 6 cm licht de knop op en bij het drukken voel je een tik. Blijven drukken of naar de volgende knop schuiven doet niets, eerst
+loslaten. Zonder hand-model telt de punt van de controller (8 cm voor de grip).
+
+**Op de pc:** `ATC.Clear <callsign>` (of `all`), `ATC.Strip <callsign>` (STOP/GO), `ATC.Strip auto 0`, `ATC.LookAt Strips`.
+De console staat ongeveer 3 m achter de standaardplek, achter de pilaar. **In VR begin je er meteen** (01-12-2026): Play zet je
+55 cm voor het strip-scherm, met je gezicht naar de console en baan 27 (`atc.StartAtStrips`: 0 = nooit, 1 = in VR, standaard, 2 = altijd).
+`ATC.Tower` brengt je terug naar de standaardplek.
 
 ## Tests
-Session Frontend > Automation > `ATCSim` (34 tests), of zonder editor:
+Session Frontend > Automation > `ATCSim` (35 tests), of zonder editor:
 `UnrealEditor-Cmd.exe Import_testing_obi.uproject -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty" -nullrhi -FORCELOGFLUSH`
 (`-TestExit` stopt het proces hard; zonder `-FORCELOGFLUSH` mist het eind van de log soms, en lijkt het alsof er tests ontbreken.)
 
@@ -440,7 +473,8 @@ Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de 
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
 `SchipholOperations` (zogturbulentie, pieren, piloten), `Lights`, `GroundVehicles` en `RunwayCombination` (welke banen bij welke wind, en dat de
 banen blijven tot de rugwind te groot wordt). `StripPanel` (in `ATCSimTests.cpp`): een vinger op STOP stopt het vliegtuig binnen 60 m, een
-klaring laat het niet gaan, GO wel, ALLES STOP stopt beide.
+klaring laat het niet gaan, GO wel, ALLES STOP stopt beide. `Clearances`: zonder AUTO wacht een vertrekker op LINE UP en TAKE OFF,
+een landing zonder LAND maakt een doorstart; met AUTO krijgt hij LAND op 4 km en landt hij.
 
 ## Weer: hoeveelheid neerslag
 `PrecipitationRate` (0..1) gaat via `MPC_Environment.PrecipitationRate` naar de materialen `M_RainStreak` en `M_SnowFlake`:
@@ -468,6 +502,12 @@ Het effect zelf draait altijd op 3000 deeltjes, dus de kosten zijn bij lichte en
 ## Vliegtuigmodellen
 Elk model wordt apart op lengte en spanwijdte geschaald (787-9: 62,8 × 60,1 m). A320, 777-300ER en A350-900 gebruiken de modellen uit
 `Content/staticmeshplane`; de neus wordt automatisch gevonden (de staart is het hoogste punt). De 737-800 heeft nog geen model (blokken).
+
+**Corendon-747 bij het hotel** (01-12-2026). In de map stond een NCA-747 alleen, 2,8 km van het platform: bij het Corendon Village Hotel
+in Badhoevedorp, waar echt een 747 in de tuin staat (PH-BFB). `ATC.PlaceHotel747` zet daar onze 747-romp met de Corendon-beschildering
+(`MI_b744_CND`, rode motoren `MI_b744_CND_Motor`; de beschildering staat in `Art/KLM_liveries/airlines.js`) en verbergt het NCA-model.
+De plek en richting komen van de luchtfoto van de map, waarop de echte 747 te zien is (het NCA-model stond 6 graden en 4 m ernaast).
+Het is geen verkeer: Corendon vliegt geen 747.
 
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).

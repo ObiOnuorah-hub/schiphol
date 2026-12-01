@@ -23,3 +23,5 @@ ATCSIMCORE_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_ATC_Event_Traffic_Removed);
 ATCSIMCORE_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_ATC_Event_Traffic_Takeoff);
 ATCSIMCORE_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_ATC_Event_Traffic_Landed);
 ATCSIMCORE_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_ATC_Event_Traffic_GateAssigned);
+/** A clearance was given (Detail: Pushback, Taxi, Takeoff, Land): the controller says it on the radio. */
+ATCSIMCORE_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_ATC_Event_Clearance);

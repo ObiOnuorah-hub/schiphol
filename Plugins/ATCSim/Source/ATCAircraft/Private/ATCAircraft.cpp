@@ -379,7 +379,12 @@ void AATCAircraft::HandleSpeedZone(float MaxSpeedKt)
 void AATCAircraft::HandleRouteFinished()
 {
 	Report(TAG_ATC_Event_Taxi_Arrived, TaxiController->Route ? TaxiController->Route->RouteTag.ToString() : FString());
-	if (Identity->bRemoveAtRouteEnd)
+	if (Identity->bRemoveAtRouteEnd && Identity->bWaitForTakeoffClearance)
+	{
+		// Line up and wait: it stands on the runway until the trainee clears it for takeoff
+		bLinedUpWaiting = true;
+	}
+	else if (Identity->bRemoveAtRouteEnd)
 	{
 		// Lined up: wait for the gap, then go; one crew is ready sooner than another, a heavy one takes a little longer
 		const bool bHeavy = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy;
@@ -390,6 +395,42 @@ void AATCAircraft::HandleRouteFinished()
 	{
 		LeaveTaxiNetwork();   // parked on its stand, clear of the taxiways
 	}
+}
+
+bool AATCAircraft::ClearForTakeoff()
+{
+	if (!bLinedUpWaiting)
+	{
+		return false;
+	}
+	bLinedUpWaiting = false;
+	Report(TAG_ATC_Event_Clearance, TEXT("Takeoff"));
+	// The crew reads it back and sets takeoff power
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, this, &AATCAircraft::StartTakeoff, FMath::Max(4.f * Pilot.LineUp, 1.f));
+	return true;
+}
+
+bool AATCAircraft::ClearToLand()
+{
+	if (!bLanding || bClearedToLand || IsOnRunway())
+	{
+		return false;
+	}
+	bClearedToLand = true;
+	Report(TAG_ATC_Event_Clearance, TEXT("Land"));
+	return true;
+}
+
+bool AATCAircraft::GoAround(const FString& Reason)
+{
+	if (!bLanding || IsOnRunway())
+	{
+		return false;
+	}
+	GoAroundReason = Reason;
+	StartGoAround();
+	return true;
 }
 
 void AATCAircraft::StartTakeoff()
@@ -1162,9 +1203,17 @@ void AATCAircraft::StartGoAround()
 	const AATCAircraft* Ahead = Cast<AATCAircraft>(Blocker);
 	const FString State = Ahead ? FString::Printf(TEXT(", %s, %.0f kt, %.0f m to go"), Ahead->IsLanding() ? TEXT("landing") : Ahead->TaxiController->bPriority
 		? TEXT("taxiing in") : *UEnum::GetValueAsString(Ahead->TaxiController->GetState()), Ahead->Movement->Speed / ATCUnits::KnotsToCms, LandingToGoCm / 100.f) : FString();
-	UE_LOG(LogATC, Display, TEXT("%s goes around: runway exit of %s not free (%s%s)"), *Identity->Callsign.ToString(),
-		LandingRoute.IsValid() ? *LandingRoute->RouteTag.ToString() : TEXT("?"), Blocker && Blocker->Implements<UAircraftInfo>()
-		? *FString::Printf(TEXT("held by %s"), *IAircraftInfo::Execute_GetCallsign(Blocker).ToString()) : TEXT("held"), *State);
+	if (!GoAroundReason.IsEmpty())
+	{
+		UE_LOG(LogATC, Display, TEXT("%s goes around: %s (%s, %.0f m to go)"), *Identity->Callsign.ToString(), *GoAroundReason,
+			LandingRoute.IsValid() ? *LandingRoute->RouteTag.ToString() : TEXT("?"), LandingToGoCm / 100.f);
+	}
+	else
+	{
+		UE_LOG(LogATC, Display, TEXT("%s goes around: runway exit of %s not free (%s%s)"), *Identity->Callsign.ToString(),
+			LandingRoute.IsValid() ? *LandingRoute->RouteTag.ToString() : TEXT("?"), Blocker && Blocker->Implements<UAircraftInfo>()
+			? *FString::Printf(TEXT("held by %s"), *IAircraftInfo::Execute_GetCallsign(Blocker).ToString()) : TEXT("held"), *State);
+	}
 	LeaveTaxiNetwork();
 	bLanding = false;
 	bGoingAround = true;

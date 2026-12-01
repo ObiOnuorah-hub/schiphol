@@ -3,6 +3,7 @@
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/SkyLight.h"
 #include "Components/SkyLightComponent.h"

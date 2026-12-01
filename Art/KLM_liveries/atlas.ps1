@@ -49,6 +49,15 @@ function Draw-Ops($ops) {
 		switch ($o.t) {
 			'fill' { $G.Clear((Get-Color $o.c)) }
 			'poly' { $G.FillPolygon((New-Brush $o.c), (Pts $o.p)) }
+			'grad' {
+				# verloop van c (bij a) naar c2 (bij b); GDI+ herhaalt het verloop, dus de punten een keer verder en daar effen
+				$ax = VX $o.a[0]; $az = VZ $o.a[1]; $dx = (VX $o.b[0]) - $ax; $dz = (VZ $o.b[1]) - $az
+				$br = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.PointF ([single]($ax - $dx)), ([single]($az - $dz))), (New-Object System.Drawing.PointF ([single]($ax + 2 * $dx)), ([single]($az + 2 * $dz))), (Get-Color $o.c), (Get-Color $o.c2)
+				$cb = New-Object System.Drawing.Drawing2D.ColorBlend 4
+				$cb.Colors = [System.Drawing.Color[]]@((Get-Color $o.c), (Get-Color $o.c), (Get-Color $o.c2), (Get-Color $o.c2)); $cb.Positions = [single[]]@(0, (1 / 3), (2 / 3), 1)
+				$br.InterpolationColors = $cb
+				$G.FillPolygon($br, (Pts $o.p))
+			}
 			'line' { $pen = New-Object System.Drawing.Pen (Get-Color $o.c), ([single]($o.w * $SZ)); $pen.LineJoin = 'Round'; $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $G.DrawLines($pen, (Pts $o.p)) }
 			'disc' { $cx = VX $o.x; $cz = VZ $o.z; $G.FillEllipse((New-Brush $o.c), [single]($cx - $o.r * $SX), [single]($cz - $o.r * $SZ), [single](2 * $o.r * $SX), [single](2 * $o.r * $SZ)) }
 			'ring' {

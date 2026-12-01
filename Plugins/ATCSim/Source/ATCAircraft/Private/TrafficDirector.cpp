@@ -405,6 +405,7 @@ void ATrafficDirector::StartTraffic()
 	}
 
 	ScheduleArrival();
+	GetWorldTimerManager().SetTimer(ClearanceTimer, this, &ATrafficDirector::UpdateClearances, 0.5f, true);
 	UE_LOG(LogATC, Display, TEXT("%s: traffic started, %d gates, %d aircraft parked (%d in place of the map's parked models, %d models taken away), %d departures queued, %.0f arrivals an hour, clearances %s"),
 		*GetName(), Gates.Num(), Parked, StandIns, EmptiedGates.Num(), Departing, ArrivalsPerHour, bAutoClearances ? TEXT("automatic") : TEXT("by the trainee"));
 }
@@ -951,6 +952,10 @@ void ATrafficDirector::Depart(FName Callsign)
 	Aircraft->Identity->bRemoveAtRouteEnd = true;
 	Aircraft->Identity->RemoveDelaySeconds = LineUpSeconds;
 	Aircraft->Identity->AssignedTaxiRoute = DepartureRoute;
+	// The trainee gives the clearances: the pushback waits for PUSH, the taxi for TAXI, on the runway it waits for TAKE OFF
+	Aircraft->Identity->bPushbackNeedsApproval = !bAutoClearances;
+	Aircraft->Identity->bAutoTaxiAfterPushback = bAutoClearances;
+	Aircraft->Identity->bWaitForTakeoffClearance = !bAutoClearances;
 	if (!bPathClear || !Traffic->SendCommand(Callsign, TAG_ATC_Cmd_Pushback, Gates[*Gate].PushbackOption))
 	{
 		// Something behind the stand (the pushback path is taken): try again a little later
@@ -1005,9 +1010,9 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(ATC_TryClear);
 	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	const AATCAircraft* Aircraft = Traffic ? Cast<AATCAircraft>(Traffic->FindAircraft(Callsign)) : nullptr;
-	if (!bRunning || !Aircraft || Aircraft->TaxiController->GetState() != ETaxiState::Holding)
+	if (!bRunning || !bAutoClearances || !Aircraft || Aircraft->TaxiController->GetState() != ETaxiState::Holding)
 	{
-		return;   // gone, or the trainee already gave the clearance
+		return;   // gone, the trainee already gave the clearance, or AUTO is off now
 	}
 
 	// "Holding point 36L" uses runway 36L; "Runway crossing 18R/36L" both of its directions. One user at a time
@@ -1046,6 +1051,148 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 		}
 	}
 	Traffic->SendCommand(Callsign, TAG_ATC_Cmd_Continue, FGameplayTag());
+}
+
+EATCClearance ATrafficDirector::PendingClearance(const AATCAircraft* Aircraft)
+{
+	if (!Aircraft || Aircraft->IsTakingOff() || Aircraft->IsGoingAround())
+	{
+		return EATCClearance::None;
+	}
+	if (Aircraft->IsLanding())
+	{
+		return !Aircraft->IsOnRunway() && !Aircraft->IsClearedToLand() ? EATCClearance::Land : EATCClearance::None;
+	}
+	if (Aircraft->IsLinedUpWaiting())
+	{
+		return EATCClearance::Takeoff;
+	}
+	const EPushbackState Push = Aircraft->PushbackController->GetState();
+	if (Push == EPushbackState::Requested)
+	{
+		return EATCClearance::Pushback;
+	}
+	const FString Stop = Aircraft->TaxiController->GetWaitingStopName();
+	if (!Stop.IsEmpty())
+	{
+		// At the holding point: line up and wait, or (it does not wait on the runway) line up and go
+		return !Stop.StartsWith(TEXT("Holding point")) ? EATCClearance::Cross
+			: Aircraft->Identity->bWaitForTakeoffClearance ? EATCClearance::LineUp : EATCClearance::Takeoff;
+	}
+	// Pushed back, not taxiing yet, and it does not go by itself
+	const ETaxiState Taxi = Aircraft->TaxiController->GetState();
+	const ATaxiRoute* Planned = Aircraft->TaxiController->PlannedRoute;
+	const FGameplayTag Assigned = Aircraft->Identity->AssignedTaxiRoute;
+	if (Push == EPushbackState::Completed && !Aircraft->PushbackController->GetRequest().bAutoTaxi && (Taxi == ETaxiState::Idle || Taxi == ETaxiState::Arrived)
+		&& Assigned.IsValid() && (!Planned || Planned->RouteTag != Assigned))
+	{
+		return EATCClearance::Taxi;
+	}
+	return EATCClearance::None;
+}
+
+FString ATrafficDirector::ClearanceLabel(EATCClearance Clearance)
+{
+	switch (Clearance)
+	{
+	case EATCClearance::Pushback: return TEXT("PUSH");
+	case EATCClearance::Taxi: return TEXT("TAXI");
+	case EATCClearance::Cross: return TEXT("CROSS");
+	case EATCClearance::LineUp: return TEXT("LINE UP");
+	case EATCClearance::Takeoff: return TEXT("TAKE OFF");
+	case EATCClearance::Land: return TEXT("LAND");
+	default: return FString();
+	}
+}
+
+bool ATrafficDirector::GiveClearance(AATCAircraft* Aircraft)
+{
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const EATCClearance Clearance = PendingClearance(Aircraft);
+	if (!Traffic || Clearance == EATCClearance::None)
+	{
+		return false;
+	}
+	const FName Callsign = Aircraft->Identity->Callsign;
+	UE_LOG(LogATC, Display, TEXT("%s: clearance %s for %s%s"), *GetName(), *ClearanceLabel(Clearance), *Callsign.ToString(), bAutoClearances ? TEXT(" (AUTO)") : TEXT(""));
+	switch (Clearance)
+	{
+	case EATCClearance::Pushback:
+		// The radio call first, then the tug comes
+		Traffic->BroadcastAircraftEvent(Aircraft, TAG_ATC_Event_Clearance, TEXT("Pushback"));
+		Aircraft->PushbackController->ApprovePushback(true);
+		return true;
+	case EATCClearance::Taxi:
+		Traffic->BroadcastAircraftEvent(Aircraft, TAG_ATC_Event_Clearance, TEXT("Taxi"));
+		return Traffic->SendCommand(Callsign, TAG_ATC_Cmd_Taxi, FGameplayTag());
+	case EATCClearance::Takeoff:
+		if (Aircraft->IsLinedUpWaiting())
+		{
+			return Aircraft->ClearForTakeoff();
+		}
+		return Traffic->SendCommand(Callsign, TAG_ATC_Cmd_Continue, FGameplayTag());
+	case EATCClearance::Cross:
+	case EATCClearance::LineUp:
+		// The radio says it when it moves (cross runway; line up and wait)
+		return Traffic->SendCommand(Callsign, TAG_ATC_Cmd_Continue, FGameplayTag());
+	case EATCClearance::Land:
+		return Aircraft->ClearToLand();
+	default:
+		return false;
+	}
+}
+
+void ATrafficDirector::SetAutoClearances(bool bAuto)
+{
+	bAutoClearances = bAuto;
+	UE_LOG(LogATC, Display, TEXT("%s: clearances %s"), *GetName(), bAuto ? TEXT("automatic (AUTO)") : TEXT("by the trainee"));
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	if (!bAuto || !bRunning || !Traffic)
+	{
+		return;
+	}
+	// What waits at a stop bar now: the colleague clears it when its runway is free, one at a time
+	for (AActor* Actor : Traffic->GetAllAircraft())
+	{
+		const AATCAircraft* Aircraft = Cast<AATCAircraft>(Actor);
+		const FString Stop = Aircraft ? Aircraft->TaxiController->GetWaitingStopName() : FString();
+		if (!Stop.IsEmpty())
+		{
+			TryClear(Aircraft->Identity->Callsign, Stop);
+		}
+	}
+	UpdateClearances();
+}
+
+void ATrafficDirector::UpdateClearances()
+{
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	if (!Traffic)
+	{
+		return;
+	}
+	for (AActor* Actor : Traffic->GetAllAircraft())
+	{
+		AATCAircraft* Aircraft = Cast<AATCAircraft>(Actor);
+		const EATCClearance Pending = PendingClearance(Aircraft);
+		if (Pending == EATCClearance::Land)
+		{
+			const float ToGoM = Aircraft->GetLandingToGoM();
+			if (bAutoClearances && ToGoM < 4000.f)
+			{
+				GiveClearance(Aircraft);
+			}
+			else if (!bAutoClearances && ToGoM < 1000.f)
+			{
+				Aircraft->GoAround(TEXT("no landing clearance"));
+			}
+		}
+		else if (bAutoClearances && (Pending == EATCClearance::Pushback || Pending == EATCClearance::Taxi
+			|| (Pending == EATCClearance::Takeoff && Aircraft->IsLinedUpWaiting())))
+		{
+			GiveClearance(Aircraft);
+		}
+	}
 }
 
 FString ATrafficDirector::Describe() const

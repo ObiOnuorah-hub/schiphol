@@ -299,6 +299,7 @@ bool UTrafficSubsystem::SendCommand(FName Callsign, FGameplayTag Command, FGamep
 		Request.OptionTag = Parameter;
 		Request.TaxiRouteAfter = AssignedRoute;
 		Request.bAutoTaxi = Identity ? Identity->bAutoTaxiAfterPushback : true;
+		Request.bRequiresApproval = Identity && Identity->bPushbackNeedsApproval;
 		bAccepted = IAircraftCommands::Execute_RequestPushback(Target, Request);
 	}
 	else if (Command == TAG_ATC_Cmd_Taxi)

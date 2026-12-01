@@ -1,7 +1,7 @@
 # Zet de rompen (<type>_body.glb) en de beschilderingen (textures/atlas/*.png) in Unreal:
 #   /Game/Aircraft/Fleet/Bodies/SM_Body_<type>  en  /Game/Aircraft/Fleet/Liveries/MI_<type>_<maatschappij>
 # Starten: UnrealEditor-Cmd.exe Import_testing_obi.uproject -EnablePlugins=PythonScriptPlugin -nullrhi -ExecutePythonScript="<dit bestand>"
-# KLM_ONLY=b738,a320 : alleen die types; KLM_SKIP=bodies : alleen de beschilderingen
+# KLM_ONLY=b738,a320 : alleen die types (of één beschildering: b744_CND); KLM_SKIP=bodies : alleen de beschilderingen
 import os
 import unreal
 
@@ -153,12 +153,16 @@ if skip != 'windows':
     json.dump(old, open(note, 'w'), indent=1)
 
 folder = '/Game/Aircraft/Fleet/Liveries'
+# beschilderingen met gekleurde motoren die niet in de atlas zitten (747): een eigen materiaal MI_<naam>_Motor, lineaire kleur
+ENGINE_COLOR = {'b744_CND': (0.76, 0.018, 0.024)}
 for f in sorted(os.listdir(os.path.join(HERE, 'textures', 'atlas'))):
     name = f[:-4]
-    if not f.endswith('.png') or (only and name.split('_')[0] not in only):
+    if not f.endswith('.png') or (only and name not in only and name.split('_')[0] not in only):
         continue
     t = picture(os.path.join(HERE, 'textures', 'atlas', f), folder, 'T_' + name)
     instance(folder, 'MI_' + name, t, None, 0.28)
+    if name in ENGINE_COLOR:
+        instance(folder, 'MI_' + name + '_Motor', None, ENGINE_COLOR[name], 0.3)
     unreal.log('LIVERY %s' % name)
 # de vier losse toestellen: dezelfde textuur-instellingen
 for d in lib.list_assets('/Game/Aircraft/Fleet/KLM', True):
