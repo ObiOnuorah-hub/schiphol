@@ -1,0 +1,197 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "TaxiGraphData.generated.h"
+
+/** What a stretch of the taxi network is. */
+UENUM(BlueprintType)
+enum class ETaxiEdgeKind : uint8
+{
+	Taxiway,
+	/** Taxilane over an apron. */
+	Apron,
+	/** Lead-in line of a stand. */
+	LeadIn,
+	/** Between a runway centreline and the paint of a taxiway: an exit, or an entry when driven the other way. */
+	Exit,
+	Runway,
+	/** A taxiway straight across a runway. */
+	Crossing
+};
+
+/** How a stretch was made. */
+UENUM(BlueprintType)
+enum class ETaxiEdgeShape : uint8
+{
+	/** Along a painted yellow line. */
+	Line,
+	/** A curve where two lines cross or meet without a painted curve (radius at least 20 m). */
+	Turn,
+	/** Straight on, or a smooth curve, over a gap in the paint. */
+	Gap,
+	/** Two lines that touch or run together. */
+	Join,
+	/** An OSM taxiway where there is no paint. */
+	Osm,
+	/** Curve from a runway centreline to the paint of an exit (radius at least 25 m). */
+	Connector,
+	/** Along a runway centreline. */
+	Centreline
+};
+
+/** A node of the taxi network: a junction, the start of a curve, a holding point, a stand, a point on a runway. */
+USTRUCT(BlueprintType)
+struct FTaxiGraphNode
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FVector Location = FVector::ZeroVector;
+
+	/** The edges that start or end here. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	TArray<int32> Edges;
+
+	/** On a painted runway-holding position marking. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	bool bHoldingPoint = false;
+
+	/** On a runway centreline. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	bool bOnRunway = false;
+
+	/** At the end of a runway (its threshold). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	bool bRunwayEnd = false;
+
+	/** The runway of a holding point or a runway node (for example 09/27). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName Runway;
+
+	/** The stand whose lead-in line this is on (Stand.EHAM.<ref>). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName Stand;
+
+	/** One of the map's stands that the traffic uses. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	bool bTrafficGate = false;
+};
+
+/**
+ * A two-way stretch between two nodes. Which way it may be driven and which turn is allowed follows from the direction
+ * at its ends: no sharp kink, no turning back (like on the painted lines).
+ */
+USTRUCT(BlueprintType)
+struct FTaxiGraphEdge
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	int32 A = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	int32 B = INDEX_NONE;
+
+	/** The line from A to B (cm, on the ground). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	TArray<FVector> Points;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	float LengthCm = 0.f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	ETaxiEdgeKind Kind = ETaxiEdgeKind::Taxiway;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	ETaxiEdgeShape Shape = ETaxiEdgeShape::Line;
+
+	/** Name of the taxiway (OSM), for example A or N5. None = not known. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName Taxiway;
+
+	/** Width of the taxiway (OSM, m); 0 = not known. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	float WidthM = 0.f;
+
+	/** Dual taxiways (the other one 40-115 m beside it): keep right. 1 = the way from A to B, -1 = from B to A, 0 = both. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	int32 KeepRight = 0;
+
+	/** The runway of a runway, exit or crossing stretch. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName Runway;
+};
+
+USTRUCT(BlueprintType)
+struct FTaxiGraphRunway
+{
+	GENERATED_BODY()
+
+	/** For example 09/27. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName Ref;
+
+	/** The threshold at A (for example 09) and at B (27). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName EndA;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName EndB;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FVector A = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FVector B = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	float HalfWidthCm = 2250.f;
+};
+
+/**
+ * The taxi network of an airport for routes worked out during play (Docs/Plan_Knooppuntennetwerk.md): nodes and
+ * stretches over the painted yellow lines, the runways with a curve to every exit, holding points and stands. Made by
+ * Tools/Lines/bake.js and the editor command ATC.BakeTaxiGraph.
+ */
+UCLASS(BlueprintType)
+class ATCAIRCRAFT_API UTaxiGraphData : public UDataAsset
+{
+	GENERATED_BODY()
+
+public:
+	/** ICAO code, for example EHAM. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FString Airport;
+
+	/** What is in it, in words. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FString Summary;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	TArray<FTaxiGraphRunway> Runways;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Taxi graph")
+	TArray<FTaxiGraphNode> Nodes;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Taxi graph")
+	TArray<FTaxiGraphEdge> Edges;
+
+	/** The node of a stand (Stand.EHAM.<ref>); INDEX_NONE when it has none. */
+	int32 FindStand(FName Stand) const;
+
+	/** The nearest node (2D); INDEX_NONE when none is within MaxDistanceCm. */
+	int32 NearestNode(const FVector& Location, float MaxDistanceCm = 5000.f) const;
+
+	/** The other end of an edge. */
+	int32 OtherEnd(int32 Edge, int32 Node) const;
+
+	/** Direction of travel (2D, unit) along an edge where it leaves Node. */
+	FVector2D DirectionFrom(int32 Edge, int32 Node) const;
+
+	/** Direction of travel (2D, unit) along an edge where it arrives at Node, coming from its other end. */
+	FVector2D DirectionInto(int32 Edge, int32 Node) const;
+
+	/** The widest wingspan for a taxiway of that width (ICAO 23 m: code E, 65 m); 0 = no limit known. */
+	static float MaxWingspanM(float WidthM);
+};

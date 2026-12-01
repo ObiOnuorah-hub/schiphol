@@ -12,7 +12,7 @@ van elke afrit. Ze liggen dubbel over dezelfde taxibanen.
 de weg uit: 20 knooppunten (oranje). Over die knooppunten maakt het een gladde spline (groen) die in de bochten de gele lijn volgt. Is hij
 bij de baan, dan gaat de spline weg.
 
-(Het plaatje komt van echte kaartdata. Het netwerk rechts is hier uit de bestaande routes gehaald; in stap 1 komt het uit de gele lijnen zelf.)
+(Het plaatje komt van echte kaartdata. Het netwerk rechts is hier uit de bestaande routes gehaald; sinds stap 1 komt het uit de gele lijnen zelf: `Saved/ATC/Lines/taxigraph.png`.)
 
 ## Wat er al is
 
@@ -28,7 +28,7 @@ bij de baan, dan gaat de spline weg.
 | Stap | Wat | Klaar als |
 |---|---|---|
 | 0 | Lopend werk afmaken: snel uitrollen, afrit aan het einde van de baan, KLM 100 jaar | Proefrit van 40 min zonder extra doorstarts. **Klaar** (1-12): 16 landingen, 1 doorstart, 2 keer doorgerold naar het baaneinde, 0 botsingen |
-| 1 | **Netwerk bakken.** In de editor wordt het lijnennetwerk één klein netwerk voor het spel: knooppunten op kruisingen, bochten en stoplijnen, verbindingen als lijnstukken over de gele lijn. Per knooppunt of verbinding: plek, buren, naam van de taxibaan (OSM), breedte en grootste toestel, soort (taxibaan, platform, afrit, holding point, baan, lead-in), eenrichting, welke baan of gate. Opslaan als data-asset (`UTaxiGraphData`), commando `ATC.BakeTaxiGraph` met een plaatje | Netwerk van enkele duizenden knooppunten; plaatje klopt met de gele lijnen |
+| 1 | **Netwerk bakken.** In de editor wordt het lijnennetwerk één klein netwerk voor het spel: knooppunten op kruisingen, bochten en stoplijnen, verbindingen als lijnstukken over de gele lijn. Per knooppunt of verbinding: plek, buren, naam van de taxibaan (OSM), breedte en grootste toestel, soort (taxibaan, platform, afrit, holding point, baan, lead-in), eenrichting, welke baan of gate. Opslaan als data-asset (`UTaxiGraphData`), commando `ATC.BakeTaxiGraph` met een plaatje | Netwerk van enkele duizenden knooppunten; plaatje klopt met de gele lijnen. **Klaar** (1-12): 7347 knooppunten, 11470 verbindingen (263 km), 102 holding points, 183 opstelplaatsen (alle 33 gates), 6 banen met 71 afritbochten; 99,7 % van de vaste routes ligt binnen 2 m van het net. `node Tools/Lines/bake.js png` + `ATC.BakeTaxiGraph` -> `DA_TaxiGraph_EHAM` |
 | 2 | **Routeplanner in het spel.** A* over het gebakken netwerk, met de regels van nu (knik, rechts houden, parkeerplekken, grootte van het toestel, actieve banen). Uitkomst: lijst knooppunten | Voor alle gates dezelfde routes als de vaste, binnen een paar meter |
 | 3 | **Tijdelijke spline.** Uit de knooppunten een gladde spline op de middenlijn (bochten met hun echte straal), gemaakt bij de klaring en weg na afloop. De reserveringen leren nieuwe routes kennen terwijl het spel loopt | Een vliegtuig rijdt van gate naar baan over een spline die er net nog niet was |
 | 4 | **In het verkeer.** Vertrek (gate naar baan) en aankomst (afrit naar gate) via de planner. De vaste routes blijven als reserve (`atc.DynamicRoutes 0/1`) | Proefritten gelijk aan nu: 0 botsingen, 0 deadlocks, niet meer doorstarts |
