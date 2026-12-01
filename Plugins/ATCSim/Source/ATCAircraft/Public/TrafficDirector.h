@@ -47,6 +47,13 @@ struct ATCAIRCRAFT_API FTrafficGate
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
 	FGameplayTag LateExitArrivalRoute;
 
+	/**
+	 * Every gate: the arrival over the last exit, at the end of the runway (made by ATC.AddEndExits). When its own exit and
+	 * the others are taken a landing rolls on to the end instead of going around (user 01-12-2026). Empty = none.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
+	FGameplayTag EndExitArrivalRoute;
+
 	/** From the end of the pushback to the departure runway. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
 	FGameplayTag DepartureRoute;

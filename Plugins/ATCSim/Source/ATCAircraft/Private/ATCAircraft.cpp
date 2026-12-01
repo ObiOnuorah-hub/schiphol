@@ -665,6 +665,8 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	RolloutCm = FMath::Max(RolloutCm - Float, 30000.f);
 	TouchdownSpeedCms = ApproachSpeedCms - 5.f * ATCUnits::KnotsToCms;
 	RolloutEndSpeedCms = FMath::Max(RolloutEndSpeedKt * FMath::Min(Pilot.Exit, 1.05f), 5.f) * ATCUnits::KnotsToCms;
+	// After the first braking a pilot keeps rolling at 50 to 60 kt (wide-bodies a bit slower) and brakes for the exit late
+	RollSpeedCms = FMath::Max((AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy ? 52.f : 58.f) * Pilot.Exit * ATCUnits::KnotsToCms, RolloutEndSpeedCms);
 
 	// How this pilot puts it down (user 23-11-2026: "some butter it and float a little, some land hard like cargo").
 	// Freighters are flown onto the runway, heavy and on the numbers; low-cost and short-haul crews land firm to make the
@@ -874,14 +876,26 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	}
 	else
 	{
-		// The rollout (user 25-11-2026: roll out first, then slow down gradually): drag and spoilers while the nose is still
-		// up, then reversers and brakes, coming in smoothly; every moment just what still brings it to its exit at taxi speed
+		// The rollout (user 25-11-2026: roll out first, then slow down gradually; 01-12-2026: "keep the speed up on the ground
+		// but realistic"): drag and spoilers while the nose is still up, then autobrake and reversers down to the rollout speed
+		// (50 to 60 kt), which it keeps; the last braking (about 1.4 m/s2) starts just in time to make its exit at exit speed.
+		// One that is slow already with far still to go (it rolled on to a later exit or to the end) speeds up to about 30 kt
 		const float Left = FMath::Max(RolloutCm + LandingToGoCm, 500.f);
-		const float Needed = FMath::Clamp((FMath::Square(LandingSpeedCms) - FMath::Square(RolloutEndSpeedCms)) / (2.f * Left), 0.f, 380.f);
-		const float First = PitchDeg > 0.6f ? FMath::Max(FMath::Min(Needed, 70.f), 0.6f * Needed) : Needed;
+		const float ExitNeed = FMath::Max((FMath::Square(LandingSpeedCms) - FMath::Square(RolloutEndSpeedCms)) / (2.f * Left), 0.f);
 		const bool bHeavy = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy;
-		BrakeCms2 = FMath::FInterpConstantTo(BrakeCms2, First, DeltaSeconds, (bHeavy ? 60.f : 90.f) + 0.5f * FMath::Max(Needed - 200.f, 0.f));
-		LandingSpeedCms = FMath::Max(LandingSpeedCms - BrakeCms2 * DeltaSeconds, RolloutEndSpeedCms);
+		const float ExitBrake = 140.f;
+		const float Autobrake = (bHeavy ? 150.f : 180.f) * (LandingStyle == ELandingStyle::Firm ? 1.25f : LandingStyle == ELandingStyle::Butter ? 0.85f : 1.f);
+		const bool bLastBraking = ExitNeed >= ExitBrake;
+		const float Target = bLastBraking ? FMath::Min(ExitNeed, 380.f) : LandingSpeedCms > RollSpeedCms ? FMath::Max(ExitNeed, Autobrake) : 0.f;
+		const float First = PitchDeg > 0.6f ? FMath::Max(FMath::Min(Target, 70.f), 0.6f * Target) : Target;
+		BrakeCms2 = FMath::FInterpConstantTo(BrakeCms2, First, DeltaSeconds, (bHeavy ? 60.f : 90.f) + 0.5f * FMath::Max(Target - 200.f, 0.f));
+		const float Floor = bLastBraking ? RolloutEndSpeedCms : FMath::Min(RollSpeedCms, LandingSpeedCms);
+		LandingSpeedCms = FMath::Max(LandingSpeedCms - BrakeCms2 * DeltaSeconds, Floor);
+		const float Pickup = FMath::Max(30.f * ATCUnits::KnotsToCms, RolloutEndSpeedCms);
+		if (!bLastBraking && LandingSpeedCms < Pickup && Left > (FMath::Square(Pickup) - FMath::Square(RolloutEndSpeedCms)) / (2.f * ExitBrake) + 30000.f)
+		{
+			LandingSpeedCms = FMath::Min(LandingSpeedCms + 60.f * DeltaSeconds, Pickup);
+		}
 	}
 	LandingToGoCm -= LandingSpeedCms * DeltaSeconds;
 	// Touchdown: the reversers roar

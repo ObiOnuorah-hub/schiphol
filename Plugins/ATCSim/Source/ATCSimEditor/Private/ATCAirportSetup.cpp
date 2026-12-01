@@ -1126,10 +1126,12 @@ namespace ATCSetup
 		// User 18-11-2026: on 27 they left too early (small ones at 1.37 km): small ones now around 57 % (the 2 km exit the
 		// wide-bodies had), wide-bodies around 70 % (about 2.4 km on 27); near the runway edge counts more than the exact place
 		const bool bWide = (D.Type->AerodromeCode >= EAerodromeCode::E && !D.bEarlyExit) || D.bLateExit;   // the 787 brakes like a small one (bEarlyExit); a small one rolls on (bLateExit)
-		const double ExitFrom = (bWide ? 0.62 : 0.52) * RunwayLength, ExitBest = (bWide ? 0.70 : 0.575) * RunwayLength;
+		// The end exit (user 01-12-2026: both exits taken -> roll on fast to the end): the last 750 m, best right at the end
+		const double ExitFrom = D.bEndExit ? RunwayLength - 75000.0 : (bWide ? 0.62 : 0.52) * RunwayLength;
+		const double ExitBest = D.bEndExit ? RunwayLength - 10000.0 : (bWide ? 0.70 : 0.575) * RunwayLength;
 		const double AlongWeight = 0.15;
 		// A short runway (the Oostbaan, 2 km) may be left at its end
-		const double ExitTo = RunwayLength < 250000.0 ? RunwayLength + 10000.0 : FMath::Min(0.78 * RunwayLength, RunwayLength - 30000.0);
+		const double ExitTo = D.bEndExit || RunwayLength < 250000.0 ? RunwayLength + 15000.0 : FMath::Min(0.78 * RunwayLength, RunwayLength - 30000.0);
 		TArray<int32> Nearby;
 		Network.Query(Threshold + LandingDirection * (0.5 * (ExitFrom + ExitTo)), float(0.5 * (ExitTo - ExitFrom) + 40000.0), Nearby);
 		int32 Exit = INDEX_NONE;
@@ -4122,7 +4124,7 @@ namespace ATCSetup
 	 * ATC.PlaceHotel747 [list]: the 747 in the garden of the Corendon Village Hotel in Badhoevedorp (user 01-12-2026: "give one
 	 * 747 the Corendon livery and put it by the hotel"). The map has a parked NCA 747 there, alone, 2.8 km from the apron. In
 	 * its place comes our 747 body in the colours of the real one (PH-BFB): MI_b744_CND, red engines (MI_b744_CND_Motor on
-	 * slot S03, the nacelles). The NCA model is hidden. Running it again puts it back first. Saves the map, with a copy first
+	 * slot NACELLE). Since 01-12-2026 the body is the NCA model itself (747-8F), scaled to the 70.6 m of the real 747-400. The NCA model is hidden. Running it again puts it back first. Saves the map, with a copy first
 	 * in Saved/Backup_before_Corendon.
 	 */
 	void PlaceHotel747(const TArray<FString>& Args)
@@ -4136,12 +4138,12 @@ namespace ATCSetup
 		}
 		const bool bListOnly = Args.Contains(TEXT("list"));
 		const FName PlaneTag(TEXT("Corendon747")), HiddenTag(TEXT("Corendon747.Hidden"));
-		UStaticMesh* Body = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F"));
+		UStaticMesh* Body = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Aircraft/Fleet/Bodies/SM_Body_B748F.SM_Body_B748F"));
 		UMaterialInterface* Paint = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Aircraft/Fleet/Liveries/MI_b744_CND.MI_b744_CND"));
 		UMaterialInterface* Engines = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Aircraft/Fleet/Liveries/MI_b744_CND_Motor.MI_b744_CND_Motor"));
 		if (!Body || !Paint || !Engines)
 		{
-			UE_LOG(LogATC, Error, TEXT("ATC.PlaceHotel747: SM_Body_B744F, MI_b744_CND or MI_b744_CND_Motor missing (Art/KLM_liveries/import_bodies.py)"));
+			UE_LOG(LogATC, Error, TEXT("ATC.PlaceHotel747: SM_Body_B748F, MI_b744_CND or MI_b744_CND_Motor missing (Art/KLM_liveries/import_bodies.py)"));
 			return;
 		}
 		// The hotel: OpenStreetMap node 340024452 (Schipholweg 275, Badhoevedorp)
@@ -4204,10 +4206,12 @@ namespace ATCSetup
 		const FVector PhotoNose(157863.0, -235305.0, NoseTip.Z);
 		const double PhotoYaw = -171.5;
 		// Our body has its nose along +Y and its wheels at the bottom of its bounds: its nose on the photo's, on the model's ground
+		// the body is a 747-8 (76.3 m); PH-BFB is a 747-400 of 70.6 m: scaled down evenly, so it lies on the photo's plane
 		const FBox Bounds = Body->GetBoundingBox();
+		const double Scale = 7060.0 / Bounds.GetSize().Y;
 		const FRotator Rotation(0.0, PhotoYaw - 90.0, 0.0);
-		const FVector Middle = PhotoNose - FRotator(0.0, PhotoYaw, 0.0).Vector() * (Bounds.GetSize().Y / 2.0);
-		const FVector Location = Middle - Rotation.RotateVector(FVector(Bounds.GetCenter().X, Bounds.GetCenter().Y, Bounds.Min.Z));
+		const FVector Middle = PhotoNose - FRotator(0.0, PhotoYaw, 0.0).Vector() * (Bounds.GetSize().Y * Scale / 2.0);
+		const FVector Location = Middle - Rotation.RotateVector(FVector(Bounds.GetCenter().X, Bounds.GetCenter().Y, Bounds.Min.Z) * Scale);
 		UE_LOG(LogATC, Display, TEXT("ATC.PlaceHotel747: %s (%s) at %.0f, %.0f m, %.0f m from the hotel, nose to yaw %.0f, %.1f m long; our 747 (%.1f m) on the photo: nose %.1f m off the model's, yaw %.1f"),
 			*Best->Actor->GetActorNameOrLabel(), *Best->Model, Best->Center.X / 100.0, Best->Center.Y / 100.0, FVector::Dist2D(Best->Center, Hotel) / 100.0,
 			Direction.Rotation().Yaw, LengthCm / 100.0, Bounds.GetSize().Y / 100.0, FVector::Dist2D(PhotoNose, NoseTip) / 100.0, PhotoYaw);
@@ -4232,7 +4236,8 @@ namespace ATCSetup
 		UStaticMeshComponent* Mesh = Plane->GetStaticMeshComponent();
 		Mesh->SetStaticMesh(Body);
 		Mesh->SetMaterialByName(TEXT("PAINT"), Paint);
-		Mesh->SetMaterialByName(TEXT("S03"), Engines);
+		Mesh->SetMaterialByName(TEXT("NACELLE"), Engines);
+		Plane->SetActorScale3D(FVector(Scale));
 		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 		AActor* Model = Best->Actor;
@@ -4248,6 +4253,142 @@ namespace ATCSetup
 		UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
 		UE_LOG(LogATC, Display, TEXT("ATC.PlaceHotel747: Corendon747_Hotel placed, %s hidden, map saved"), *Model->GetActorNameOrLabel());
 	}
+
+	/**
+	 * ATC.ReplaceMapModels <model folder> <mesh> <paint> [list]: the parked models of the map from that Datasmith folder that
+	 * are not traffic gates (they stay as they are all day) are hidden, and in their place comes our model: same nose, heading
+	 * and length, on the same ground. User 01-12-2026: the map's 787-10 in the KLM 100 jaar livery was broken; now
+	 * "ATC.ReplaceMapModels 787-10_KLM /Game/Aircraft/Fleet/Bodies/SM_Body_B789 /Game/Aircraft/Fleet/Liveries/MI_b789_K100".
+	 * Running it again puts the models back first. Saves the map (copy first in Saved/Backup_before_ReplaceModels).
+	 */
+	void ReplaceMapModels(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
+		if (!World || World->GetOutermost()->GetName() != MapPackage || Args.Num() < 3)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.ReplaceMapModels <model folder> <mesh> <paint> [list] (in %s)"), *MapPackage);
+			return;
+		}
+		const bool bListOnly = Args.Contains(TEXT("list"));
+		const FString Folder = Args[0];
+		const FName Tag(*(TEXT("Replaces.") + Folder)), HiddenTag(*(TEXT("ReplacedBy.") + Folder));
+		auto Load = [](const FString& Path) { return Path + TEXT(".") + FPackageName::GetShortName(Path); };
+		UStaticMesh* Body = LoadObject<UStaticMesh>(nullptr, *Load(Args[1]));
+		UMaterialInterface* Paint = LoadObject<UMaterialInterface>(nullptr, *Load(Args[2]));
+		if (!Body || !Paint)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.ReplaceMapModels: %s or %s not found"), *Args[1], *Args[2]);
+			return;
+		}
+		// Models that are a traffic gate: the director already puts a fleet aircraft in their place
+		TSet<const AActor*> GateModels;
+		for (TActorIterator<ATrafficDirector> It(World); It; ++It)
+		{
+			for (const FTrafficGate& Gate : It->Gates)
+			{
+				for (const AActor* Model : Gate.ParkedModels)
+				{
+					GateModels.Add(Model);
+				}
+			}
+		}
+		// A second run: the old replacements go, the models come back
+		TArray<AActor*> Old;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->Tags.Contains(Tag))
+			{
+				Old.Add(*It);
+			}
+			if (It->Tags.Contains(HiddenTag) && !bListOnly)
+			{
+				It->Modify();
+				It->Tags.Remove(HiddenTag);
+				TInlineComponentArray<UMeshComponent*> Components(*It);
+				for (UMeshComponent* Component : Components)
+				{
+					Component->Modify();
+					Component->SetVisibility(true);
+					Component->SetHiddenInGame(false);
+				}
+			}
+		}
+		if (!bListOnly)
+		{
+			const FString MapFile = FPackageName::LongPackageNameToFilename(MapPackage, FPackageName::GetMapPackageExtension());
+			const FString Backup = FPaths::ProjectSavedDir() / TEXT("Backup_before_ReplaceModels") / FPaths::GetCleanFilename(MapFile);
+			if (!FPaths::FileExists(Backup))
+			{
+				IFileManager::Get().Copy(*Backup, *MapFile);
+			}
+			for (AActor* Actor : Old)
+			{
+				World->EditorDestroyActor(Actor, true);
+			}
+		}
+		const FBox Bounds = Body->GetBoundingBox();
+		int32 Replaced = 0, Gates = 0;
+		for (const FParkedModel& Parked : FindParkedModels(World))
+		{
+			FVector NoseTip, Direction;
+			double LengthCm = 0.0;
+			if (Parked.Model != Folder)
+			{
+				continue;
+			}
+			if (GateModels.Contains(Parked.Actor))
+			{
+				++Gates;
+				continue;
+			}
+			if (!ModelFrame(Parked.Actor, NoseTip, Direction, LengthCm))
+			{
+				continue;
+			}
+			// Our body has its nose along +Y: stretched to the model's length (a 787-9 body for a 787-10), wings as they are
+			const double Stretch = LengthCm / Bounds.GetSize().Y;
+			const FVector Scale(1.0, Stretch, 1.0);
+			const FRotator Rotation(0.0, Direction.Rotation().Yaw - 90.0, 0.0);
+			const FVector Middle = NoseTip - Direction * (LengthCm / 2.0);
+			const FVector Location = Middle - Rotation.RotateVector(FVector(Bounds.GetCenter().X, Bounds.GetCenter().Y, Bounds.Min.Z) * Scale);
+			UE_LOG(LogATC, Display, TEXT("ATC.ReplaceMapModels: %s (%s) at %.0f, %.0f m, %.1f m long -> %s, stretched %.2f"), *Parked.Actor->GetActorNameOrLabel(), *Folder,
+				Parked.Center.X / 100.0, Parked.Center.Y / 100.0, LengthCm / 100.0, *Body->GetName(), Stretch);
+			++Replaced;
+			if (bListOnly)
+			{
+				continue;
+			}
+			AStaticMeshActor* Plane = World->SpawnActor<AStaticMeshActor>(Location, Rotation);
+			Plane->SetActorLabel(FString::Printf(TEXT("%s_%s"), *Folder, *Body->GetName()));
+			Plane->Tags.Add(Tag);
+			Plane->SetActorScale3D(Scale);
+			UStaticMeshComponent* Mesh = Plane->GetStaticMeshComponent();
+			Mesh->SetStaticMesh(Body);
+			Mesh->SetMaterialByName(TEXT("PAINT"), Paint);
+			Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			AActor* Model = Parked.Actor;
+			Model->Modify();
+			Model->Tags.AddUnique(HiddenTag);
+			TInlineComponentArray<UMeshComponent*> Components(Model);
+			for (UMeshComponent* Component : Components)
+			{
+				Component->Modify();
+				Component->SetVisibility(false);
+				Component->SetHiddenInGame(true);
+			}
+		}
+		if (!bListOnly && Replaced > 0)
+		{
+			UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.ReplaceMapModels: %d %s models replaced, %d are traffic gates (left to the director)%s"), Replaced, *Folder, Gates,
+			bListOnly ? TEXT(" (list only)") : Replaced > 0 ? TEXT(", map saved") : TEXT(""));
+	}
+
+	FAutoConsoleCommand ReplaceMapModelsCommand(TEXT("ATC.ReplaceMapModels"),
+		TEXT("ATC.ReplaceMapModels <model folder> <mesh> <paint> [list]: put our painted model in place of the map's parked models from that folder (not gates); saves the map"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&ReplaceMapModels));
 
 	FAutoConsoleCommand PlaceHotel747Command(TEXT("ATC.PlaceHotel747"),
 		TEXT("ATC.PlaceHotel747 [list]: the 747 at the Corendon hotel in Badhoevedorp gets the Corendon livery (replaces the parked NCA model); saves the map"),
@@ -4779,15 +4920,19 @@ namespace ATCSetup
 	 * exit is full, roll on to the next one or take one earlier; both full: go around"). The route runs from the far exit
 	 * to where it meets the gate's own arrival, and from there along that one to the stand; the rest of the map stays as it
 	 * is. Afterwards ATC.CheckRoutes (touchdown point and runway data of the new routes). "list": only says what it would do.
+	 * ATC.AddEndExits [list]: the same for every gate over the last exit at the end of 27 (Route.EHAM.<gate>.End.Arr27,
+	 * user 01-12-2026: "when both exits are used let the plane roll fast to the end").
 	 */
-	void AddLateExits(const TArray<FString>& Args)
+	void AddExitRoutes(const TArray<FString>& Args, bool bEnd)
 	{
+		const TCHAR* Cmd = bEnd ? TEXT("ATC.AddEndExits") : TEXT("ATC.AddLateExits");
+		const FString Infix = bEnd ? TEXT(".End.") : TEXT(".Late.");
 		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
 		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
 		FSite Site;
 		if (!World || World->GetOutermost()->GetName() != MapPackage)
 		{
-			UE_LOG(LogATC, Error, TEXT("ATC.AddLateExits: open %s first"), *MapPackage);
+			UE_LOG(LogATC, Error, TEXT("%s: open %s first"), Cmd, *MapPackage);
 			return;
 		}
 		const bool bListOnly = Args.Num() > 0 && Args[0] == TEXT("list");
@@ -4799,17 +4944,17 @@ namespace ATCSetup
 		}
 		if (!Director || !MakeEHAMSite(World, Site))
 		{
-			UE_LOG(LogATC, Error, TEXT("ATC.AddLateExits: no traffic director in the map (ATC.SetupEHAM first)"));
+			UE_LOG(LogATC, Error, TEXT("%s: no traffic director in the map (ATC.SetupEHAM first)"), Cmd);
 			return;
 		}
 		if (!bListOnly)
 		{
 			const FString MapFile = FPackageName::LongPackageNameToFilename(MapPackage, FPackageName::GetMapPackageExtension());
-			const FString Backup = FPaths::ProjectSavedDir() / TEXT("Backup_before_LateExits") / FPaths::GetCleanFilename(MapFile);
+			const FString Backup = FPaths::ProjectSavedDir() / (bEnd ? TEXT("Backup_before_EndExits") : TEXT("Backup_before_LateExits")) / FPaths::GetCleanFilename(MapFile);
 			if (!FPaths::FileExists(Backup))
 			{
 				IFileManager::Get().Copy(*Backup, *MapFile);
-				UE_LOG(LogATC, Display, TEXT("ATC.AddLateExits: map backup %s"), *Backup);
+				UE_LOG(LogATC, Display, TEXT("%s: map backup %s"), Cmd, *Backup);
 			}
 		}
 
@@ -4820,7 +4965,7 @@ namespace ATCSetup
 		for (TActorIterator<ATaxiRoute> It(World); It; ++It)
 		{
 			const FString Tag = It->RouteTag.ToString();
-			if (Tag.Contains(TEXT(".Late.")))
+			if (Tag.Contains(Infix))
 			{
 				Old.Add(*It);
 			}
@@ -4849,7 +4994,7 @@ namespace ATCSetup
 			const FString Name = Gate.Stand.ToString().RightChop(FString(TEXT("Stand.EHAM.")).Len());
 			ATaxiRoute* const* Own = Routes.Find(Gate.ArrivalRoute.ToString());
 			const AStand* const* Stand = Stands.Find(Gate.Stand.ToString());
-			if (Gate.bWideBody || !Own || !Stand || !Gate.ArrivalRoute.ToString().EndsWith(TEXT(".Arr27")) || !Runway27)
+			if ((Gate.bWideBody && !bEnd) || !Own || !Stand || !Gate.ArrivalRoute.ToString().EndsWith(TEXT(".Arr27")) || !Runway27)
 			{
 				continue;
 			}
@@ -4863,17 +5008,18 @@ namespace ATCSetup
 			const FVector Nose = Parking.GetLocation() + Direction * Type->GetWheelbaseCm();
 			FDeparture D = MakeGate(Name, Gate.DepartureRoute.ToString().RightChop(FString::Printf(TEXT("Route.EHAM.%s.Rwy"), *Name).Len()), TEXT("27"), Type);
 			D.StandRef = FString::Printf(TEXT("#%.1f,%.1f,%.2f"), Nose.X, Nose.Y, Direction.Rotation().Yaw);
-			D.bLateExit = true;
-			D.ArrivalRouteTag = FName(*FString::Printf(TEXT("Route.EHAM.%s.Late.Arr27"), *Name));
+			D.bLateExit = !bEnd;
+			D.bEndExit = bEnd;
+			D.ArrivalRouteTag = FName(*FString::Printf(TEXT("Route.EHAM.%s%sArr27"), *Name, *Infix));
 			if (!UGameplayTagsManager::Get().RequestGameplayTag(D.ArrivalRouteTag, false).IsValid())
 			{
-				UE_LOG(LogATC, Warning, TEXT("ATC.AddLateExits: tag %s is not in Config/Tags/ATCSimTags.ini"), *D.ArrivalRouteTag.ToString());
+				UE_LOG(LogATC, Warning, TEXT("%s: tag %s is not in Config/Tags/ATCSimTags.ini"), Cmd, *D.ArrivalRouteTag.ToString());
 				++Failed;
 				continue;
 			}
 			if (!BuildArrival(Site, D))
 			{
-				UE_LOG(LogATC, Warning, TEXT("ATC.AddLateExits: %s: no arrival over the far exit"), *Name);
+				UE_LOG(LogATC, Warning, TEXT("%s: %s: no arrival over the %s exit"), Cmd, *Name, bEnd ? TEXT("end") : TEXT("far"));
 				++Failed;
 				continue;
 			}
@@ -4881,11 +5027,11 @@ namespace ATCSetup
 			TArray<FVector> Points;
 			if (!MergeIntoRoute(D.Arrival, *Own, *Runway27, Points))
 			{
-				UE_LOG(LogATC, Warning, TEXT("ATC.AddLateExits: %s: the way from the far exit never meets its own arrival"), *Name);
+				UE_LOG(LogATC, Warning, TEXT("%s: %s: the way from the exit never meets its own arrival"), Cmd, *Name);
 				++Failed;
 				continue;
 			}
-			UE_LOG(LogATC, Display, TEXT("ATC.AddLateExits: %s: over the far exit, meets %s, %.0f m in all (own arrival %.0f m)"), *Name,
+			UE_LOG(LogATC, Display, TEXT("%s: %s: over the %s exit, meets %s, %.0f m in all (own arrival %.0f m)"), Cmd, *Name, bEnd ? TEXT("end") : TEXT("far"),
 				*Gate.ArrivalRoute.ToString(), Points.Num() * 2.0, (*Own)->GetLength() / 100.0);
 			++Added;
 			if (bListOnly)
@@ -4905,18 +5051,25 @@ namespace ATCSetup
 			FindTakeoff(Site, D.ArrivalRunway, RunwayStart, RunwayDirection, D.ArrivalRunwayIndex);
 			AddRunwayStops(Site, D, Route, true);
 			Route->RerunConstructionScripts();
-			Gate.LateExitArrivalRoute = Route->RouteTag;
+			(bEnd ? Gate.EndExitArrivalRoute : Gate.LateExitArrivalRoute) = Route->RouteTag;
 		}
 		if (!bListOnly)
 		{
 			UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
 		}
-		UE_LOG(LogATC, Display, TEXT("ATC.AddLateExits: %d gates got a route over the far exit, %d could not%s"), Added, Failed, bListOnly ? TEXT(" (list only)") : TEXT(", map saved"));
+		UE_LOG(LogATC, Display, TEXT("%s: %d gates got a route over the %s exit, %d could not%s"), Cmd, Added, bEnd ? TEXT("end") : TEXT("far"), Failed, bListOnly ? TEXT(" (list only)") : TEXT(", map saved"));
 	}
+
+	void AddLateExits(const TArray<FString>& Args) { AddExitRoutes(Args, false); }
+	void AddEndExits(const TArray<FString>& Args) { AddExitRoutes(Args, true); }
 
 	FAutoConsoleCommand AddLateExitsCommand(TEXT("ATC.AddLateExits"),
 		TEXT("ATC.AddLateExits [list]: give every narrow-body gate a second 27 arrival over the far exit, to roll on to when its own exit is taken; saves the map"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&AddLateExits));
+
+	FAutoConsoleCommand AddEndExitsCommand(TEXT("ATC.AddEndExits"),
+		TEXT("ATC.AddEndExits [list]: give every gate an arrival over the last exit at the end of 27, to roll on to when its other exits are taken; saves the map (then ATC.CheckRoutes)"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&AddEndExits));
 
 	/**
 	 * ATC.AddRunwayRoutes <Rwy<new>:<now> | Arr<new>>... [list]: routes for another runway combination (user 30-11-2026: the
@@ -5493,7 +5646,7 @@ namespace ATCSetup
 				It->Modify();
 				for (FTrafficGate& Gate : It->Gates)
 				{
-					for (FGameplayTag* Tag : { &Gate.ArrivalRoute, &Gate.SidestepArrivalRoute, &Gate.EarlyExitArrivalRoute, &Gate.LateExitArrivalRoute })
+					for (FGameplayTag* Tag : { &Gate.ArrivalRoute, &Gate.SidestepArrivalRoute, &Gate.EarlyExitArrivalRoute, &Gate.LateExitArrivalRoute, &Gate.EndExitArrivalRoute })
 					{
 						if (Tags.Contains(*Tag))
 						{

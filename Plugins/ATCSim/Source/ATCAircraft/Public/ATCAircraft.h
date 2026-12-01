@@ -301,6 +301,8 @@ private:
 	float RolloutCm = 0.f;
 	float RolloutDecelCms2 = 0.f;
 	float RolloutEndSpeedCms = 0.f;
+	/** Speed it rolls on at after the first braking, until the last braking to its exit (50 to 60 kt). */
+	float RollSpeedCms = 0.f;
 	/** Bank angle (roll), right wing down positive: follows the turn (tan = v^2 / (g R)) at a few degrees a second. */
 	float RollDeg = 0.f;
 

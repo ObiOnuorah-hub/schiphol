@@ -17,6 +17,7 @@ function around(B) {
 // zc/r = midden en straal van de romp, win = hoogte van de ramen, d1/d2 = achterkant deur 1 en voorkant deur 2, rear = plek voor tekst achterop
 const BODIES = {
 	b738: {
+		jets: [{ type: 'CFM56_7B', y: 5.25, z: 1.70, R: 1.1, x0: 13.4, x1: 17.5, xIn: 13.66, xOut: 17.55, Re: 0.8, wall: 0.86 }],
 		tz: 4.36, th: 1, yc: 0.25,
 		bin: 'b738', source: '/Game/Datasmith/Vliegtuigen/737-8_Transavia/737-8_Transavia/Geometries/Group_219', mesh: 'SM_Body_B738',
 		L: 40.2, zTop: 5.75, zBot: 1.0, zc: 3.41, r: 2.03, win: 3.95, nose: 2.87, d1: 5.25, d2: 32.0, rear: 25.6, tailX: 28.8, tailZ: 4.2, tailBot: [[27, 1.4], [30, 1.9], [33, 2.55], [36, 3.2], [38.7, 3.7]],
@@ -43,6 +44,7 @@ const BODIES = {
 	},
 	a320: {
 		tz: 4.98, th: 1,
+		jets: [{ type: 'CFM56_5B', y: 5.86, z: 1.66, R: 1.15, x0: 11.5, x1: 14.9 }],
 		bin: 'a320ib', source: '/Game/staticmeshplane/A320IBERIA', mesh: 'SM_Body_A320',
 		L: 37.45, zTop: 6.35, zBot: 1.3, zc: 3.92, r: 2.1, win: 4.55, nose: 3.26, d1: 5.6, d2: 29.1, rear: 23.4, tailX: 28.2, tailZ: 5.0, tailBot: [[25, 1.85], [28, 2.35], [31, 3.0], [34, 3.8], [37.4, 4.7]],
 		doors: [[4.55, 5.53, 3.55, 5.68], [29.2, 30.1, 3.55, 5.68]],
@@ -62,24 +64,33 @@ const BODIES = {
 			return null;
 		},
 	},
+	// 01-12-2026: de 747-romp is nu het NCA-model (747-8F, user: "NCA-model als basis"), met zijn eigen GEnx-motoren.
+	// "Nippon Cargo", de strepen en de staart zijn losse vlakken in donkerblauw/rood/blauw: die krijgen nu de verf
 	b744: {
-		tz: 6.0, th: 1, wrap: false,
-		fans: [12.04, 21.495].map((y, i) => ({ x: 24.27 + i * 9, y, z: i ? 3.09 : 2.285, R: 1.165, hub: 0.36, n: 34, depth: 0.2, spin: 0.5 })),
-		bin: 'b744cal', source: '/Game/staticmeshplane/747chinaairlinescargo', mesh: 'SM_Body_B744F',
-		L: 70.9, zTop: 10.7, zBot: 1.4, zc: 5.75, r: 3.35, win: 6.6, nose: 5.55, d1: 9.2, d2: 53.0, rear: 46.5, tailX: 53.0, tailZ: 8.2, tailBot: [[46, 2.6], [52, 3.6], [58, 4.9], [64, 6.6], [69, 7.9]],
-		doors: [[7.9, 8.95, 5.1, 7.1], [53.2, 54.2, 5.1, 7.1]],
-		fin: { x0: 52.5, x1: 71.2, z0: 9.2, z1: 19.9, cx: 63.9, cz: 13.2, w: 6.2 }, engine: null,
-		classify(s, [x, y, z]) {
+		tz: 6.3, th: 1, wrap: false,
+		bin: 'b744nca', source: '/Game/staticmeshplane/747nca', mesh: 'SM_Body_B748F',
+		L: 77.6, zTop: 9.85, zBot: 1.7, zc: 5.32, r: 3.3, win: 6.9, nose: 5.3, d1: 9.6, d2: 59.0, rear: 52.5, tailX: 58.5, tailZ: 8.4, tailBot: [[52, 2.1], [56, 2.7], [60, 3.6], [64, 4.5], [68, 5.9], [74, 6.7]],
+		doors: [[8.5, 9.55, 5.4, 7.4], [59.6, 60.6, 5.4, 7.4]],
+		fin: { x0: 60.5, x1: 78.0, z0: 9.9, z1: 19.2, cx: 71.6, cz: 13.8, w: 6.0 }, engine: null,
+		stretch: true,
+		classify(s, [x, y, z], m) {
 			const ay = Math.abs(y);
-			if (z > 9.5 && x > 52.4 && ay < 0.9 && s !== 5 && s !== 4) return 'FIN';
-			if (ay > 32.1 && [1, 2, 8, 9].includes(s)) return 'TIP';
-			if ((s === 0 || s === 9) && inside(x, 20, 36) && inside(z, 2.7, 5.1) && ay < 3.68) return 'SKIN';
-			if (ay > 3.45) return null;
-			if ([0, 1, 2, 8, 9, 26, 51].includes(s)) return 'SKIN';
+			// kielvlak: alleen de rechtop staande vlakken (normaal opzij), zo volgt de grens met de romp de voet van het kielvlak
+			const n = m ? [(m[1][1] - m[0][1]) * (m[2][2] - m[0][2]) - (m[1][2] - m[0][2]) * (m[2][1] - m[0][1]), (m[1][2] - m[0][2]) * (m[2][0] - m[0][0]) - (m[1][0] - m[0][0]) * (m[2][2] - m[0][2]), (m[1][0] - m[0][0]) * (m[2][1] - m[0][1]) - (m[1][1] - m[0][1]) * (m[2][0] - m[0][0])] : [0, 1, 0];
+			const side = Math.abs(n[1]) / (Math.hypot(...n) || 1);
+			if ([0, 7, 8, 15].includes(s) && ay < 0.95 && x > 60 && z > 9.4 && side > 0.75) return 'FIN';
+			// de registratie van NCA (JA11KZ) op de vleugel weg; het GEnx-logo op de motoren blijft
+			if (s === 1) return 'DROP';   // JA11KZ op de vleugels (zwarte letters)
+			if (s === 8 && ay > 3.65 && !((inside(x, 27.4, 34.0) && Math.hypot(ay - 11.87, z - 2.31) < 1.95) || (inside(x, 36.5, 43.4) && Math.hypot(ay - 21.41, z - 3.35) < 1.95))) return 'DROP';
+			// buitenkant van de motoren: een eigen vlak (NACELLE), zodat een beschildering ze een kleur kan geven (Corendon rood)
+			if (s === 6 && ((inside(x, 27.4, 34.0) && Math.hypot(ay - 11.87, z - 2.31) < 1.95) || (inside(x, 36.5, 43.4) && Math.hypot(ay - 21.41, z - 3.35) < 1.95))) return 'NACELLE';
+			if (ay > 3.65) return null;
+			if ([6, 7, 8, 10, 15, 16].includes(s)) return 'SKIN';
 			return null;
 		},
 	},
 	b77w: {
+		jets: [{ type: 'GE90', y: 9.39, z: 3.07, R: 2.2, x0: 25.8, x1: 31.0 }],
 		ducts: [{ y: 9.40, z: 2.96, p: [[26.62, 1.535], [26.97, 1.525]] }],
 		tz: 6.72, th: 1, top: [[57, 8.88], [59.5, 8.78], [61, 8.67], [62.5, 8.55], [64, 8.4], [65.5, 8.22], [67, 8.0], [68.5, 7.8], [70, 7.7], [71.5, 7.5], [74, 7.2]],
 		bin: 'b77w', source: '/Game/Aircraft/Fleet/SM_KLM_B77W_HQ', mesh: 'SM_Body_B77W',
@@ -99,6 +110,7 @@ const BODIES = {
 		},
 	},
 	b789: {
+		jets: [{ type: 'GENX', y: 9.15, z: 2.49, R: 2.0, x0: 22.3, x1: 27.6 }],
 		tz: 6.34, th: 1, top: [[47.6, 7.95], [49.1, 7.9], [50.6, 7.77], [52.1, 7.6], [53.6, 7.36], [55.1, 7.12], [56.6, 6.83], [58.1, 6.58], [60.5, 6.2]],
 		bin: 'b789', source: '/Game/Aircraft/Fleet/SM_KLM_B789_HQ', mesh: 'SM_Body_B789',
 		L: 60.55, zTop: 8.35, zBot: 1.7, zc: 5.06, r: 3.02, win: 5.86, nose: 3.8, d1: 6.75, d2: 17.4, rear: 42.8, tailX: 48.6, tailZ: 6.0, tailBot: [[40, 2.1], [45, 2.5], [50, 3.4], [55, 4.5], [60, 5.4]],
@@ -119,6 +131,7 @@ const BODIES = {
 		},
 	},
 	a333: {
+		jets: [{ type: 'CF6_80E1', y: 9.22, z: 2.43, R: 1.65, x0: 21.2, x1: 25.9 }],
 		tz: 6.22, th: 1,
 		fans: [{ x: 22.16, y: 9.215, z: 2.42, R: 1.37, hub: 0.42, n: 26, depth: 0.2, spin: 0.5 }],
 		lips: [{ y: 9.215, z: 2.43, p: [[22.02, 1.592], [21.86, 1.585], [21.70, 1.568], [21.56, 1.530], [21.46, 1.492], [21.42, 1.462], [21.43, 1.436], [21.50, 1.414], [21.62, 1.402], [21.80, 1.394], [22.26, 1.388]] }],
@@ -147,6 +160,7 @@ const BODIES = {
 		},
 	},
 	a359: {
+		jets: [{ type: 'TRENTXWB', y: 10.16, z: 3.42, R: 2.05, x0: 23.0, x1: 29.0 }],
 		ducts: [{ y: 10.15, z: 3.43, p: [[23.95, 1.665], [24.5, 1.66], [25.38, 1.65], [25.4, 0.02]] }],
 		tz: 6.98, th: 1, top: [[52, 8.58], [54.1, 8.45], [55.6, 8.32], [57.1, 8.2], [58.6, 8.05], [60.1, 7.93], [61.6, 7.79], [63.1, 7.6], [64.6, 7.25], [66.5, 7.0]],
 		bin: 'a359', source: '/Game/staticmeshplane/a350finnair', mesh: 'SM_Body_A359',
@@ -171,6 +185,7 @@ const BODIES = {
 		},
 	},
 	e190: {
+		jets: [{ type: 'CF34_10E', y: 4.87, z: 1.28, R: 1.1, x0: 10.7, x1: 13.5 }],
 		tz: 4.13, th: 0.62, yc: 0.05,
 		fans: [{ x: 11.29, y: 4.82, z: 1.28, R: 0.64, hub: 0.2, n: 24, depth: 0.07, spin: 0.24 }],
 		bin: 'e190', mirror: true, source: '/Game/Datasmith/Vliegtuigen/KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281', mesh: 'SM_Body_E190',
@@ -194,28 +209,38 @@ const BODIES = {
 		},
 	},
 	// ---------------------------------------------------------------- modellen die hun eigen beschildering houden, alleen gerepareerd
-	b738tra: { raw: true, bin: 'b738', source: '/Game/Datasmith/Vliegtuigen/737-8_Transavia/737-8_Transavia/Geometries/Group_219', mesh: 'SM_Fleet_B738_Transavia', classify: s => s === 23 ? 'TYRE' : null },
-	b788nax: { raw: true, bin: 'b788nax', source: '/Game/staticmeshplane/787norwegian', mesh: 'SM_Fleet_B788_Norwegian', classify(s, [x, y, z]) {
+	b738tra: { raw: true, yc: 0.25, jets: [{ type: 'CFM56_7B', y: 5.25, z: 1.70, R: 1.1, x0: 13.4, x1: 17.5, xIn: 13.66, xOut: 17.55, Re: 0.8, wall: 0.86 }], bin: 'b738', source: '/Game/Datasmith/Vliegtuigen/737-8_Transavia/737-8_Transavia/Geometries/Group_219', mesh: 'SM_Fleet_B738_Transavia', classify: s => s === 23 ? 'TYRE' : null },
+	b788nax: { raw: true, jets: [{ type: 'TRENT1000', y: 9.14, z: 2.23, R: 2.0, x0: 19.0, x1: 24.8 }], bin: 'b788nax', source: '/Game/staticmeshplane/787norwegian', mesh: 'SM_Fleet_B788_Norwegian', classify(s, [x, y, z]) {
 		if (s === 14 && inside(x, 4.8, 5.9) && z < 1.0) return 'TYRE';
 		return s === 24 && Math.abs(y) > 3.4 && wheel(x, z, [[27.245, 0.635], [28.825, 0.635]], 0.4, 0.68) ? 'TYRE' : null;
 	} },
-	a333dal: { raw: true, bin: 'a333', source: '/Game/staticmeshplane/a330airdelta', mesh: 'SM_Fleet_A333_Delta', classify(s, [x, y, z]) {
+	a333dal: { raw: true, jets: [{ type: 'PW4000', y: 9.22, z: 2.43, R: 1.65, x0: 21.2, x1: 25.9 }], bin: 'a333', source: '/Game/staticmeshplane/a330airdelta', mesh: 'SM_Fleet_A333_Delta', classify(s, [x, y, z]) {
 		const ay = Math.abs(y);
 		if (s === 3 && z < 1.5) return 'TYRE';
 		if (s === 15 && ay > 4 && wheel(x, z, [[30.58, 0.7], [32.325, 0.7]], 0.48, 0.73)) return 'TYRE';
 		return s === 24 ? 'LIP' : null;
 	} },
-	a359sia: { raw: true, bin: 'a359sia', source: '/Game/staticmeshplane/a350singaporeairlines', mesh: 'SM_Fleet_A359_Singapore', classify: (s, [x, y, z]) => s === 3 || (s === 22 && inside(x, 18, 44) && z < 5.2 && Math.abs(y) < 4.3) ? 'WIT' : null },   // zwarte buik bij de vleugel
-	a359qtr: { raw: true, bin: 'qtr350', source: '/Game/staticmeshplane/a350qatar', mesh: 'SM_Fleet_A359_Qatar', classify: s => s === 11 ? 'WIT' : null },   // rode puntjes
-	a320ezy: { raw: true, yc: 17.05, bin: 'a320ez', source: '/Game/Datasmith/Vliegtuigen/A320_Easyjet/A320_Easyjet/Geometries/Group_294', mesh: 'SM_Fleet_A320_easyJet', classify: () => null,
+	a359sia: { raw: true, jets: [{ type: 'TRENTXWB', y: 10.16, z: 3.42, R: 2.05, x0: 23.0, x1: 29.0 }], bin: 'a359sia', source: '/Game/staticmeshplane/a350singaporeairlines', mesh: 'SM_Fleet_A359_Singapore', classify: (s, [x, y, z]) => s === 3 || (s === 22 && inside(x, 18, 44) && z < 5.2 && Math.abs(y) < 4.3) ? 'WIT' : null },   // zwarte buik bij de vleugel
+	a359qtr: { raw: true, jets: [{ type: 'TRENTXWB', y: 10.16, z: 3.42, R: 2.05, x0: 23.0, x1: 29.0 }], bin: 'qtr350', source: '/Game/staticmeshplane/a350qatar', mesh: 'SM_Fleet_A359_Qatar', classify: s => s === 11 ? 'WIT' : null },   // rode puntjes
+	a320ezy: { raw: true, jets: [{ type: 'CFM56_5B', y: 22.84, z: 1.62, R: 1.1, x0: 9.9, x1: 13.1 }], yc: 17.05, bin: 'a320ez', source: '/Game/Datasmith/Vliegtuigen/A320_Easyjet/A320_Easyjet/Geometries/Group_294', mesh: 'SM_Fleet_A320_easyJet', classify: () => null,
 		fans: [{ x: 10.36, y: 5.79, z: 1.59, R: 0.835, hub: 0.3, n: 36, depth: 0.1, spin: 0.36 }] },
-	a320ibs: { raw: true, bin: 'a320ib', source: '/Game/staticmeshplane/A320IBERIA', mesh: 'SM_Fleet_A320_Iberia', classify: () => null },
-	b738tui: { raw: true, yc: 0.25, bin: 'b738tui', source: '/Game/Datasmith/Vliegtuigen/737_TUI/737_TUI/Geometries/Group_281', mesh: 'SM_Fleet_B738_TUI', classify: () => null },
-	a359fin: { raw: true, bin: 'a359', source: '/Game/staticmeshplane/a350finnair', mesh: 'SM_Fleet_A359_Finnair', classify: s => s === 3 ? 'WIT' : null },
-	b744cal: { raw: true, bin: 'b744cal', source: '/Game/staticmeshplane/747chinaairlinescargo', mesh: 'SM_Fleet_B744_ChinaAirlines', classify: () => null },
+	a320ibs: { raw: true, jets: [{ type: 'CFM56_5B', y: 5.86, z: 1.66, R: 1.15, x0: 11.5, x1: 14.9 }], bin: 'a320ib', source: '/Game/staticmeshplane/A320IBERIA', mesh: 'SM_Fleet_A320_Iberia', classify: () => null },
+	b738tui: { raw: true, jets: [{ type: 'CFM56_7B', y: 5.09, z: 1.66, R: 1.2, x0: 13.4, x1: 17.5, yc: 0.03 }], yc: 0.25, bin: 'b738tui', source: '/Game/Datasmith/Vliegtuigen/737_TUI/737_TUI/Geometries/Group_281', mesh: 'SM_Fleet_B738_TUI', classify: () => null },
+	a359fin: { raw: true, jets: [{ type: 'TRENTXWB', y: 10.16, z: 3.42, R: 2.05, x0: 23.0, x1: 29.0 }], bin: 'a359', source: '/Game/staticmeshplane/a350finnair', mesh: 'SM_Fleet_A359_Finnair', classify: s => s === 3 ? 'WIT' : null },
+	b744cal: { raw: true, jets: [{ type: 'PW4056', y: 12.04, z: 2.29, R: 1.4, x0: 23.1, x1: 27.6 }, { type: 'PW4056', y: 21.5, z: 3.09, R: 1.4, x0: 32.1, x1: 36.6 }], bin: 'b744cal', source: '/Game/staticmeshplane/747chinaairlinescargo', mesh: 'SM_Fleet_B744_ChinaAirlines', classify: () => null },
+	// ---------------------------------------------------------------- 01-12-2026: ook deze krijgen echte motoren (engines.js)
+	b77wkal: { raw: true, bin: 'b77wkal', source: '/Game/staticmeshplane/777koreanair', mesh: 'SM_Fleet_B77W_Korean', classify: () => null, jets: [{ type: 'GE90', y: 9.6, z: 2.83, R: 2.3, x0: 25.4, x1: 30.6 }] },
+	b77wanz: { raw: true, bin: 'b77wanz', source: '/Game/staticmeshplane/777airnewzealand', mesh: 'SM_Fleet_B77W_AirNewZealand', classify: () => null, jets: [{ type: 'GE90', y: 9.55, z: 3.02, R: 2.0, x0: 20.4, x1: 25.8 }] },
+	b77waal: { raw: true, bin: 'aal777', source: '/Game/staticmeshplane/777americanairline', mesh: 'SM_Fleet_B77W_American', classify: () => null, jets: [{ type: 'GE90', y: 9.6, z: 2.83, R: 2.3, x0: 25.4, x1: 30.6 }] },
+	b77lfdx: { raw: true, bin: 'b77lfdx', source: '/Game/staticmeshplane/777fedex', mesh: 'SM_Fleet_B77L_FedEx', classify: () => null, jets: [{ type: 'GE90', y: 9.61, z: 2.84, R: 2.3, x0: 20.9, x1: 26.1 }] },
+	b77wklm: { raw: true, bin: 'b77w', source: '/Game/Aircraft/Fleet/SM_KLM_B77W_HQ', mesh: 'SM_Fleet_B77W_KLM', classify: () => null, jets: [{ type: 'GE90', y: 9.39, z: 3.07, R: 2.2, x0: 25.8, x1: 31.0 }] },
+	b789klm: { raw: true, bin: 'b789', source: '/Game/Aircraft/Fleet/SM_KLM_B789_HQ', mesh: 'SM_Fleet_B789_KLM', classify: () => null, jets: [{ type: 'GENX', y: 9.15, z: 2.49, R: 2.0, x0: 22.3, x1: 27.6 }] },
+	a388uae: { raw: true, bin: 'uae380', source: '/Game/Aircraft/Fleet/SM_UAE_A388_HQ', mesh: 'SM_Fleet_A388_Emirates', classify: () => null, jets: [{ type: 'GP7200', y: 14.97, z: 3.25, R: 2.0, x0: 22.7, x1: 28.6 }, { type: 'GP7200', y: 25.74, z: 4.15, R: 2.0, x0: 30.4, x1: 36.3 }] },
+	a320vlg: { raw: true, yc: 17.2, bin: 'a320vlg', source: '/Game/Datasmith/Vliegtuigen/A320_Vueling/A320_Vueling/Geometries/Group_144', mesh: 'SM_Fleet_A320_Vueling', classify: () => null, jets: [{ type: 'CFM56_5B', y: 22.99, z: 2.16, R: 1.05, x0: 11.4, x1: 15.6 }] },
+	e190klc: { raw: true, yc: 0.05, mirror: true, bin: 'e190', source: '/Game/Datasmith/Vliegtuigen/KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281', mesh: 'SM_Fleet_E190_KLM', classify: () => null, jets: [{ type: 'CF34_10E', y: 4.87, z: 1.28, R: 1.1, x0: 10.7, x1: 13.5 }] },
 };
 // Ramen (donker glas) en fans/spinners per model: slot, of [slot, x0, x1, y, z, r] als het slot ook ergens anders zit
-const GLASS = { a320ib: [1], a320ez: [10], a320vlg: [5], b738: [14, 17], b738tui: [10, 16], e190: [4], b789: [7], b788nax: [10], b77w: [19], a359: [24], a359sia: [40], qtr350: [24], a333: [12], b744cal: [47] };
+const GLASS = { b744nca: [14], a320ib: [1], a320ez: [10], a320vlg: [5], b738: [14, 17], b738tui: [10, 16], e190: [4], b789: [7], b788nax: [10], b77w: [19], a359: [24], a359sia: [40], qtr350: [24], a333: [12], b744cal: [47] };
 const FANS = {
 	a359: { FAN: [8], SPIN: [9, [1, 24.1, 25.1, 10.15, 3.43, 0.66]] }, a359sia: { FAN: [17], SPIN: [18, [12, 24.1, 25.1, 10.15, 3.43, 0.66]] }, qtr350: { FAN: [15], SPIN: [16, [0, 24.1, 25.1, 10.15, 3.43, 0.66]] },
 	a320ib: { FAN: [16], SPIN: [17, [5, 12.25, 12.95, 5.8, 1.75, 0.45]] }, b738: { FAN: [30], SPIN: [32, 33] }, b738tui: { FAN: [46] },
@@ -223,10 +248,10 @@ const FANS = {
 };
 for (const B of Object.values(BODIES)) {
 	const own = B.classify.bind(B), fans = Object.entries(FANS[B.bin] || {});
-	B.classify = (s, c) => {
+	B.classify = (s, c, m) => {
 		if ((GLASS[B.bin] || []).includes(s)) return 'GLASS';
 		for (const [kind, rules] of fans) for (const q of rules) if (q === s || (q[0] === s && inside(c[0], q[1], q[2]) && Math.hypot(Math.abs(c[1] - (B.yc || 0)) - q[3], c[2] - q[4]) < q[5])) return kind;
-		return own(s, c);
+		return own(s, c, m);
 	};
 }
 for (const [k, v] of [['a333dal', 'a333'], ['b744cal', 'b744']]) { BODIES[k].fans = BODIES[v].fans; BODIES[k].lips = BODIES[v].lips; }

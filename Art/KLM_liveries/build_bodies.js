@@ -1,6 +1,7 @@
 // node build_bodies.js <map met .bin> [type]  ->  <type>_body.glb : het bestaande model met één verfvlak (PAINT) voor de atlas
 const fs = require('fs'), path = require('path');
 const { ATLAS, BODIES, around } = require('./bodies.js');
+const { jets } = require('./engines.js');
 
 function load(file) {
 	const b = fs.readFileSync(file);
@@ -96,9 +97,17 @@ function build(name, B, binDir) {
 			if (B.mirror) v.reverse();
 			const m = v.map(q => [(nose - q[1]) / 100, q[0] / 100, q[2] / 100]);
 			const c = [0, 1, 2].map(k => (m[0][k] + m[1][k] + m[2][k]) / 3);
-			all.push({ slot: s.i, v, m, c, kind: B.classify(s.i, c) });
+			all.push({ slot: s.i, v, m, c, kind: B.classify(s.i, c, m) });
 		}
 	}
+	// zelfgemaakte onderdelen: meters terug naar het assenstelsel van Unreal (mine = al goed gericht, niet meer omdraaien)
+	const own = (kind, m, mine) => {
+		const p = m.map(q => [q[1] * 100 + (B.yc || 0) * 100, nose - q[0] * 100, q[2] * 100]);
+		count[kind] = (count[kind] || 0) + 1;
+		(kinds[kind] = kinds[kind] || []).push({ p, m, mine, nor: [[0, 0, 1], [0, 0, 1], [0, 0, 1]], uv: [[0, 0], [0, 0], [0, 0]], c: [0, 1, 2].map(k => (m[0][k] + m[1][k] + m[2][k]) / 3) });
+	};
+	// motoren: oude binnenkant weg, nieuwe inlaat, fan, spinner en uitlaat (engines.js)
+	const jetLog = jets(all, B, own);
 	engineParts(all);
 	{
 		for (const { slot, v, m, c, kind: k0 } of all) {
@@ -130,18 +139,15 @@ function build(name, B, binDir) {
 			(kinds[kind] = kinds[kind] || []).push(tri);
 		}
 	}
-	// zelfgemaakte onderdelen: meters terug naar het assenstelsel van Unreal
-	const own = (kind, m) => {
-		const p = m.map(q => [q[1] * 100 + (B.yc || 0) * 100, nose - q[0] * 100, q[2] * 100]);
-		count[kind] = (count[kind] || 0) + 1;
-		(kinds[kind] = kinds[kind] || []).push({ p, m, nor: [[0, 0, 1], [0, 0, 1], [0, 0, 1]], uv: [[0, 0], [0, 0], [0, 0]], c: [0, 1, 2].map(k => (m[0][k] + m[1][k] + m[2][k]) / 3) });
-	};
-	for (const F of B.fans || []) for (const side of [1, -1]) fan(F, side, own);
-	for (const P of B.lips || []) for (const side of [1, -1]) lip(P, side, own);
-	for (const P of B.ducts || []) for (const side of [1, -1]) lip(P, side, own, 'DUCT');
+	// zonder motoren uit engines.js: de oude losse fans en randen
+	if (!B.jets) {
+		for (const F of B.fans || []) for (const side of [1, -1]) fan(F, side, own);
+		for (const P of B.lips || []) for (const side of [1, -1]) lip(P, side, own);
+		for (const P of B.ducts || []) for (const side of [1, -1]) lip(P, side, own, 'DUCT');
+	}
 	// voorkant van de zelfgemaakte vlakken: naar voren (fan) of van de as af
-	for (const k of ['FAN', 'SPIN', 'SWIRL', 'LIP', 'DUCT']) for (const t of kinds[k] || []) { const f = cross(sub(t.p[2], t.p[0]), sub(t.p[1], t.p[0])); if (f[1] < 0) for (const a of [t.p, t.nor, t.uv, t.m]) a.reverse(); }
-	for (const k of ['SKIN', 'FIN', 'ENGINE', 'TIP', 'FAN', 'SPIN', 'SWIRL', 'LIP', 'DUCT']) if (kinds[k]) smoothNormals(kinds[k]);
+	for (const k of ['FAN', 'SPIN', 'SWIRL', 'LIP', 'DUCT']) for (const t of (kinds[k] || []).filter(t => !t.mine)) { const f = cross(sub(t.p[2], t.p[0]), sub(t.p[1], t.p[0])); if (f[1] < 0) for (const a of [t.p, t.nor, t.uv, t.m]) a.reverse(); }
+	for (const k of ['SKIN', 'FIN', 'ENGINE', 'TIP', 'FAN', 'SPIN', 'SWIRL', 'LIP', 'DUCT', 'CORE', 'PLUG']) if (kinds[k]) smoothNormals(kinds[k]);
 	const groups = {};
 	for (const [kind, tris] of Object.entries(kinds)) {
 		const key = ['SKIN', 'FIN', 'ENGINE', 'TIP'].includes(kind) ? 'PAINT' : kind;
@@ -155,6 +161,7 @@ function build(name, B, binDir) {
 		}
 	}
 	writeGlb(path.join(__dirname, name + '_body.glb'), groups);
+	for (const l of jetLog) console.log('  motor', l);
 	console.log(name, Object.entries(count).filter(([k]) => !/^S\d/.test(k)).map(([k, n]) => k + ' ' + n).join(', '), '| totaal', Object.values(count).reduce((a, b) => a + b, 0));
 }
 

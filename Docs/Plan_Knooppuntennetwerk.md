@@ -1,0 +1,48 @@
+# Stappenplan: taxiën over een knooppuntennetwerk
+
+1 december 2026. Doel: vliegtuigen rekenen hun route zelf uit over knooppunten. Ze rijden over een tijdelijke gladde spline, die na afloop weer
+weg is. Dit komt in de plaats van de vaste spline per gate.
+
+![Voorbeeld](Knooppunten_voorbeeld.png)
+
+**Links, nu.** In dit stuk van Schiphol (C-pier tot baan 24) liggen 90 vaste routes. Elke gate heeft zijn eigen splines naar elke baan en
+van elke afrit. Ze liggen dubbel over dezelfde taxibanen.
+
+**Rechts, nieuw.** Een netwerk van knooppunten (wit) met verbindingen (grijs) over de gele lijnen. Wil C9 naar baan 24, dan rekent het spel
+de weg uit: 20 knooppunten (oranje). Over die knooppunten maakt het een gladde spline (groen) die in de bochten de gele lijn volgt. Is hij
+bij de baan, dan gaat de spline weg.
+
+(Het plaatje komt van echte kaartdata. Het netwerk rechts is hier uit de bestaande routes gehaald; in stap 1 komt het uit de gele lijnen zelf.)
+
+## Wat er al is
+
+- Een netwerk van ongeveer 259.000 punten op de gele lijnen (`ATCMapSurvey::FNetwork`), met A* over de middenlijnen. Regels:
+  - geen knik groter dan 130 graden;
+  - rechts houden op dubbele taxibanen;
+  - nooit door een parkeerplek.
+- Dat netwerk bestaat nu alleen in de editor. Het spel krijgt alleen de vaste routes die er een keer mee gemaakt zijn (ongeveer 140).
+- Het verkeer reserveert stukken taxibaan, met wachtrijen, oversteken, deadlock-oplossing en afritkeuze. Dat werkt op de vaste routes.
+
+## Stappen
+
+| Stap | Wat | Klaar als |
+|---|---|---|
+| 0 | Lopend werk afmaken: snel uitrollen, afrit aan het einde van de baan, KLM 100 jaar | Proefrit van 40 min zonder extra doorstarts. **Klaar** (1-12): 16 landingen, 1 doorstart, 2 keer doorgerold naar het baaneinde, 0 botsingen |
+| 1 | **Netwerk bakken.** In de editor wordt het lijnennetwerk één klein netwerk voor het spel: knooppunten op kruisingen, bochten en stoplijnen, verbindingen als lijnstukken over de gele lijn. Per knooppunt of verbinding: plek, buren, naam van de taxibaan (OSM), breedte en grootste toestel, soort (taxibaan, platform, afrit, holding point, baan, lead-in), eenrichting, welke baan of gate. Opslaan als data-asset (`UTaxiGraphData`), commando `ATC.BakeTaxiGraph` met een plaatje | Netwerk van enkele duizenden knooppunten; plaatje klopt met de gele lijnen |
+| 2 | **Routeplanner in het spel.** A* over het gebakken netwerk, met de regels van nu (knik, rechts houden, parkeerplekken, grootte van het toestel, actieve banen). Uitkomst: lijst knooppunten | Voor alle gates dezelfde routes als de vaste, binnen een paar meter |
+| 3 | **Tijdelijke spline.** Uit de knooppunten een gladde spline op de middenlijn (bochten met hun echte straal), gemaakt bij de klaring en weg na afloop. De reserveringen leren nieuwe routes kennen terwijl het spel loopt | Een vliegtuig rijdt van gate naar baan over een spline die er net nog niet was |
+| 4 | **In het verkeer.** Vertrek (gate naar baan) en aankomst (afrit naar gate) via de planner. De vaste routes blijven als reserve (`atc.DynamicRoutes 0/1`) | Proefritten gelijk aan nu: 0 botsingen, 0 deadlocks, niet meer doorstarts |
+| 5 | **Omrijden.** Taxibaan bezet, oversteek dicht, pushback in de weg: een nieuwe route vanaf het volgende knooppunt. Naadloos: plek, richting, snelheid en stuur lopen door | Je ziet niet dat er een nieuw stuk route komt |
+| 6 | **Kruispuntkeuze.** Bij elk knooppunt kijkt het vliegtuig of de rest van zijn route nog de beste is (verkeer, drukte, grootte) | Minder wachten bij drukte |
+| 7 | **Opruimen.** Vaste routes weg uit de map (kleiner en sneller laden), tests aangepast, losse versie (.exe) opnieuw | Alle tests slagen; map kleiner |
+
+## Wat het oplevert
+
+- Elke gate kan naar elke baan, ook bij een andere windrichting, zonder dat er routes gemaakt moeten worden (nu: `ATC.AddRunwayRoutes`).
+- Omrijden als er iets in de weg staat in plaats van wachten.
+- De map wordt kleiner (een routepunt kost nu ongeveer 3 KB). Veel sneller wordt het spel niet: de splines kosten nu bijna geen frametijd.
+
+## Risico
+
+Het hele verkeer (reserveringen, tests, de 0 deadlocks) hangt nu aan de vaste routes. Daarom per stap testen. De vaste routes blijven
+bestaan tot stap 7, zodat terug kan.

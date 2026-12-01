@@ -645,14 +645,14 @@ namespace ATCExample
 		UAircraftTypeData* A320 = MakeAircraftType(TEXT("A320"), TEXT("Airbus A320"), EAerodromeCode::C, EWakeCategory::Medium, 35.8f, 37.6f, 12.6f, 30.f, 3.f);
 		Repaired(A320, nullptr, TEXT("SM_Fleet_A320_Iberia"), Plane(TEXT("A320IBERIA")));
 		Repaired(A320, TEXT("EZY"), TEXT("SM_Fleet_A320_easyJet"), Model(TEXT("A320_Easyjet/A320_Easyjet/Geometries/Group_294.Group_294")));
-		AddLivery(A320, TEXT("VLG"), *Model(TEXT("A320_Vueling/A320_Vueling/Geometries/Group_144.Group_144")));
+		Repaired(A320, TEXT("VLG"), TEXT("SM_Fleet_A320_Vueling"), Model(TEXT("A320_Vueling/A320_Vueling/Geometries/Group_144.Group_144")));
 		AddPaints(A320, TEXT("SM_Body_A320"), { TEXT("WZZ"), TEXT("DLH"), TEXT("SAS"), TEXT("FIE") });
 		UAircraftTypeData* B738 = MakeAircraftType(TEXT("B738"), TEXT("Boeing 737-800"), EAerodromeCode::C, EWakeCategory::Medium, 35.8f, 39.5f, 15.6f, 30.f, 3.f);
 		Repaired(B738, nullptr, TEXT("SM_Fleet_B738_Transavia"), Model(TEXT("737-8_Transavia/737-8_Transavia/Geometries/Group_219.Group_219")));
 		Repaired(B738, TEXT("TFL"), TEXT("SM_Fleet_B738_TUI"), Model(TEXT("737_TUI/737_TUI/Geometries/Group_281.Group_281")));
 		AddPaints(B738, TEXT("SM_Body_B738"), { TEXT("KLM"), TEXT("THY"), TEXT("PGT") });
 		UAircraftTypeData* E190 = MakeAircraftType(TEXT("E190"), TEXT("Embraer 190"), EAerodromeCode::C, EWakeCategory::Medium, 28.7f, 36.2f, 14.0f, 30.f, 3.f);
-		FitMesh(E190, *Model(TEXT("KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281.Group_281")));
+		Repaired(E190, nullptr, TEXT("SM_Fleet_E190_KLM"), Model(TEXT("KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281.Group_281")));
 		AddPaints(E190, TEXT("SM_Body_E190"), { TEXT("KLC"), TEXT("LOT"), TEXT("AUA"), TEXT("DLA"), TEXT("OAW") });
 
 		// Wide-bodies (code E gates) and the A380 (code F)
@@ -664,8 +664,15 @@ namespace ATCExample
 		// mesh (ATC.MergeFleetModel KLM_Boeing_787_9_Dreamliner /Game/Aircraft/Fleet/KLM_B789_HQ) replaces both
 		if (FPackageName::DoesPackageExist(TEXT("/Game/Aircraft/Fleet/SM_KLM_B789_HQ")))
 		{
-			FitMesh(B789, TEXT("/Game/Aircraft/Fleet/SM_KLM_B789_HQ.SM_KLM_B789_HQ"));
-			FitMesh(B78X, TEXT("/Game/Aircraft/Fleet/SM_KLM_B789_HQ.SM_KLM_B789_HQ"));
+			// 01-12-2026: with real GEnx engines (Art/KLM_liveries/engines.js) when the repaired copy is there
+			Repaired(B789, nullptr, TEXT("SM_Fleet_B789_KLM"), TEXT("/Game/Aircraft/Fleet/SM_KLM_B789_HQ.SM_KLM_B789_HQ"));
+			Repaired(B78X, nullptr, TEXT("SM_Fleet_B789_KLM"), TEXT("/Game/Aircraft/Fleet/SM_KLM_B789_HQ.SM_KLM_B789_HQ"));
+		}
+		// KLM 100 jaar (PH-BKA, user 01-12-2026: the map's own 787-10 in that livery was broken): our 787 body with the livery
+		// made from photos, one in three of KLM's 787-10 flights
+		if (UMaterialInterface* K100 = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Aircraft/Fleet/Liveries/MI_b789_K100.MI_b789_K100"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			AddLivery(B78X, TEXT("KLM"), TEXT("/Game/Aircraft/Fleet/Bodies/SM_Body_B789.SM_Body_B789"), FRotator(0.f, -90.f, 0.f), K100, 3);
 		}
 		// Of the wide-bodies only the 787s leave the runway at the small ones' early exit (user 18-11-2026)
 		B789->EarlyRunwayExitShare = 1.f;
@@ -676,14 +683,14 @@ namespace ATCExample
 		Repaired(B788, nullptr, TEXT("SM_Fleet_B788_Norwegian"), Plane(TEXT("787norwegian")), FRotator(0.f, -90.f, 0.f));
 		B788->EarlyRunwayExitShare = 1.f;
 		UAircraftTypeData* B77W = MakeAircraftType(TEXT("B77W"), TEXT("Boeing 777-300ER"), EAerodromeCode::E, EWakeCategory::Heavy, 64.8f, 73.9f, 31.2f, 25.f, 2.5f);
-		FitMesh(B77W, *Plane(TEXT("777koreanair")));
+		Repaired(B77W, nullptr, TEXT("SM_Fleet_B77W_Korean"), Plane(TEXT("777koreanair")));
 		AddLivery(B77W, TEXT("KLM"), *Model(TEXT("777-306_KLM_orange_pride/777-306_KLM_orange_pride/Geometries/Group_101.Group_101")));
 		if (FPackageName::DoesPackageExist(TEXT("/Game/Aircraft/Fleet/SM_KLM_B77W_HQ")))
 		{
-			AddLivery(B77W, TEXT("KLM"), TEXT("/Game/Aircraft/Fleet/SM_KLM_B77W_HQ.SM_KLM_B77W_HQ"));   // merged HQ model, same reason as the 787
+			Repaired(B77W, TEXT("KLM"), TEXT("SM_Fleet_B77W_KLM"), TEXT("/Game/Aircraft/Fleet/SM_KLM_B77W_HQ.SM_KLM_B77W_HQ"));   // merged HQ model, same reason as the 787
 		}
-		AddLivery(B77W, TEXT("ANZ"), *Plane(TEXT("777airnewzealand")));
-		AddLivery(B77W, TEXT("AAL"), *Plane(TEXT("777americanairline")));
+		Repaired(B77W, TEXT("ANZ"), TEXT("SM_Fleet_B77W_AirNewZealand"), Plane(TEXT("777airnewzealand")));
+		Repaired(B77W, TEXT("AAL"), TEXT("SM_Fleet_B77W_American"), Plane(TEXT("777americanairline")));
 		if (FPackageName::DoesPackageExist(TEXT("/Game/Aircraft/Fleet/KLM/b77w_orange/SM_KLM_B77W_OrangePride")))
 		{
 			// KLM has one of these (PH-BVA); a quarter of its 777 flights here
@@ -691,7 +698,7 @@ namespace ATCExample
 		}
 		AddPaints(B77W, TEXT("SM_Body_B77W"), { TEXT("UAE"), TEXT("QTR"), TEXT("BAW"), TEXT("EVA") });
 		UAircraftTypeData* B77L = MakeAircraftType(TEXT("B77L"), TEXT("Boeing 777F"), EAerodromeCode::E, EWakeCategory::Heavy, 64.8f, 63.7f, 25.9f, 25.f, 2.5f);
-		FitMesh(B77L, *Plane(TEXT("777fedex")));
+		Repaired(B77L, nullptr, TEXT("SM_Fleet_B77L_FedEx"), Plane(TEXT("777fedex")));
 		UAircraftTypeData* A359 = MakeAircraftType(TEXT("A359"), TEXT("Airbus A350-900"), EAerodromeCode::E, EWakeCategory::Heavy, 64.8f, 66.8f, 28.7f, 25.f, 2.5f);
 		Repaired(A359, nullptr, TEXT("SM_Fleet_A359_Finnair"), Plane(TEXT("a350finnair")));
 		A359->EarlyRunwayExitShare = 0.35f;   // user 18-11-2026: A350s sometimes take the early exit too
@@ -704,12 +711,13 @@ namespace ATCExample
 		UAircraftTypeData* B744 = MakeAircraftType(TEXT("B744"), TEXT("Boeing 747-400F"), EAerodromeCode::E, EWakeCategory::Heavy, 64.4f, 70.7f, 25.6f, 25.f, 2.5f);
 		Repaired(B744, nullptr, TEXT("SM_Fleet_B744_ChinaAirlines"), Plane(TEXT("747chinaairlinescargo")));
 		AddLivery(B744, TEXT("NCA"), *Plane(TEXT("747nca")));
-		AddPaints(B744, TEXT("SM_Body_B744F"), { TEXT("CLX"), TEXT("GTI"), TEXT("UPS"), TEXT("CPA"), TEXT("MPH"), TEXT("AZG") });
+		// 01-12-2026: the painted 747s are the NCA model (747-8F) with its own GEnx engines
+		AddPaints(B744, TEXT("SM_Body_B748F"), { TEXT("CLX"), TEXT("GTI"), TEXT("UPS"), TEXT("CPA"), TEXT("MPH"), TEXT("AZG") });
 		UAircraftTypeData* A388 = MakeAircraftType(TEXT("A388"), TEXT("Airbus A380-800"), EAerodromeCode::F, EWakeCategory::Super, 79.8f, 72.7f, 32.0f, 25.f, 2.5f);
 		FitMesh(A388, *Model(TEXT("A380_Emirates/A380_Emirates/Geometries/Group_17.Group_17")), FRotator(0.f, -90.f, 0.f));
 		if (FPackageName::DoesPackageExist(TEXT("/Game/Aircraft/Fleet/SM_UAE_A388_HQ")))
 		{
-			FitMesh(A388, TEXT("/Game/Aircraft/Fleet/SM_UAE_A388_HQ.SM_UAE_A388_HQ"));   // merged HQ model, as the KLM 787
+			Repaired(A388, nullptr, TEXT("SM_Fleet_A388_Emirates"), TEXT("/Game/Aircraft/Fleet/SM_UAE_A388_HQ.SM_UAE_A388_HQ"));   // merged HQ model, as the KLM 787
 		}
 
 		// How every type flies and rolls (user 25-11-2026: the table of rotation speeds and pitch, the rest by size and weight)

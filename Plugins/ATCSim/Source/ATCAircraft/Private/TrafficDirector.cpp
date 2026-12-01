@@ -819,7 +819,7 @@ void ATrafficDirector::SpawnArrival()
 	// The other exits of its runway to the same gate: when the one it is planned on is taken it rolls on or takes an earlier one
 	if (!Request.ApproachRouteTag.IsValid())
 	{
-		for (const FGameplayTag& Other : { ArrivalRouteOf(Gates[Gate].ArrivalRoute), EarlyExit, ArrivalRouteOf(Gates[Gate].LateExitArrivalRoute) })
+		for (const FGameplayTag& Other : { ArrivalRouteOf(Gates[Gate].ArrivalRoute), EarlyExit, ArrivalRouteOf(Gates[Gate].LateExitArrivalRoute), ArrivalRouteOf(Gates[Gate].EndExitArrivalRoute) })
 		{
 			if (Other.IsValid() && Other != Request.RouteTag && Traffic->FindRoute(Other))
 			{

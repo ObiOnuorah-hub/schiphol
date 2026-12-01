@@ -13,7 +13,7 @@ NAMES = {
     'WZZ': 'Wizz Air', 'DLH': 'Lufthansa', 'SAS': 'SAS', 'FIE': 'FlyOne Armenia', 'NAX': 'Norwegian', 'AAL': 'American Airlines', 'UAL': 'United', 'LOT': 'LOT', 'LAN': 'LATAM', 'DAL': 'Delta',
     'CES': 'China Eastern', 'CAL': 'China Airlines', 'TSC': 'Air Transat', 'FIN': 'Finnair', 'QTR': 'Qatar Airways', 'SIA': 'Singapore Airlines', 'CPA': 'Cathay Pacific', 'UAE': 'Emirates', 'THA': 'Thai Airways',
     'HVN': 'Vietnam Airlines', 'KAL': 'Korean Air', 'ANZ': 'Air New Zealand', 'BAW': 'British Airways', 'EVA': 'EVA Air', 'FDX': 'FedEx', 'NCA': 'Nippon Cargo', 'CLX': 'Cargolux', 'GTI': 'Atlas Air', 'UPS': 'UPS',
-    'MPH': 'Martinair Cargo', 'AZG': 'Silk Way West', 'AUA': 'Austrian', 'DLA': 'Air Dolomiti', 'OAW': 'Helvetic'}
+    'MPH': 'Martinair Cargo', 'AZG': 'Silk Way West', 'CND': 'Corendon', 'AUA': 'Austrian', 'DLA': 'Air Dolomiti', 'OAW': 'Helvetic'}
 
 planes, packages = [], set()
 
@@ -40,7 +40,21 @@ for kind in TYPES:
     if OWN[kind] and not any(l.get_editor_property('airline') == OWN[kind] and l.get_editor_property('one_in') <= 1 for l in liveries):
         add(kind, data, OWN[kind], data.get_editor_property('mesh'), data.get_editor_property('mesh_offset'), None)
     for l in liveries:
-        add(kind, data, l.get_editor_property('airline'), l.get_editor_property('mesh'), l.get_editor_property('mesh_offset'), l.get_editor_property('paint'), ' OrangePride' if l.get_editor_property('one_in') > 1 else '')
+        paint = l.get_editor_property('paint')
+        extra = (' 100 jaar' if paint and 'K100' in paint.get_name() else ' OrangePride') if l.get_editor_property('one_in') > 1 else ''
+        add(kind, data, l.get_editor_property('airline'), l.get_editor_property('mesh'), l.get_editor_property('mesh_offset'), paint, extra)
+
+# de Corendon-747 van het hotel (geen verkeer): dezelfde romp en plek als de geschilderde 747's, met rode motoren
+cnd = unreal.load_asset('/Game/Aircraft/Fleet/Liveries/MI_b744_CND')
+b744 = unreal.load_asset('/Game/Aircraft/B744/DA_AircraftType_B744')
+for l in b744.get_editor_property('liveries') if cnd else []:
+    m = l.get_editor_property('mesh')
+    m = m if isinstance(m, unreal.StaticMesh) else unreal.load_asset(str(m.get_path_name())) if m else None
+    if m and 'SM_Body_B748F' in m.get_path_name():
+        add('B744', b744, 'CND', m, l.get_editor_property('mesh_offset'), cnd, ' (hotel)')
+        planes[-1]['slots'] = {'NACELLE': '/Game/Aircraft/Fleet/Liveries/MI_b744_CND_Motor.MI_b744_CND_Motor'}
+        packages.add('/Game/Aircraft/Fleet/Liveries/MI_b744_CND_Motor')
+        break
 
 os.makedirs(DEST + '/Content', exist_ok=True)
 json.dump(planes, open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'planes.json'), 'w'), indent=1)

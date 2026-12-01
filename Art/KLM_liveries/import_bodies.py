@@ -12,7 +12,7 @@ mel = unreal.MaterialEditingLibrary
 BODIES = {
     'b738': ('SM_Body_B738', '/Game/Datasmith/Vliegtuigen/737-8_Transavia/737-8_Transavia/Geometries/Group_219'),
     'a320': ('SM_Body_A320', '/Game/staticmeshplane/A320IBERIA'),
-    'b744': ('SM_Body_B744F', '/Game/staticmeshplane/747chinaairlinescargo'),
+    'b744': ('SM_Body_B748F', '/Game/staticmeshplane/747nca'),   # 01-12-2026: de NCA 747-8F is nu de 747-romp
     'b77w': ('SM_Body_B77W', '/Game/Aircraft/Fleet/SM_KLM_B77W_HQ'),
     'b789': ('SM_Body_B789', '/Game/Aircraft/Fleet/SM_KLM_B789_HQ'),
     'a333': ('SM_Body_A333', '/Game/staticmeshplane/a330airdelta'),
@@ -26,6 +26,16 @@ BODIES = {
     'a359sia': ('SM_Fleet_A359_Singapore', '/Game/staticmeshplane/a350singaporeairlines'),
     'a359qtr': ('SM_Fleet_A359_Qatar', '/Game/staticmeshplane/a350qatar'),
     'b744cal': ('SM_Fleet_B744_ChinaAirlines', '/Game/staticmeshplane/747chinaairlinescargo'),
+    # 01-12-2026: met echte motoren (engines.js)
+    'b77wkal': ('SM_Fleet_B77W_Korean', '/Game/staticmeshplane/777koreanair'),
+    'b77wanz': ('SM_Fleet_B77W_AirNewZealand', '/Game/staticmeshplane/777airnewzealand'),
+    'b77waal': ('SM_Fleet_B77W_American', '/Game/staticmeshplane/777americanairline'),
+    'b77lfdx': ('SM_Fleet_B77L_FedEx', '/Game/staticmeshplane/777fedex'),
+    'b77wklm': ('SM_Fleet_B77W_KLM', '/Game/Aircraft/Fleet/SM_KLM_B77W_HQ'),
+    'b789klm': ('SM_Fleet_B789_KLM', '/Game/Aircraft/Fleet/SM_KLM_B789_HQ'),
+    'a388uae': ('SM_Fleet_A388_Emirates', '/Game/Aircraft/Fleet/SM_UAE_A388_HQ'),
+    'a320vlg': ('SM_Fleet_A320_Vueling', '/Game/Datasmith/Vliegtuigen/A320_Vueling/A320_Vueling/Geometries/Group_144'),
+    'e190klc': ('SM_Fleet_E190_KLM', '/Game/Datasmith/Vliegtuigen/KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281'),
     'a320ibs': ('SM_Fleet_A320_Iberia', '/Game/staticmeshplane/A320IBERIA'),
     'b738tui': ('SM_Fleet_B738_TUI', '/Game/Datasmith/Vliegtuigen/737_TUI/737_TUI/Geometries/Group_281'),
     'a359fin': ('SM_Fleet_A359_Finnair', '/Game/staticmeshplane/a350finnair'),
@@ -82,7 +92,9 @@ def instance(folder, name, texture=None, color=None, rough=0.3):
 white = instance('/Game/Aircraft/Fleet/Bodies', 'MI_Body_Wit', None, (0.82, 0.84, 0.86))
 tyre = instance('/Game/Aircraft/Fleet/Bodies', 'MI_Body_Band', None, (0.02, 0.02, 0.022), 0.85)
 glass = instance('/Game/Aircraft/Fleet/Bodies', 'MI_Body_Glas', None, (0.006, 0.009, 0.015), 0.07)
-OWN = {'PAINT': white, 'WIT': white, 'TYRE': tyre, 'GLASS': glass,
+OWN = {'PAINT': white, 'WIT': white, 'NACELLE': white, 'TYRE': tyre, 'GLASS': glass,
+       'CORE': instance('/Game/Aircraft/Fleet/Bodies', 'MI_Body_Kern', None, (0.42, 0.43, 0.45), 0.3),
+       'PLUG': instance('/Game/Aircraft/Fleet/Bodies', 'MI_Body_Uitlaat', None, (0.07, 0.066, 0.062), 0.45),
        'LIP': instance('/Game/Aircraft/Fleet/Bodies', 'MI_Body_Inlaat', None, (0.52, 0.54, 0.57), 0.28),
        'FAN': instance('/Game/Aircraft/Fleet/Bodies', 'MI_Body_Fan', None, (0.16, 0.17, 0.19), 0.35),
        'SPIN': instance('/Game/Aircraft/Fleet/Bodies', 'MI_Body_Spinner', None, (0.012, 0.012, 0.014), 0.45),

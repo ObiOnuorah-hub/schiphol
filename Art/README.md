@@ -17,6 +17,29 @@ Alles om de vliegtuigen een beschildering te geven. De modellen zelf zijn de mod
 4. `import_bodies.py` in Unreal zet alles in `/Game/Aircraft/Fleet/Bodies` en `/Game/Aircraft/Fleet/Liveries`.
 5. Code toevoegen bij `AddPaints` en `FillEHAMTrafficMix` (`ATCExampleContent.cpp`), bouwen, `ATC.SetupFleet`.
 
+**Motoren (01-12-2026).** `engines.js` geeft elk model een echte motor. De buitenkant van de gondel blijft van het model (vorm, verf, logo's);
+de binnenkant en de achterkant worden nieuw gemaakt naar de echte motor: inlaatrand en inlaat, fan met het echte aantal bladen, spinner (met krul),
+uitlaatvanen in de bypass, kern met uitlaat en uitlaatkegel, en chevrons bij de GEnx en Trent 1000.
+
+| Motor | Bladen | Op |
+|---|---|---|
+| CFM56-7B | 24 | 737 (KLM, THY, Pegasus, Transavia, TUI) |
+| CFM56-5B | 36 | A320 (Iberia, easyJet, Vueling, geschilderd) |
+| CF34-10E | 24 | E190 |
+| CF6-80E1 / PW4000 | 34 | A330 (geschilderd / Delta) |
+| PW4056 | 38 | 747-400F China Airlines |
+| Trent XWB | 22 | A350 |
+| Trent 1000 | 20 | 787-8 Norwegian |
+| GEnx | 18 | 787-9/-10 |
+| GE90-115B | 22 | 777 (alle) |
+| GP7200 | 24 | A380 |
+
+Per model in `bodies.js`: `jets: [{ type, y, z, R, x0, x1 }]` (as en ruwe lengte van de gondel; voorkant, achterkant en stralen worden gemeten).
+Meten: `node engines.js info <map met .bin> <romp>`. De NCA 747-8F houdt zijn eigen GEnx-motoren: die waren al goed.
+**747 = NCA-model.** De geschilderde 747's (Cargolux, Atlas, UPS, Cathay, Martinair, Silk Way, Corendon) gebruiken nu het NCA-model (747-8F) als romp
+(`SM_Body_B748F`): de NCA-letters en strepen krijgen de verf, de registratie op de vleugel is weg, de buitenkant van de motoren is een eigen vlak
+`NACELLE` (Corendon: rood).
+
 **Kleurverloop.** `grad(kleur, kleur2, punten, a, b)` in `airlines.js`: een vlak dat van kleur (bij a) naar kleur2 (bij b) loopt (Corendon-staart).
 **Motoren zonder vlak in de atlas** (747): `ENGINE_COLOR` in `import_bodies.py` maakt `MI_<naam>_Motor`; die zet je zelf op slot S03 (`ATC.PlaceHotel747` doet dat).
 

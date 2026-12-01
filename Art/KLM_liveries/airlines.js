@@ -81,7 +81,7 @@ const A = {
 		return {
 			base: v, tip: '#e9ebed',
 			skin: [fill(v), above(B, '#009bde', line), band('#12205c', line.map(p => [p[0], p[1] + 0.03 * r]), 0.065 * r), poly('#009bde', [[0, B.zBot], [0.26 * r, B.zBot], [0.32 * r, n], [0, n]]),
-				title(B, ii('KLM_all', 2.2 * h, { c: '#ffffff', gap: 0.16 * r }), item(o.name || 'Royal Dutch Airlines', '#ffffff', 0.12 * r * (o.name ? 1.1 : 1), { f: 'Segoe UI Semibold', st: 0, ref: o.name ? 'h' : 'H' })), reg(B, o.reg || 'PH-BXK', '#ffffff'), ...doors(B, '#ffffff')],
+				...(o.noTitle ? [] : [title(B, ii('KLM_all', 2.2 * h, { c: '#ffffff', gap: 0.16 * r }), item(o.name || 'Royal Dutch Airlines', '#ffffff', 0.12 * r * (o.name ? 1.1 : 1), { f: 'Segoe UI Semibold', st: 0, ref: o.name ? 'h' : 'H' }))]), reg(B, o.reg || 'PH-BXK', '#ffffff'), ...doors(B, '#ffffff')],
 			fin: [fill('#eef0f2'), img('KLM_all', B.fin.cx + 0.06 * B.fin.w, B.fin.cz + 0.06 * B.fin.w, 0.6 * B.fin.w)],
 			engine: [fill('#ced2d5'), ...engImg(B, 'KLM_all', 0.2)],
 		};
@@ -348,23 +348,56 @@ const A = {
 // Corendon: de 747 PH-BFB bij het Corendon Village Hotel in Badhoevedorp (foto's Wikimedia Commons). Een passagiers-747-400,
 // dus op de vrachtromp ramen en vijf deuren per kant geschilderd. De motoren worden rood met een eigen materiaal (geen motorvlak op de 747).
 A.corendon = B => {
-	const r = B.r, red = '#e2242b', org = '#f39a1e', w = '#f6f6f5';
-	const doorX = [[7.9, 8.95], [17.1, 18.15], [30.4, 31.45], [43.0, 44.05], [53.2, 54.2]];
-	const runs = [[5.2, 7.5], [9.4, 16.8], [18.6, 30.0], [31.9, 42.6], [44.5, 52.8], [54.6, 58.6]];
-	const wz = B.win - 0.15, ww = 0.24, wh = 0.36;
+	const r = B.r, red = '#e2242b', org = '#f39a1e', w = '#f6f6f5', v = FV(B);
+	// plekken op de 747-400 (PH-BFB); op de 747-8-romp (stretch) is hij 4,1 m voor en 1,5 m achter de vleugel langer
+	const X = x => B.stretch ? (x < 15 ? x : x < 45 ? x + 4.1 : x + 5.6) * B.L / 76.3 : x;
+	const doorX = [[7.9, 8.95], [17.1, 18.15], [30.4, 31.45], [43.0, 44.05], [53.2, 54.2]].map(([a, b]) => [X(a), X(a) + 1.05]);
+	const runs = [[5.2, 7.5], [9.4, 16.8], [18.6, 30.0], [31.9, 42.6], [44.5, 52.8], [54.6, 58.6]].map(([a, b]) => [X(a), X(b)]);
+	const wz = B.win - 0.15, ww = 0.24, wh = 0.36, dz0 = B.win - 1.5, dz1 = B.win + 0.5;
 	const windows = runs.flatMap(([a, b]) => Array.from({ length: Math.floor((b - a) / 0.51) + 1 }, (_, i) => a + i * 0.51).flatMap(x => [
 		poly('#30353b', [[x - ww / 2, wz - wh / 2 + ww / 2], [x + ww / 2, wz - wh / 2 + ww / 2], [x + ww / 2, wz + wh / 2 - ww / 2], [x - ww / 2, wz + wh / 2 - ww / 2]]),
 		disc('#30353b', x, wz - wh / 2 + ww / 2, ww / 2), disc('#30353b', x, wz + wh / 2 - ww / 2, ww / 2)]));
 	const finBox = [[B.fin.x0 - 1, B.fin.z0 - 1], [B.fin.x1 + 1, B.fin.z0 - 1], [B.fin.x1 + 1, B.fin.z1 + 1], [B.fin.x0 - 1, B.fin.z1 + 1]];
+	// rood naar oranje onder de staart: van de onderkant van de staartkegel schuin omhoog naar achteren
+	const tx = k => B.tailX + k * (B.L - B.tailX), tzr = h => B.zc + h * r / 3.35;
+	const rear = [[tx(0.084), B.zBot - 1], [tx(0.196), tzr(-1.15)], [tx(0.307), tzr(0.45)], [tx(0.503), tzr(1.55)], [tx(0.726), tzr(2.65)], [B.L + 1, tzr(3.45)], [B.L + 1, B.zBot - 1]];
 	return {
 		base: w, tip: red,
 		skin: [fill(w), below(B, '#e1e4e7', [[0, T(B, -0.85)], [B.L * 0.5, T(B, -0.85)], [B.tailX, T(B, -0.72)], [B.L, T(B, 0.1)]]),
-			...windows, ...doors(B, '#a7adb3', doorX.map(([a, b]) => [a, b, 5.1, 7.1])),
-			grad(red, org, [[54.5, B.zBot - 1], [56.5, 4.6], [58.5, 6.2], [62, 7.3], [66, 8.4], [B.L + 1, 9.2], [B.L + 1, B.zBot - 1]], [57, 6.5], [68, 6.5]),
-			seq(22.5, 4.55, ii('CND_em', 2.6, { dz: -0.15, gap: -0.25 }), ii('CND_tx', 1.9)), reg(B, 'PH-BFB', '#5a5f64')],
-		fin: [grad(red, org, finBox, [64, 15.5], [70.5, 10.5]), img('CND_tx', 64.6, 14.3, 1.45, { c: '#ffffff', rot: 58 })],
+			...windows, ...doors(B, '#a7adb3', doorX.map(([a, b]) => [a, b, dz0, dz1])),
+			grad(red, org, rear, [tx(0.22), tzr(0.75)], [tx(0.84), tzr(0.75)]),
+			seq(X(22.5), B.win - 2.05, ii('CND_em', 2.6, { dz: -0.15, gap: -0.25 }), ii('CND_tx', 1.9)), reg(B, 'PH-BFB', '#5a5f64')],
+		fin: [grad(red, org, finBox, v(0.615, 0.59), v(0.963, 0.12)), img('CND_tx', ...v(0.647, 0.477), 1.45, { c: '#ffffff', rot: 58 })],
 		engine: [],
 	};
+};
+
+// KLM 100 jaar: de 787-10 PH-BKA "Oranjebloesem" (2019). Gewone KLM-beschildering met tussen deur 1 en 2 het logo van 100 jaar:
+// een witte 1, twee ringen (wit op blauw, blauw op de witte buik), kroon en KLM in de eerste, "Royal Dutch Airlines" door de tweede,
+// en een rood-wit-blauw lint erdoor. Nagemeten op een foto (Wikimedia Commons, 52 px per meter, streep op y 195)
+A.klm100 = B => {
+	const base = A.klm(B, { reg: 'PH-BKA', noTitle: true });
+	const r = B.r, blue = '#009bde', w = '#ffffff';
+	const bs = B.flat.win - 0.28 * r, S = dz => B.roll(bs + dz);
+	const X = px => B.d1 + (px - 38) / 572 * (B.d2 - B.d1), Z = py => S((195 - py) / 52);
+	const P = (px, py) => [X(px), Z(py)];
+	// wat boven de streep ligt (wit) en wat eronder (blauw): punten op de streep geplet
+	const cut = (pts, up) => pts.map(([x, z]) => [x, up ? Math.max(z, B.win - 0.28 * r) : Math.min(z, B.win - 0.28 * r)]);
+	const ringPts = (cx, cy, rx, ry, t) => {
+		const out = [], inn = [];
+		for (let i = 0; i <= 72; i++) { const a = 2 * Math.PI * i / 72; out.push(P(cx + rx * Math.cos(a), cy + ry * Math.sin(a))); inn.push(P(cx + (rx - t) * Math.cos(a), cy + (ry - t) * Math.sin(a))); }
+		return [...out, ...inn.reverse()];
+	};
+	const ring = (cx, cy, rx, ry, t) => { const p = ringPts(cx, cy, rx, ry, t); return [poly(w, cut(p, true)), poly(blue, cut(p, false))]; };
+	const one = [P(41, 240), P(61, 240), P(61, 62), P(45, 62), P(14, 84), P(14, 98), P(41, 82)];
+	const lint = [[68, 92], [100, 150], [140, 185], [200, 197], [270, 192], [345, 175], [430, 163], [492, 168], [522, 190], [521, 212]];
+	const strip = (c, dy) => band(c, lint.map(([x, y]) => P(x, y + dy)), (Z(0) - Z(7.5)) || 0.14);
+	const klmH = Z(72) - Z(132), textCap = Z(112) - Z(128);
+	base.skin.push(...ring(194, 147, 106, 92, 15), ...ring(412, 147, 112, 92, 15), poly(w, cut(one, true)), poly(blue, cut(one, false)),
+		img('KLM_all', X(184), (Z(72) + Z(132)) / 2, klmH, { c: w }),
+		seq(X(262), Z(130), item('Royal Dutch Airlines', w, textCap, { f: 'Segoe UI Semibold', st: 0, ref: 'H' })),
+		strip('#c8102e', -7.5), strip(w, 0), strip('#21468b', 7.5));
+	return base;
 };
 
 // type, ICAO-code, ontwerp
@@ -372,7 +405,7 @@ const LIST = [
 	['b738', 'KLM', B => A.klm(B)], ['b738', 'THY', A.turkish], ['b738', 'PGT', A.pegasus],
 	['b744', 'CLX', A.cargolux], ['b744', 'GTI', A.atlas], ['b744', 'UPS', A.ups], ['b744', 'CPA', B => A.cathay(B, true)], ['b744', 'MPH', A.martinair], ['b744', 'AZG', A.silkway], ['b744', 'CND', A.corendon],
 	['b77w', 'UAE', A.emirates], ['b77w', 'QTR', A.qatar], ['b77w', 'BAW', A.british], ['b77w', 'EVA', A.eva],
-	['b789', 'AAL', A.american], ['b789', 'UAL', A.united], ['b789', 'LOT', A.lot], ['b789', 'LAN', A.latam],
+	['b789', 'AAL', A.american], ['b789', 'UAL', A.united], ['b789', 'LOT', A.lot], ['b789', 'LAN', A.latam], ['b789', 'K100', A.klm100],
 	['a320', 'WZZ', A.wizz], ['a320', 'DLH', A.lufthansa], ['a320', 'SAS', A.sas], ['a320', 'FIE', A.flyone],
 	['a333', 'KLM', B => A.klm(B, { reg: 'PH-AKD' })], ['a333', 'THY', A.turkish], ['a333', 'CES', A.chinaeastern], ['a333', 'CAL', A.chinaairlines], ['a333', 'TSC', A.airtransat],
 	['a359', 'KLM', B => A.klm(B, { reg: 'PH-KLA' })], ['a359', 'CPA', B => A.cathay(B)], ['a359', 'DLH', A.lufthansa], ['a359', 'UAE', A.emirates], ['a359', 'THA', A.thai], ['a359', 'HVN', A.vietnam],

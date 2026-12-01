@@ -178,12 +178,12 @@
   "type": "A320",
   "typename": "Airbus A320",
   "airline": "Vueling",
-  "mesh": "/Game/Datasmith/Vliegtuigen/A320_Vueling/A320_Vueling/Geometries/Group_144.Group_144",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_A320_Vueling.SM_Fleet_A320_Vueling",
   "paint": null,
   "loc": [
    1793.6045369198882,
-   1789.9999774024473,
-   -0.649848565855958
+   1790.0000553740247,
+   -0.6498484019431848
   ],
   "rot": [
    0.0761104673147202,
@@ -191,7 +191,7 @@
    -90.00000000000001
   ],
   "scale": [
-   1.0407919883728027,
+   1.0407921075820923,
    0.999518096446991,
    0.999518096446991
   ],
@@ -453,10 +453,10 @@
   "type": "B789",
   "typename": "Boeing 787-9",
   "airline": "KLM",
-  "mesh": "/Game/Aircraft/Fleet/SM_KLM_B789_HQ.SM_KLM_B789_HQ",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B789_KLM.SM_Fleet_B789_KLM",
   "paint": null,
   "loc": [
-   104.57023836986849,
+   104.57024599926302,
    0.00012878244160674512,
    -0.33822300761198515
   ],
@@ -578,8 +578,33 @@
   "type": "B78X",
   "typename": "Boeing 787-10",
   "airline": "KLM",
-  "mesh": "/Game/Aircraft/Fleet/SM_KLM_B789_HQ.SM_KLM_B789_HQ",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B789_KLM.SM_Fleet_B789_KLM",
   "paint": null,
+  "loc": [
+   113.72847513149162,
+   0.00012878244160674512,
+   -0.36784450772507216
+  ],
+  "rot": [
+   -0.007803109474480155,
+   7.765026077791789e-19,
+   -90.00000000000001
+  ],
+  "scale": [
+   1.054985761642456,
+   1.1282343864440918,
+   1.1282343864440918
+  ],
+  "span": 60.099998474121094,
+  "length": 68.30000305175781,
+  "wheelbase": 30.0
+ },
+ {
+  "type": "B78X",
+  "typename": "Boeing 787-10",
+  "airline": "KLM 100 jaar",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B789.SM_Body_B789",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b789_K100.MI_b789_K100",
   "loc": [
    113.72847513149162,
    0.00012878244160674512,
@@ -978,11 +1003,11 @@
   "type": "B77W",
   "typename": "Boeing 777-300ER",
   "airline": "Korean Air",
-  "mesh": "/Game/staticmeshplane/777koreanair.777koreanair",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B77W_Korean.SM_Fleet_B77W_Korean",
   "paint": null,
   "loc": [
    8.211737686456729,
-   0.0006103393388912082,
+   0.00048827147111296654,
    0.01313497433348753
   ],
   "rot": [
@@ -1028,11 +1053,11 @@
   "type": "B77W",
   "typename": "Boeing 777-300ER",
   "airline": "KLM",
-  "mesh": "/Game/Aircraft/Fleet/SM_KLM_B77W_HQ.SM_KLM_B77W_HQ",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B77W_KLM.SM_Fleet_B77W_KLM",
   "paint": null,
   "loc": [
    8.211615612842365,
-   0.0006103393388912082,
+   0.00048827147111296654,
    0.013138967168583975
   ],
   "rot": [
@@ -1053,7 +1078,7 @@
   "type": "B77W",
   "typename": "Boeing 777-300ER",
   "airline": "Air New Zealand",
-  "mesh": "/Game/staticmeshplane/777airnewzealand.777airnewzealand",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B77W_AirNewZealand.SM_Fleet_B77W_AirNewZealand",
   "paint": null,
   "loc": [
    -12.97599555461693,
@@ -1078,11 +1103,11 @@
   "type": "B77W",
   "typename": "Boeing 777-300ER",
   "airline": "American Airlines",
-  "mesh": "/Game/staticmeshplane/777americanairline.777americanairline",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B77W_American.SM_Fleet_B77W_American",
   "paint": null,
   "loc": [
    8.21175498565691,
-   0.0006103393388912082,
+   0.00048827147111296654,
    0.013134977521940552
   ],
   "rot": [
@@ -1203,10 +1228,10 @@
   "type": "B77L",
   "typename": "Boeing 777F",
   "airline": "FedEx",
-  "mesh": "/Game/staticmeshplane/777fedex.777fedex",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_B77L_FedEx.SM_Fleet_B77L_FedEx",
   "paint": null,
   "loc": [
-   0.32812049199381477,
+   0.32813575078287727,
    0.0007324072503251955,
    0.015889776139701838
   ],
@@ -1278,22 +1303,22 @@
   "type": "B744",
   "typename": "Boeing 747-400F",
   "airline": "Cargolux",
-  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B748F.SM_Body_B748F",
   "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_CLX.MI_b744_CLX",
   "loc": [
-   -169.25457824311468,
-   0.0,
-   0.8225013150678242
+   -54.3215313569263,
+   0.00022444756177719682,
+   0.1899491004430755
   ],
   "rot": [
-   0.11318499594926838,
-   -1.2424041724466862e-17,
-   -90.00000000000001
+   0.040885273367166526,
+   -9.318031293350147e-18,
+   -90.0
   ],
   "scale": [
-   0.9730945229530334,
-   0.9970574378967285,
-   0.9970574378967285
+   0.9193372130393982,
+   0.9112942218780518,
+   0.9112942218780518
   ],
   "span": 64.4000015258789,
   "length": 70.69999694824219,
@@ -1303,22 +1328,22 @@
   "type": "B744",
   "typename": "Boeing 747-400F",
   "airline": "Atlas Air",
-  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B748F.SM_Body_B748F",
   "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_GTI.MI_b744_GTI",
   "loc": [
-   -169.25457824311468,
-   0.0,
-   0.8225013150678242
+   -54.3215313569263,
+   0.00022444756177719682,
+   0.1899491004430755
   ],
   "rot": [
-   0.11318499594926838,
-   -1.2424041724466862e-17,
-   -90.00000000000001
+   0.040885273367166526,
+   -9.318031293350147e-18,
+   -90.0
   ],
   "scale": [
-   0.9730945229530334,
-   0.9970574378967285,
-   0.9970574378967285
+   0.9193372130393982,
+   0.9112942218780518,
+   0.9112942218780518
   ],
   "span": 64.4000015258789,
   "length": 70.69999694824219,
@@ -1328,22 +1353,22 @@
   "type": "B744",
   "typename": "Boeing 747-400F",
   "airline": "UPS",
-  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B748F.SM_Body_B748F",
   "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_UPS.MI_b744_UPS",
   "loc": [
-   -169.25457824311468,
-   0.0,
-   0.8225013150678242
+   -54.3215313569263,
+   0.00022444756177719682,
+   0.1899491004430755
   ],
   "rot": [
-   0.11318499594926838,
-   -1.2424041724466862e-17,
-   -90.00000000000001
+   0.040885273367166526,
+   -9.318031293350147e-18,
+   -90.0
   ],
   "scale": [
-   0.9730945229530334,
-   0.9970574378967285,
-   0.9970574378967285
+   0.9193372130393982,
+   0.9112942218780518,
+   0.9112942218780518
   ],
   "span": 64.4000015258789,
   "length": 70.69999694824219,
@@ -1353,22 +1378,22 @@
   "type": "B744",
   "typename": "Boeing 747-400F",
   "airline": "Cathay Pacific Cargo",
-  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B748F.SM_Body_B748F",
   "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_CPA.MI_b744_CPA",
   "loc": [
-   -169.25457824311468,
-   0.0,
-   0.8225013150678242
+   -54.3215313569263,
+   0.00022444756177719682,
+   0.1899491004430755
   ],
   "rot": [
-   0.11318499594926838,
-   -1.2424041724466862e-17,
-   -90.00000000000001
+   0.040885273367166526,
+   -9.318031293350147e-18,
+   -90.0
   ],
   "scale": [
-   0.9730945229530334,
-   0.9970574378967285,
-   0.9970574378967285
+   0.9193372130393982,
+   0.9112942218780518,
+   0.9112942218780518
   ],
   "span": 64.4000015258789,
   "length": 70.69999694824219,
@@ -1378,22 +1403,22 @@
   "type": "B744",
   "typename": "Boeing 747-400F",
   "airline": "Martinair Cargo",
-  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B748F.SM_Body_B748F",
   "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_MPH.MI_b744_MPH",
   "loc": [
-   -169.25457824311468,
-   0.0,
-   0.8225013150678242
+   -54.3215313569263,
+   0.00022444756177719682,
+   0.1899491004430755
   ],
   "rot": [
-   0.11318499594926838,
-   -1.2424041724466862e-17,
-   -90.00000000000001
+   0.040885273367166526,
+   -9.318031293350147e-18,
+   -90.0
   ],
   "scale": [
-   0.9730945229530334,
-   0.9970574378967285,
-   0.9970574378967285
+   0.9193372130393982,
+   0.9112942218780518,
+   0.9112942218780518
   ],
   "span": 64.4000015258789,
   "length": 70.69999694824219,
@@ -1403,22 +1428,22 @@
   "type": "B744",
   "typename": "Boeing 747-400F",
   "airline": "Silk Way West",
-  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B744F.SM_Body_B744F",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B748F.SM_Body_B748F",
   "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_AZG.MI_b744_AZG",
   "loc": [
-   -169.25457824311468,
-   0.0,
-   0.8225013150678242
+   -54.3215313569263,
+   0.00022444756177719682,
+   0.1899491004430755
   ],
   "rot": [
-   0.11318499594926838,
-   -1.2424041724466862e-17,
-   -90.00000000000001
+   0.040885273367166526,
+   -9.318031293350147e-18,
+   -90.0
   ],
   "scale": [
-   0.9730945229530334,
-   0.9970574378967285,
-   0.9970574378967285
+   0.9193372130393982,
+   0.9112942218780518,
+   0.9112942218780518
   ],
   "span": 64.4000015258789,
   "length": 70.69999694824219,
@@ -1428,17 +1453,17 @@
   "type": "A388",
   "typename": "Airbus A380-800",
   "airline": "Emirates",
-  "mesh": "/Game/Aircraft/Fleet/SM_UAE_A388_HQ.SM_UAE_A388_HQ",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Fleet_A388_Emirates.SM_Fleet_A388_Emirates",
   "paint": null,
   "loc": [
-   -89.33735567897702,
+   -89.33729464381975,
    0.016323398929671384,
-   0.06315786998698839
+   0.06315786219560525
   ],
   "rot": [
-   0.008214085362851621,
+   0.008214084431529047,
    -1.5530052155583578e-18,
-   -90.00000000000001
+   -90.0
   ],
   "scale": [
    1.0054231882095337,
@@ -1448,5 +1473,33 @@
   "span": 79.80000305175781,
   "length": 72.69999694824219,
   "wheelbase": 32.0
+ },
+ {
+  "type": "B744",
+  "typename": "Boeing 747-400F",
+  "airline": "Corendon (hotel)",
+  "mesh": "/Game/Aircraft/Fleet/Bodies/SM_Body_B748F.SM_Body_B748F",
+  "paint": "/Game/Aircraft/Fleet/Liveries/MI_b744_CND.MI_b744_CND",
+  "loc": [
+   -54.3215313569263,
+   0.00022444756177719682,
+   0.1899491004430755
+  ],
+  "rot": [
+   0.040885273367166526,
+   -9.318031293350147e-18,
+   -90.0
+  ],
+  "scale": [
+   0.9193372130393982,
+   0.9112942218780518,
+   0.9112942218780518
+  ],
+  "span": 64.4000015258789,
+  "length": 70.69999694824219,
+  "wheelbase": 25.600000381469727,
+  "slots": {
+   "NACELLE": "/Game/Aircraft/Fleet/Liveries/MI_b744_CND_Motor.MI_b744_CND_Motor"
+  }
  }
 ]

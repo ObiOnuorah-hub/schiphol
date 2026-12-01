@@ -86,6 +86,8 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.CheckRoutes` | Controleert of de taxiroutes van EHAM op het asfalt liggen (log + `Saved/ATC/route_check.png`), waarschuwt als een aankomstroute dwars op zijn stand eindigt, en zet bij elke aankomstroute hoeveel baan erachter ligt (voor de landing) |
 | `ATC.AddParallelRoutes` | Geeft elke EHAM-vertrek- en aankomstroute een parallelle variant over de andere taxibaan, waar die er is (`Alternatives`; plaatje `Saved/ATC/parallel_routes.png`). Opnieuw draaien vervangt ze. Kopie van de map in `Saved/Backup_before_ParallelRoutes` |
 | `ATC.AddParkedGates` | De vliegtuigen die in de EHAM-map geparkeerd staan (statische en skeletal modellen uit `Datasmith/Vliegtuigen`) doen mee in het verkeer: elk krijgt een gate op zijn stand, of houdt de verkeersgate waar hij al op staat. Nieuwe tags gaan eerst in `ATCSimTags.ini`: dan de editor opnieuw starten en nog een keer draaien. Daarna `ATC.CheckRoutes` en `ATC.AddParallelRoutes`. `list` = alleen laten zien. Kopie van de map in `Saved/Backup_before_ParkedGates` |
+| `ATC.AddEndExits [list]` | Elke gate een aankomst op 27 over de laatste afrit aan het einde van de baan (`Route.EHAM.<gate>.End.Arr27`): daar rolt een landing naartoe als zijn andere afritten bezet zijn. Daarna `ATC.CheckRoutes`. Kopie in `Saved/Backup_before_EndExits` |
+| `ATC.ReplaceMapModels <map> <mesh> <verf> [list]` | Zet ons model op de plek van de geparkeerde modellen uit die Datasmith-map die geen gate zijn (bijv. de kapotte KLM 100 jaar 787-10: `787-10_KLM /Game/Aircraft/Fleet/Bodies/SM_Body_B789 /Game/Aircraft/Fleet/Liveries/MI_b789_K100`) |
 | `ATC.AddRunwayRoutes Rwy36C:24/36L Rwy18L:36L/24 Arr06:far Arr18C` | Routes voor de andere baancombinaties bij de gates die er zijn: `Rwy36C:24/36L` = wie nu van 24 vertrekt krijgt ook een route naar 36C (lukt dat niet: 36L), vanaf het eind van zijn pushback; `Arr06` = elke gate een aankomst van 06, die op het laatst over zijn eigen aankomstroute gaat (`Arr06:far`: ook de smalle toestellen over de verre afrit). Tags eerst in `ATCSimTags.ini`. Daarna `ATC.CheckRoutes`. `list` = alleen laten zien (+ `Saved/ATC/eham_runway_routes.png`). Kopie van de map in `Saved/Backup_before_RunwayRoutes` |
 | `ATC.RemoveRoutes Rwy36C Rwy18L` | Haalt de routes weg waarvan de tag zo eindigt en slaat de map op. Daarna pas de tags uit `ATCSimTags.ini` halen. `list` = alleen laten zien |
 | `ATC.ProbeEHAMGates 36L 36C D7 E18` | Probeert routes voor stands zonder iets te plaatsen (log + `Saved/ATC/eham_probe.png`) |
@@ -173,8 +175,9 @@ Scenario's: `Spawns` (tijd, spawnpunt of route, aantal, interval) en `bStartTraf
 - **Pushback** start pas als het pushbackpad en het eerste stuk van de taxiroute erna vrij zijn. Op de eerste 700 m van die taxiroute
   mag dan niemand meer tegen hem in komen (`ReserveAheadM`): een pier-taxibaan is van de vertrekker tot hij erdoor is.
 - **Landing** vraagt op final zijn afrit aan: tot 90 m naast de baan plus de eigen lengte, op de aankomstroute of een parallelle baan
-  die vrij is (daarna blijft hij op die baan). Is er 1,5 km voor de drempel nog geen vrij, dan maakt hij een doorstart en verlaat hij
-  het circuit.
+  die vrij is (daarna blijft hij op die baan). Is zijn afrit bezet, dan rolt hij door naar de volgende of remt hij voor een eerdere;
+  zijn die ook bezet, dan rolt hij door tot het einde van de baan en gaat hij daar eraf (01-12-2026, routes `Route.EHAM.<gate>.End.Arr27`
+  van `ATC.AddEndExits`). Pas als ook dat einde bezet is maakt hij een doorstart en verlaat hij het circuit.
 - **Wachtstapel.** Een landing verschijnt pas op final als een afrit nu vrij te maken is (niemand erop, niemand die er langer op wacht)
   en de vorige landing op die baan 75 s eerder kwam. Hoogstens 5 min, daarna komt hij toch (`MaxHoldingSeconds`,
   `LandingSpacingSeconds`).
@@ -275,7 +278,9 @@ op hun gate tot de banen weer wisselen.
 **Start en landing per type** (`UAircraftTypeData::Handling`, gevuld door `ATC.SetupFleet`): VR, pitch, rotatiesnelheid, startlengte, klimhoek,
 grondeffect, flare, float, neus omhoog houden, rolsnelheid. Elke vlucht heeft zijn eigen gewicht, dus niemand roteert op dezelfde plek.
 Pitch, bank en klimhoek hebben traagheid: geen schokken. Na de landing komen de spoilers (kleine knik van de neus), gaat de neus langzaam
-omlaag en komen de remmen geleidelijk in. Waait het in het weerbeeld (14 kt of meer), dan landt hij met die zijwind; op een natte baan zet
+omlaag en komen de remmen geleidelijk in: autobrake tot de uitrolsnelheid (50 tot 60 kt, wide-bodies wat lager), die hij vasthoudt, en
+pas vlak voor zijn afrit remt hij (ongeveer 1,4 m/s2) tot afritsnelheid. Wie al langzaam was en nog ver moet (doorgerold naar een
+latere afrit of het einde) geeft weer wat gas tot ongeveer 30 kt (01-12-2026: "snelheid op de grond hoog, maar realistisch"). Waait het in het weerbeeld (14 kt of meer), dan landt hij met die zijwind; op een natte baan zet
 hij hem vaker stevig neer. Daarna rolt hij zonder sprong de afrit op (`BlendOffset`).
 
 **Taxiën.** De oorsprong is het midden van het hoofdlandingsgestel, gemeten op het model (bij de A380 zat dat 5 m verkeerd). De neus stuurt op
@@ -502,6 +507,10 @@ Het effect zelf draait altijd op 3000 deeltjes, dus de kosten zijn bij lichte en
 ## Vliegtuigmodellen
 Elk model wordt apart op lengte en spanwijdte geschaald (787-9: 62,8 × 60,1 m). A320, 777-300ER en A350-900 gebruiken de modellen uit
 `Content/staticmeshplane`; de neus wordt automatisch gevonden (de staart is het hoogste punt). De 737-800 heeft nog geen model (blokken).
+**Echte motoren (01-12-2026).** Alle vliegtuigen hebben motoren naar het echte type (CFM56, CF34, CF6, PW4000, Trent, GEnx, GE90, GP7200): het echte aantal
+fanbladen, spinner, uitlaat met kern en uitlaatkegel (`Art/KLM_liveries/engines.js`). De modellen die direct in het verkeer stonden (777's van KLM,
+Korean, Air New Zealand, American en FedEx, de KLM 787, de A380, Vueling en KLM Cityhopper) hebben daarvoor een gerepareerde kopie
+(`/Game/Aircraft/Fleet/Bodies/SM_Fleet_*`). De geschilderde 747's zijn het NCA-model (747-8F, `SM_Body_B748F`) met zijn eigen GEnx-motoren.
 
 **Corendon-747 bij het hotel** (01-12-2026). In de map stond een NCA-747 alleen, 2,8 km van het platform: bij het Corendon Village Hotel
 in Badhoevedorp, waar echt een 747 in de tuin staat (PH-BFB). `ATC.PlaceHotel747` zet daar onze 747-romp met de Corendon-beschildering

@@ -131,9 +131,13 @@ for kind in types:
         comp.set_static_mesh(mesh)
         t = unreal.Transform(unreal.Vector(p['loc'][0] + (x - nose) * M, p['loc'][1] + y * M, p['loc'][2]), unreal.Rotator(p['rot'][0], p['rot'][1], p['rot'][2]), unreal.Vector(*p['scale']))
         a.set_actor_transform(t, False, True)
+        slots = [str(m.material_slot_name) for m in mesh.static_materials]
         if p['paint']:
-            slots = [str(m.material_slot_name) for m in mesh.static_materials]
             comp.set_material(slots.index('PAINT'), unreal.load_asset(p['paint']))
+        # losse vlakken met een eigen kleur (de rode motoren van Corendon)
+        for slot, mat in (p.get('slots') or {}).items():
+            if slot in slots:
+                comp.set_material(slots.index(slot), unreal.load_asset(mat))
         words(p['airline'], (x + 7) * M, y * M, 260, 260, (255, 255, 255), 'Bordje %s %s' % (p['airline'], kind), folder + '/Bordjes')
         words(p['typename'], (x + 7) * M, y * M, 110, 130, (190, 205, 220), 'Type %s %s' % (p['airline'], kind), folder + '/Bordjes')
     x -= row[0]['length'] + 32.0
