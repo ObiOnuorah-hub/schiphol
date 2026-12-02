@@ -77,6 +77,9 @@ public:
 	TSet<FName> PlanTaxiFor;
 	int32 PlanTaxiNext = 0;
 
+	/** atc.DynamicRoutes 1: every departure and arrival taxis a route worked out over the taxi network (step 4); the fixed routes are the fallback. */
+	static bool UsesDynamicRoutes();
+
 	/** Cmd.Pushback (parameter: Pushback.*), Cmd.Taxi (parameter: Route.*, empty = assigned), Cmd.HoldPosition, Cmd.Continue. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Traffic")
 	bool SendCommand(FName Callsign, FGameplayTag Command, FGameplayTag Parameter);

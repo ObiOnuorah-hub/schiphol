@@ -9,7 +9,10 @@
 #include "PushbackControllerComponent.h"
 #include "Stand.h"
 #include "TaxiControllerComponent.h"
+#include "TaxiGraphData.h"
 #include "TaxiNetworkSubsystem.h"
+#include "TaxiPlanner.h"
+#include "TaxiRoute.h"
 #include "TrafficSubsystem.h"
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -331,6 +334,7 @@ void AATCAircraft::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		Traffic->UnregisterAircraft(this);
 	}
 	LeaveTaxiNetwork();
+	DropPlannedTaxiIn();
 	// Removed while still parked (a scenario clears the airport): the map's own model stands there again
 	for (const TWeakObjectPtr<AActor>& Model : StoodInFor)
 	{
@@ -603,6 +607,8 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	bGoingAround = false;
 	LandingRoute = Route;
 	ExitLane = Route;
+	DropPlannedTaxiIn();
+	PlannedTaxiInFor = nullptr;
 	LandingStartCm = StartCm;
 	LandingEndCm = EndCm;
 	// Direction from two points on the rollout: the spline tangent at its very first point can be zero
@@ -826,6 +832,11 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 		}
 		Route = LandingRoute.Get();
 	}
+	// Its exit known: its way in over the network for that lane (nothing when it has it already)
+	if (bExitReserved)
+	{
+		PlanTaxiIn();
+	}
 	// Nobody else down on this runway any more when it crosses the threshold: no landing still rolling out, and nothing
 	// standing on the part it will roll over (30-11-2026: a landing that had just turned onto its exit stood still on 06,
 	// the next one landed on it). The real rule: no landing clearance before the runway is free
@@ -1021,7 +1032,26 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 					bTaxiInReserved = ReserveTaxiIn(Better);
 				}
 			}
+			// Its way in planned over the network (atc.DynamicRoutes), when it is for this lane and the network knows it
+			// already (else the fixed lane: learning it now would cost tens of milliseconds in this frame)
+			ATaxiRoute* Planned = PlannedTaxiIn.Get();
+			if (Planned && PlannedTaxiInFor.Get() == Lane && !Network->IsPending(Planned))
+			{
+				Network->CancelReservations(this);
+				bTaxiInReserved = ReserveTaxiIn(Planned);
+				TaxiController->SetTemporaryRoute(Planned);   // gone again when it is done with it
+				PlannedTaxiIn = nullptr;
+				UE_LOG(LogATC, Display, TEXT("%s taxis in over its planned way (%.0f m instead of %.0f m)"), *Identity->Callsign.ToString(),
+					Planned->GetLength() / 100.f, Lane->GetLength() / 100.f);
+				Lane = Planned;
+			}
+			else if (Planned)
+			{
+				UE_LOG(LogATC, Display, TEXT("%s taxis in over the fixed route %s: its planned way is %s"), *Identity->Callsign.ToString(), *Lane->RouteTag.ToString(),
+					PlannedTaxiInFor.Get() != Lane ? TEXT("for another lane") : TEXT("not known to the taxi network yet"));
+			}
 		}
+		DropPlannedTaxiIn();
 		// No jump: it keeps its place and heading and joins the line of the exit as it rolls
 		Movement->SetPath(Route->Spline, ETravelDirection::Forward, true, LandingStartCm, false);
 		// Off the runway first: until it is on its stand it goes before ground traffic, or it blocks its runway's exits
@@ -1210,6 +1240,36 @@ bool AATCAircraft::ReserveTaxiIn(ATaxiRoute* Lane, bool bCheckOnly)
 	return Network->ReserveTwoWay(this, UTaxiNetworkSubsystem::TaxiInRequest(Lane, StartCm, AircraftType), Blocker, bCheckOnly);
 }
 
+void AATCAircraft::PlanTaxiIn()
+{
+	ATaxiRoute* Lane = ExitLane.Get();
+	if (!UTrafficSubsystem::UsesDynamicRoutes() || !Lane || PlannedTaxiInFor.Get() == Lane)
+	{
+		return;
+	}
+	DropPlannedTaxiIn();
+	PlannedTaxiInFor = Lane;
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	if (!Graph)
+	{
+		return;
+	}
+	const double StartSeconds = FPlatformTime::Seconds();
+	FString What;
+	PlannedTaxiIn = ATCTaxiPlanner::SpawnArrivalRoute(GetWorld(), *Graph, Lane, AircraftType, &What);
+	UE_LOG(LogATC, Display, TEXT("%s: way in from the exit of %s %s in %.1f ms: %s"), *Identity->Callsign.ToString(), *Lane->RouteTag.ToString(),
+		PlannedTaxiIn.IsValid() ? TEXT("planned over the network") : TEXT("stays the fixed route"), (FPlatformTime::Seconds() - StartSeconds) * 1000.0, *What);
+}
+
+void AATCAircraft::DropPlannedTaxiIn()
+{
+	if (ATaxiRoute* Planned = PlannedTaxiIn.Get())
+	{
+		Planned->Destroy();
+	}
+	PlannedTaxiIn = nullptr;
+}
+
 void AATCAircraft::StartGoAround()
 {
 	// Missed approach: full power and climb straight ahead; it leaves the circuit (it does not come back here)
@@ -1229,6 +1289,7 @@ void AATCAircraft::StartGoAround()
 			? *FString::Printf(TEXT("held by %s"), *IAircraftInfo::Execute_GetCallsign(Blocker).ToString()) : TEXT("held"), *State);
 	}
 	LeaveTaxiNetwork();
+	DropPlannedTaxiIn();
 	bLanding = false;
 	bGoingAround = true;
 	bTakeoffOnLine = false;

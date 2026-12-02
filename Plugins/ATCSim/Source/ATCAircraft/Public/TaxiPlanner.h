@@ -97,6 +97,15 @@ namespace ATCTaxiPlanner
 	ATCAIRCRAFT_API ATaxiRoute* SpawnRoute(UWorld* World, const UTaxiGraphData& Graph, const FTaxiPlan& Plan, const FTaxiRouteSpec& Spec);
 
 	/**
+	 * An arrival's way in over the network (step 4): the arrival route Fixed (one lane of it) exactly as it is up to 30 m
+	 * past where it has left the runway (the same rollout, runway exit and claims), then the cheapest way over the network
+	 * to its stand (the gate in its tag), then Fixed again from 20 m past where that way has joined it for good (the same
+	 * lead-in and parking). A new temporary route with Fixed's tag. Null when there is no such way or it is Fixed's own;
+	 * OutWhy: why, or what it is made of.
+	 */
+	ATCAIRCRAFT_API ATaxiRoute* SpawnArrivalRoute(UWorld* World, const UTaxiGraphData& Graph, const ATaxiRoute* Fixed, const UAircraftTypeData* Type, FString* OutWhy = nullptr);
+
+	/**
 	 * The cheapest route (A*) over the network. A route goes on from an edge to the next only where their directions meet
 	 * (within 35 degrees): the curves of the network are its turns, it never turns back or cuts a corner.
 	 */

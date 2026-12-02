@@ -261,6 +261,13 @@ private:
 	 * earlier one it can still make. Reserves it; false when none is free: then it goes around.
 	 */
 	bool TryOtherExit();
+	/**
+	 * atc.DynamicRoutes: its way in planned over the taxi network for ExitLane (ATCTaxiPlanner::SpawnArrivalRoute), made
+	 * while it is still on final so the network knows it by the time it turns off. A planned way for another lane goes.
+	 */
+	void PlanTaxiIn();
+	/** The planned way in it did not take (a go-around, another exit, gone). */
+	void DropPlannedTaxiIn();
 	void StartGoAround();
 
 	bool bTakingOff = false;
@@ -289,6 +296,9 @@ private:
 	TArray<TWeakObjectPtr<ATaxiRoute>> OtherExits;
 	/** The lane its exit is reserved on: it taxis in on that one. */
 	TWeakObjectPtr<ATaxiRoute> ExitLane;
+	/** Its planned way in (PlanTaxiIn) and the lane it was made for (also when none could be made: not tried again). */
+	TWeakObjectPtr<ATaxiRoute> PlannedTaxiIn;
+	TWeakObjectPtr<ATaxiRoute> PlannedTaxiInFor;
 	float LandingStartCm = 0.f;
 	float LandingEndCm = -1.f;
 	FVector TouchdownPoint = FVector::ZeroVector;

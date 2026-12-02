@@ -15,6 +15,15 @@
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
 
+static TAutoConsoleVariable<int32> CVarDynamicRoutes(TEXT("atc.DynamicRoutes"), 0,
+	TEXT("1: taxi routes worked out over the taxi network: departures from their pushback to the runway, arrivals from their runway exit to their stand. ")
+	TEXT("The fixed routes stay as the fallback (no way found, or no taxi network). 0: the fixed routes (ATC.PlanTaxi for single departures)."));
+
+bool UTrafficSubsystem::UsesDynamicRoutes()
+{
+	return CVarDynamicRoutes.GetValueOnGameThread() != 0;
+}
+
 bool UTrafficSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
@@ -85,7 +94,7 @@ ATaxiRoute* UTrafficSubsystem::FindRoute(FGameplayTag RouteTag) const
 {
 	for (const TWeakObjectPtr<ATaxiRoute>& Entry : Routes)
 	{
-		if (Entry.IsValid() && Entry->RouteTag == RouteTag)
+		if (Entry.IsValid() && Entry->RouteTag == RouteTag && !Entry->bTemporary)
 		{
 			return Entry.Get();
 		}
@@ -303,10 +312,10 @@ bool UTrafficSubsystem::SendCommand(FName Callsign, FGameplayTag Command, FGamep
 		Request.TaxiRouteAfter = AssignedRoute;
 		Request.bAutoTaxi = Identity ? Identity->bAutoTaxiAfterPushback : true;
 		Request.bRequiresApproval = Identity && Identity->bPushbackNeedsApproval;
-		// Step 3: a taxi route worked out over the network instead of the fixed one (ATC.PlanTaxi)
+		// A taxi route worked out over the network instead of the fixed one (atc.DynamicRoutes, ATC.PlanTaxi)
 		const bool bListed = PlanTaxiFor.Contains(Callsign);
 		ATaxiRoute* Planned = nullptr;
-		if (bListed || PlanTaxiNext > 0)
+		if (bListed || PlanTaxiNext > 0 || UsesDynamicRoutes())
 		{
 			Planned = PlanDepartureRoute(Target, Identity && Identity->Stand ? Identity->Stand->FindPushbackRoute(Parameter) : nullptr, AssignedRoute);
 			Request.TaxiRouteAfter = Planned ? Planned : AssignedRoute;
@@ -322,7 +331,7 @@ bool UTrafficSubsystem::SendCommand(FName Callsign, FGameplayTag Command, FGamep
 				{
 					PlanTaxiFor.Remove(Callsign);
 				}
-				else
+				else if (PlanTaxiNext > 0)
 				{
 					--PlanTaxiNext;
 				}
@@ -336,6 +345,13 @@ bool UTrafficSubsystem::SendCommand(FName Callsign, FGameplayTag Command, FGamep
 	else if (Command == TAG_ATC_Cmd_Taxi)
 	{
 		ATaxiRoute* Route = Parameter.IsValid() ? FindRoute(Parameter) : AssignedRoute;
+		// Its planned route stands in for the fixed one with the same tag (atc.DynamicRoutes, ATC.PlanTaxi)
+		const UTaxiControllerComponent* Taxi = Target->FindComponentByClass<UTaxiControllerComponent>();
+		ATaxiRoute* Planned = Taxi ? Taxi->GetTemporaryRoute() : nullptr;
+		if (Route && Planned && Planned->bTemporary && Planned->RouteTag == Route->RouteTag)
+		{
+			Route = Planned;
+		}
 		bAccepted = IAircraftCommands::Execute_StartTaxi(Target, Route);
 	}
 	else if (Command == TAG_ATC_Cmd_HoldPosition)

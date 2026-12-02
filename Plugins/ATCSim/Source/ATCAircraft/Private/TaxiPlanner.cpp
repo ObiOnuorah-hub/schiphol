@@ -261,6 +261,12 @@ TArray<FVector> FTaxiPlan::Points(const UTaxiGraphData& Graph) const
 
 namespace ATCTaxiPlanner
 {
+	/**
+	 * A stop with clearance before every runway the route enters between FromCm and ToCm (Nodes: those of its plan, for the
+	 * painted holding positions). TakeoffEnd: the runway it lines up on at its end, whose stop is its holding point.
+	 */
+	void AddRunwayStops(ATaxiRoute* Route, const UTaxiGraphData& Graph, const TArray<int32>& Nodes, const UAircraftTypeData* Type, FName TakeoffEnd, float FromCm, float ToCm);
+
 	const FTaxiGraphRunway* FindRunwayEnd(const UTaxiGraphData& Graph, FName End, FVector2D* OutWay)
 	{
 		const FTaxiGraphRunway* Runway = Graph.Runways.FindByPredicate([End](const FTaxiGraphRunway& Each) { return Each.EndA == End || Each.EndB == End; });
@@ -383,12 +389,12 @@ namespace ATCTaxiPlanner
 			return nullptr;
 		}
 		Route->RouteTag = Spec.Tag;
+		Route->bTemporary = true;
 		Route->bShowCenterline = false;   // the map has its own paint
 		Route->bDrawDebug = false;
 		ATCTaxiShape::SetSplinePoints(Route->Spline, Shape);
 		USplineComponent* Spline = Route->Spline;
 		const float Length = Spline->GetSplineLength();
-		auto At = [Spline](float Distance) { return Spline->GetLocationAtDistanceAlongSpline(Distance, ESplineCoordinateSpace::World); };
 
 		// 10 kt on the apron: up to where it leaves the lines of the stands and the aprons
 		int32 Apron = 0;
@@ -403,11 +409,35 @@ namespace ATCTaxiPlanner
 		ApronZone.MaxSpeedKt = 10.f;
 		Route->SpeedZones = { ApronZone };
 
-		// A stop with clearance before every runway it enters: on the last painted holding position before it (the holding
-		// points of the network), else where it is 90 m from the centre line. The main gear stops the nose's length before it
-		const float NoseOffsetCm = Spec.Type ? (Spec.Type->WheelbaseM + 0.12f * Spec.Type->LengthM + 3.f) * ATCUnits::MetersToCm : 2500.f;
+		// A stop with clearance before every runway it enters
+		AddRunwayStops(Route, Graph, Plan.Nodes(Graph), Spec.Type, Spec.TakeoffEnd, 0.f, Length);
+
+		// The takeoff roll and the climb-out stay on the centre line
+		if (Runway)
+		{
+			Route->TakeoffLinePoint = Lineup;
+			Route->TakeoffDirection = FVector(Way, 0.0);
+		}
+		Route->FinishSpawning(FTransform::Identity);
+		if (!bSmooth)
+		{
+			UE_LOG(LogATC, Warning, TEXT("Planned route %s: a bend stays tighter than 21 m"), *Spec.Tag.ToString());
+		}
+		return Route;
+	}
+
+	void AddRunwayStops(ATaxiRoute* Route, const UTaxiGraphData& Graph, const TArray<int32>& Nodes, const UAircraftTypeData* Type, FName TakeoffEnd, float FromCm, float ToCm)
+	{
+		USplineComponent* Spline = Route->Spline;
+		const float Length = Spline->GetSplineLength();
+		auto At = [Spline](float Distance) { return Spline->GetLocationAtDistanceAlongSpline(Distance, ESplineCoordinateSpace::World); };
+		const FTaxiGraphRunway* Runway = TakeoffEnd.IsNone() ? nullptr : FindRunwayEnd(Graph, TakeoffEnd);
+
+		// On the last painted holding position before it (the holding points of the network), else where it is 90 m from the
+		// centre line. The main gear stops the nose's length before it
+		const float NoseOffsetCm = Type ? (Type->WheelbaseM + 0.12f * Type->LengthM + 3.f) * ATCUnits::MetersToCm : 2500.f;
 		TArray<float> Bars;
-		for (const int32 Node : Plan.Nodes(Graph))
+		for (const int32 Node : Nodes)
 		{
 			if (Graph.Nodes[Node].bHoldingPoint)
 			{
@@ -434,12 +464,17 @@ namespace ATCTaxiPlanner
 		for (const FTaxiGraphRunway& Each : Graph.Runways)
 		{
 			const double RunwayLength = FVector::Dist2D(Each.A, Each.B);
-			bool bWasInside = false;
-			for (float Distance = 0.f; Distance <= Length; Distance += 100.f)
+			auto Inside = [&](float Distance)
 			{
 				double Along;
 				const double Side = Locate(Each, At(Distance), Along);
-				const bool bInside = Along > 0.0 && Along < RunwayLength && Side < Each.HalfWidthCm + 1000.0;
+				return Along > 0.0 && Along < RunwayLength && Side < Each.HalfWidthCm + 1000.0;
+			};
+			// Already on a runway where it starts (an arrival on the one it landed on): that is no entry
+			bool bWasInside = FromCm > 0.f && Inside(FromCm);
+			for (float Distance = FromCm; Distance <= ToCm; Distance += 100.f)
+			{
+				const bool bInside = Inside(Distance);
 				if (bInside && !bWasInside)
 				{
 					Entries.Add({ Distance, &Each });
@@ -468,7 +503,7 @@ namespace ATCTaxiPlanner
 			}
 			const bool bDeparture = Runway && Entry.Runway == Runway && Entry.Distance > Length - 50000.f;
 			FTaxiStop Stop;
-			Stop.Name = FName(bDeparture ? FString::Printf(TEXT("Holding point %s"), *Spec.TakeoffEnd.ToString())
+			Stop.Name = FName(bDeparture ? FString::Printf(TEXT("Holding point %s"), *TakeoffEnd.ToString())
 				: FString::Printf(TEXT("Runway crossing %s"), *Entry.Runway->Ref.ToString()));
 			Stop.Type = ETaxiStopType::HoldingPoint;
 			Stop.bRequiresClearance = true;
@@ -480,17 +515,349 @@ namespace ATCTaxiPlanner
 			Waypoint.Distance = FMath::Max(StopLine, 0.f);
 			Route->Waypoints.Add(Waypoint);
 		}
+	}
 
-		// The takeoff roll and the climb-out stay on the centre line
-		if (Runway)
+	ATaxiRoute* SpawnArrivalRoute(UWorld* World, const UTaxiGraphData& Graph, const ATaxiRoute* Fixed, const UAircraftTypeData* Type, FString* OutWhy)
+	{
+		auto Fail = [OutWhy](const FString& Why) -> ATaxiRoute*
 		{
-			Route->TakeoffLinePoint = Lineup;
-			Route->TakeoffDirection = FVector(Way, 0.0);
+			if (OutWhy)
+			{
+				*OutWhy = Why;
+			}
+			return nullptr;
+		};
+		const USplineComponent* Lane = Fixed ? Fixed->Spline.Get() : nullptr;
+		if (!World || !Lane || Lane->GetNumberOfSplinePoints() < 4)
+		{
+			return Fail(TEXT("no fixed route"));
 		}
+		constexpr ESplineCoordinateSpace::Type Space = ESplineCoordinateSpace::World;
+		const int32 NumPoints = Lane->GetNumberOfSplinePoints();
+
+		// Its runway and stand from the tag: Route.<airport>.<gate>[.Early|.Late|...].Arr<runway end>
+		TArray<FString> Parts;
+		Fixed->RouteTag.ToString().ParseIntoArray(Parts, TEXT("."));
+		const FTaxiGraphRunway* Runway = Parts.Num() > 3 && Parts.Last().StartsWith(TEXT("Arr")) ? FindRunwayEnd(Graph, FName(*Parts.Last().RightChop(3))) : nullptr;
+		FTaxiPlanRequest Request;
+		Request.OwnStand = Parts.Num() > 3 ? FName(*FString::Printf(TEXT("Stand.%s.%s"), *Parts[1], *Parts[2])) : FName();
+		// The node of its stand's lead-in line nearest to where the fixed route ends
+		const FVector LaneEnd = Lane->GetLocationAtSplinePoint(NumPoints - 1, Space);
+		int32 Stand = INDEX_NONE;
+		for (int32 Node = 0; Node < Graph.Nodes.Num() && !Request.OwnStand.IsNone(); ++Node)
+		{
+			if (Graph.Nodes[Node].Stand == Request.OwnStand
+				&& (Stand == INDEX_NONE || FVector::Dist2D(Graph.Nodes[Node].Location, LaneEnd) < FVector::Dist2D(Graph.Nodes[Stand].Location, LaneEnd)))
+			{
+				Stand = Node;
+			}
+		}
+		if (!Runway || Stand == INDEX_NONE)
+		{
+			return Fail(TEXT("its runway or stand is not in the taxi network"));
+		}
+		Request.Runway = Runway->Ref;   // its exits (not back onto its centre line: checked below)
+		Request.GoalNodes = { Stand };
+		Request.WingspanM = Type ? Type->WingspanM : 0.f;
+
+		// The head: the fixed route exactly as it is up to 30 m past where it has left the runway (the same rollout, runway
+		// exit and claims there)
+		const float LaneLength = Lane->GetSplineLength();
+		const float HeadCm = Fixed->GetRunwayVacatedCm() + 3000.f;
+		if (HeadCm > LaneLength - 10000.f)
+		{
+			return Fail(TEXT("too short past its runway exit"));
+		}
+		const FVector From = Lane->GetLocationAtDistanceAlongSpline(HeadCm, Space);
+		const FVector2D Ahead = FVector2D(Lane->GetDirectionAtDistanceAlongSpline(HeadCm, Space)).GetSafeNormal();
+
+		// From there over the network to the stand (from the first place straight ahead from where there is a way)
+		FTaxiPlan Plan;
+		for (float Metres = 0.f; Metres <= 60.f && !Plan.IsValid(); Metres += 5.f)
+		{
+			Request.Start = Graph.Locate(From + FVector(Ahead, 0.0) * Metres * 100.f, Ahead, 400.f);
+			Plan = Request.Start.IsValid() ? FindRoute(Graph, Request) : FTaxiPlan();
+		}
+		if (!Plan.IsValid())
+		{
+			return Fail(TEXT("no way over the taxi network to its stand"));
+		}
+		if (Plan.Edges.ContainsByPredicate([&Graph](int32 Edge) { return Graph.Edges[Edge].Kind == ETaxiEdgeKind::Runway; }))
+		{
+			return Fail(TEXT("the way goes back onto the runway"));
+		}
+
+		// The tail: the fixed route again from 20 m past where the way has joined it for good (within 2 m of it up to the
+		// stand), so the lead-in and where it parks stay exactly as they are. The way every 10 m (a straight of the network
+		// is one line of two points)
+		TArray<FVector> Points;
+		for (const FVector& Point : Plan.Points(Graph))
+		{
+			if (Points.Num() > 0)
+			{
+				const FVector Previous = Points.Last();
+				const int32 Between = FMath::FloorToInt(FVector::Dist(Previous, Point) / 1000.f);
+				for (int32 Step = 1; Step <= Between; ++Step)
+				{
+					Points.Add(FMath::Lerp(Previous, Point, Step / (Between + 1.0)));
+				}
+			}
+			Points.Add(Point);
+		}
+		// Where a point is next to the fixed route: over a line of its points every 5 m (the closest input key of a spline is
+		// off on a long segment)
+		TArray<FVector2D> LanePoints;
+		TArray<float> LaneAt;
+		for (float Distance = 0.f;; Distance += 500.f)
+		{
+			const float At = FMath::Min(Distance, LaneLength);
+			LanePoints.Add(FVector2D(Lane->GetLocationAtDistanceAlongSpline(At, Space)));
+			LaneAt.Add(At);
+			if (At >= LaneLength)
+			{
+				break;
+			}
+		}
+		auto Closest = [&LanePoints, &LaneAt](const FVector& Point, float* OutAlong = nullptr)
+		{
+			const FVector2D Here(Point);
+			double Best = TNumericLimits<double>::Max();
+			for (int32 Index = 0; Index + 1 < LanePoints.Num(); ++Index)
+			{
+				const FVector2D Segment = LanePoints[Index + 1] - LanePoints[Index];
+				const double T = FMath::Clamp(FVector2D::DotProduct(Here - LanePoints[Index], Segment) / FMath::Max(Segment.SizeSquared(), 1.0), 0.0, 1.0);
+				const double Squared = FVector2D::DistSquared(Here, LanePoints[Index] + Segment * T);
+				if (Squared < Best)
+				{
+					Best = Squared;
+					if (OutAlong)
+					{
+						*OutAlong = FMath::Lerp(LaneAt[Index], LaneAt[Index + 1], float(T));
+					}
+				}
+			}
+			return float(FMath::Sqrt(Best));
+		};
+		auto OffLane = [&Closest](const FVector& Point) { return Closest(Point); };
+		auto AlongLane = [&Closest](const FVector& Point)
+		{
+			float Along = 0.f;
+			Closest(Point, &Along);
+			return Along;
+		};
+		// Past where the fixed route ends (the lead-in line of the network can go on further): not needed
+		while (Points.Num() > 1 && AlongLane(Points.Last()) >= LaneLength - 50.f && OffLane(Points.Last()) > 200.f)
+		{
+			Points.Pop();
+		}
+		int32 LastOff = Points.Num() - 1;
+		while (LastOff >= 0 && OffLane(Points[LastOff]) <= 200.f)
+		{
+			--LastOff;
+		}
+		// Nowhere more than 10 m from the fixed route (a corner rounded a little differently): the same taxiways, kept
+		double FurthestCm = 0.0;
+		for (const FVector& Point : Plan.Points(Graph))
+		{
+			FurthestCm = FMath::Max(FurthestCm, OffLane(Point));
+		}
+		if (LastOff < 0 || FurthestCm < 1000.0)
+		{
+			return Fail(TEXT("the same way as the fixed route"));
+		}
+		if (LastOff == Points.Num() - 1)
+		{
+			return Fail(FString::Printf(TEXT("the way ends %.0f m from the fixed route"), OffLane(Points.Last()) / 100.0));
+		}
+		const float JoinCm = AlongLane(Points[LastOff + 1]) + 2000.f;
+		if (JoinCm > LaneLength - 3000.f || JoinCm < HeadCm + 5000.f)
+		{
+			return Fail(FString::Printf(TEXT("the way joins the fixed route only %.0f m before its end"), (LaneLength - JoinCm) / 100.f));
+		}
+
+		// The middle: the way smoothed like the fixed routes (no bend under 21 m), from the head's end to the tail's start.
+		// Where it gets onto the network a point behind or right next to the head's end would make a kink: left out
+		const FVector Join = Lane->GetLocationAtDistanceAlongSpline(JoinCm, Space);
+		TArray<FVector> Middle = { From };
+		for (int32 Index = 0; Index <= LastOff; ++Index)
+		{
+			if (Middle.Num() == 1 && FVector2D::DotProduct(FVector2D(Points[Index] - From), Ahead) < 500.0)
+			{
+				continue;
+			}
+			if (FVector::Dist2D(Points[Index], Middle.Last()) > 100.f)
+			{
+				Middle.Add(Points[Index]);
+			}
+		}
+		Middle.Add(Join);
+		bool bSmooth = false;
+		TArray<FVector> Shape = ATCTaxiShape::SmoothBends(ATCTaxiShape::RoundCorners(ATCTaxiShape::Simplify(Middle, 80.f), 3500.f), 2100.f, &bSmooth);
+		if (Shape.Num() < 2)
+		{
+			return Fail(TEXT("no smooth line"));
+		}
+
+		// Head, middle and tail as one line. The head and tail keep their points and tangents; where they are cut off, the
+		// cubic of that segment is cut in two with its tangents scaled to the part that is kept, so the line stays exactly
+		// the same. The middle's tangents along the bisector of the corner, no longer than the shorter segment (and 50 m),
+		// as ATCTaxiShape::SetSplinePoints
+		struct FPoint
+		{
+			FVector Location;
+			FVector Arrive = FVector::ZeroVector;
+			FVector Leave = FVector::ZeroVector;
+		};
+		TArray<FPoint> All;
+		auto AddFixed = [&All, Lane, Space](int32 Index)
+		{
+			All.Add({ Lane->GetLocationAtSplinePoint(Index, Space), Lane->GetArriveTangentAtSplinePoint(Index, Space), Lane->GetLeaveTangentAtSplinePoint(Index, Space) });
+		};
+		const float HeadKey = Lane->GetInputKeyValueAtDistanceAlongSpline(HeadCm);
+		const int32 HeadSegment = FMath::Clamp(FMath::FloorToInt(HeadKey), 0, NumPoints - 2);
+		const float HeadT = HeadKey - HeadSegment;
+		for (int32 Index = 0; Index <= HeadSegment; ++Index)
+		{
+			AddFixed(Index);
+		}
+		if (HeadT > 1e-3f)
+		{
+			const FVector Tangent = Lane->GetTangentAtSplineInputKey(HeadKey, Space);
+			All.Last().Leave *= HeadT;
+			All.Add({ From, Tangent * HeadT, Tangent });
+		}
+		const int32 HeadLast = All.Num() - 1;
+		for (int32 Index = 1; Index < Shape.Num() - 1; ++Index)
+		{
+			if (FVector::Dist(Shape[Index], All.Last().Location) > 20.f && FVector::Dist(Shape[Index], Join) > 20.f)
+			{
+				All.Add({ Shape[Index] });
+			}
+		}
+		const int32 TailFirst = All.Num();
+		const float TailKey = Lane->GetInputKeyValueAtDistanceAlongSpline(JoinCm);
+		const int32 TailSegment = FMath::Clamp(FMath::FloorToInt(TailKey), 0, NumPoints - 2);
+		const float TailT = TailKey - TailSegment;
+		if (TailT < 1.f - 1e-3f)
+		{
+			const FVector Tangent = Lane->GetTangentAtSplineInputKey(TailKey, Space);
+			All.Add({ Join, Tangent, Tangent * (1.f - TailT) });
+		}
+		for (int32 Index = TailSegment + 1; Index < NumPoints; ++Index)
+		{
+			AddFixed(Index);
+			if (Index == TailSegment + 1 && TailT < 1.f - 1e-3f)
+			{
+				All.Last().Arrive *= 1.f - TailT;
+			}
+		}
+		for (int32 Index = HeadLast + 1; Index < TailFirst; ++Index)
+		{
+			const FVector In = All[Index].Location - All[Index - 1].Location;
+			const FVector Out = All[Index + 1].Location - All[Index].Location;
+			const FVector Direction = (In.GetSafeNormal() + Out.GetSafeNormal()).GetSafeNormal();
+			All[Index].Arrive = All[Index].Leave = Direction * FMath::Min3(In.Size(), Out.Size(), 5000.0);
+		}
+		// Where the middle meets the head and the tail: their direction, the tangent no longer than the new segment (a long
+		// one on a short segment makes a loop)
+		const double FirstOut = FVector::Dist(All[HeadLast + 1].Location, All[HeadLast].Location);
+		All[HeadLast].Leave = All[HeadLast].Leave.GetSafeNormal() * FMath::Min3(All[HeadLast].Leave.Size(), FirstOut, 5000.0);
+		const double LastIn = FVector::Dist(All[TailFirst].Location, All[TailFirst - 1].Location);
+		All[TailFirst].Arrive = All[TailFirst].Arrive.GetSafeNormal() * FMath::Min3(All[TailFirst].Arrive.Size(), LastIn, 5000.0);
+
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		Params.bDeferConstruction = true;
+		ATaxiRoute* Route = World->SpawnActor<ATaxiRoute>(ATaxiRoute::StaticClass(), FTransform::Identity, Params);
+		if (!Route)
+		{
+			return Fail(TEXT("could not spawn the route"));
+		}
+		Route->RouteTag = Fixed->RouteTag;
+		Route->bTemporary = true;
+		Route->bShowCenterline = false;   // the map has its own paint
+		Route->bDrawDebug = false;
+		Route->RunwayBeforeStartCm = Fixed->RunwayBeforeStartCm;
+		Route->TouchdownFromEndCm = Fixed->TouchdownFromEndCm;
+		USplineComponent* Spline = Route->Spline;
+		Spline->ClearSplinePoints(false);
+		for (const FPoint& Point : All)
+		{
+			Spline->AddSplinePoint(Point.Location, Space, false);
+		}
+		for (int32 Index = 0; Index < All.Num(); ++Index)
+		{
+			Spline->SetTangentsAtSplinePoint(Index, All[Index].Arrive, All[Index].Leave, Space, false);
+		}
+		Spline->UpdateSpline();
+
+		// Stops, waypoints and speed zones of the head and the tail as they are (the tail's further on by what the middle
+		// is longer); in the middle a stop before every runway it crosses and 10 kt on the apron before the stand
+		const float HeadEnd = Lane->GetDistanceAlongSplineAtSplineInputKey(HeadT > 1e-3f ? HeadKey : float(HeadSegment));
+		const float TailOld = Lane->GetDistanceAlongSplineAtSplineInputKey(TailT < 1.f - 1e-3f ? TailKey : float(TailSegment + 1));
+		const float TailNew = Spline->GetDistanceAlongSplineAtSplinePoint(TailFirst);
+		const float Shift = TailNew - TailOld;
+		const float TailLength = Spline->GetSplineLength() - TailNew;
+		if (!FMath::IsNearlyEqual(Spline->GetDistanceAlongSplineAtSplinePoint(HeadLast), HeadEnd, 10.f) || !FMath::IsNearlyEqual(TailLength, LaneLength - TailOld, 10.f))
+		{
+			UE_LOG(LogATC, Warning, TEXT("Planned way in %s: head %.1f m instead of %.1f m, tail %.1f m instead of %.1f m"), *Fixed->RouteTag.ToString(),
+				Spline->GetDistanceAlongSplineAtSplinePoint(HeadLast) / 100.f, HeadEnd / 100.f, TailLength / 100.f, (LaneLength - TailOld) / 100.f);
+		}
+		for (const FTaxiStop& Stop : Fixed->GetAllStops())
+		{
+			if (Stop.Distance <= HeadEnd || Stop.Distance >= TailOld)
+			{
+				Route->Stops.Add_GetRef(Stop).Distance += Stop.Distance >= TailOld ? Shift : 0.f;
+			}
+		}
+		for (const FTaxiWaypoint& Waypoint : Fixed->Waypoints)
+		{
+			if (Waypoint.Distance <= HeadEnd || Waypoint.Distance >= TailOld)
+			{
+				Route->Waypoints.Add_GetRef(Waypoint).Distance += Waypoint.Distance >= TailOld ? Shift : 0.f;
+			}
+		}
+		for (const FSpeedZone& Zone : Fixed->SpeedZones)
+		{
+			if (Zone.StartDistance < HeadEnd)
+			{
+				Route->SpeedZones.Add_GetRef(Zone).EndDistance = FMath::Min(Zone.EndDistance, HeadEnd);
+			}
+			if (Zone.EndDistance > TailOld)
+			{
+				FSpeedZone& Copy = Route->SpeedZones.Add_GetRef(Zone);
+				Copy.StartDistance = FMath::Max(Zone.StartDistance, TailOld) + Shift;
+				Copy.EndDistance = Zone.EndDistance + Shift;
+			}
+		}
+		int32 Apron = Plan.Edges.Num();
+		while (Apron > 0 && (Graph.Edges[Plan.Edges[Apron - 1]].Kind == ETaxiEdgeKind::Apron || Graph.Edges[Plan.Edges[Apron - 1]].Kind == ETaxiEdgeKind::LeadIn))
+		{
+			--Apron;
+		}
+		if (Apron < Plan.Edges.Num())
+		{
+			FSpeedZone ApronZone;
+			ApronZone.StartDistance = UAircraftMovementComponent::GetDistanceClosestTo(Spline, Graph.Nodes[Graph.FromNode(Plan.Edges[Apron], Plan.Reverse[Apron])].Location);
+			ApronZone.EndDistance = TailNew;
+			ApronZone.MaxSpeedKt = 10.f;
+			if (ApronZone.StartDistance > HeadEnd && ApronZone.StartDistance < TailNew)
+			{
+				Route->SpeedZones.Add(ApronZone);
+			}
+		}
+		AddRunwayStops(Route, Graph, Plan.Nodes(Graph), Type, NAME_None, HeadEnd, TailNew);
+		Route->Stops.Sort([](const FTaxiStop& A, const FTaxiStop& B) { return A.Distance < B.Distance; });
+		Route->Waypoints.Sort([](const FTaxiWaypoint& A, const FTaxiWaypoint& B) { return A.Distance < B.Distance; });
 		Route->FinishSpawning(FTransform::Identity);
 		if (!bSmooth)
 		{
-			UE_LOG(LogATC, Warning, TEXT("Planned route %s: a bend stays tighter than 21 m"), *Spec.Tag.ToString());
+			UE_LOG(LogATC, Warning, TEXT("Planned way in %s: a bend stays tighter than 21 m"), *Fixed->RouteTag.ToString());
+		}
+		if (OutWhy)
+		{
+			*OutWhy = FString::Printf(TEXT("%.0f m of the fixed route to the runway exit, %.0f m planned (fixed %.0f m), %.0f m of the fixed route onto the stand"),
+				HeadEnd / 100.f, (TailNew - HeadEnd) / 100.f, (TailOld - HeadEnd) / 100.f, (Spline->GetSplineLength() - TailNew) / 100.f);
 		}
 		return Route;
 	}

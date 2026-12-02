@@ -72,6 +72,9 @@ public:
 	 */
 	void SetTemporaryRoute(ATaxiRoute* Temporary);
 
+	/** The route made for this aircraft only (SetTemporaryRoute, StartTaxiVia), if it has one. */
+	ATaxiRoute* GetTemporaryRoute() const { return JoinedRoute.Get(); }
+
 	/** Where this taxi ends on the route (cm). */
 	UFUNCTION(BlueprintPure, Category = "ATC|Taxi")
 	float GetEndDistance() const;

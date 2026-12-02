@@ -86,11 +86,18 @@ public:
 	void MarkDirty() { bDirty = true; }
 
 	/**
-	 * A route came during play (a planned route): at the next request it is sampled and only the places near it are
-	 * worked out again, in milliseconds instead of building everything (seconds at a big airport). Claims, locks,
-	 * reservations and waits stay.
+	 * A route came during play (a planned route): it is sampled and only the places near it are worked out again,
+	 * instead of building everything (seconds at a big airport). That takes tens of milliseconds at a big airport, so it
+	 * is done a little per frame (atc.NetworkAddMs); asked about before it is done, it is finished at once. Claims,
+	 * locks, reservations and waits stay.
 	 */
 	void AddRoute(ATaxiRoute* Route);
+
+	/** Is the network still learning this route (AddRoute)? */
+	bool IsPending(const ATaxiRoute* Route) const;
+
+	/** Learns the routes added during play now, all of them or up to and including Until. */
+	void FinishAdds(const ATaxiRoute* Until = nullptr);
 
 	/** A route goes: what other routes knew of it is taken out at once. A route of the full build: built again later. */
 	void RemoveRoute(ATaxiRoute* Route);
@@ -231,6 +238,56 @@ private:
 		TArray<int32> Crossed;
 	};
 
+	/**
+	 * A route being learnt (AddRoute), a few milliseconds per frame. Phases: 0 its samples, 1 the routes through them, 2
+	 * two-way and crossings (these three only read the network: what they find is kept here), 3 its samples into the
+	 * network, 4 what the other routes learn, 5 its crossings, 6 which routes have to collect their stretches again, 7 the
+	 * new pairs into the stretches of the others, 8 the stretches again, one route at a time, 9 known, 10 done (Done). Big
+	 * pieces (1, 3, 5) start at the beginning of a frame.
+	 */
+	struct FAddJob
+	{
+		static constexpr int32 Done = 10;
+		TWeakObjectPtr<ATaxiRoute> Route;
+		int32 Phase = 0;
+		/** Where the phase is (a sample of this route, of Known or of Refresh). */
+		int32 Next = 0;
+		float Length = 0.f;
+		int32 Num = 0;
+		TArray<FSample> Mine;
+		/** Per sample of this route: the routes through it, the routes close by the other way, a crossing with a built route. */
+		TArray<TArray<FCoincident, TInlineAllocator<2>>> Through;
+		TArray<TArray<FOppositePair>> Pairs;
+		TArray<uint8> CrossingMine;
+		/** Per sample of the whole network: the nearest sample of this route on the same piece / the other way (-1: none). */
+		TArray<int32> CoincideLocal;
+		TArray<int32> PairLocal;
+		TArray<float> CoincideDistance;
+		TArray<float> PairDistance;
+		TArray<uint8> State;
+		TArray<int32> Known;
+		TArray<int32> Crossed;
+		TArray<int32> Paired;
+		/** (another route added during play, a sample of this one): it knows this one there / it crosses this one there. */
+		TSet<TPair<int32, int32>> KnownBy;
+		TSet<TPair<int32, int32>> CrossedBy;
+		/** Per track: scratch for the sample at hand. */
+		TArray<int32> Stamp;
+		TArray<int32> Slot;
+		TArray<float> SlotDistance;
+		TArray<int32> ThroughStamp;
+		int32 TrackIndex = INDEX_NONE;
+		int32 First = 0;
+		/** The other routes that collect their stretches again (6), and then in order with this one first (8). */
+		TSet<int32> RefreshSet;
+		TArray<int32> Refresh;
+		double Seconds = 0.0;
+		double LongestSeconds = 0.0;
+		/** The phase the longest step started in. */
+		int32 LongestPhase = 0;
+		int32 Steps = 0;
+	};
+
 	struct FClaim
 	{
 		TWeakObjectPtr<const AActor> Aircraft;
@@ -280,10 +337,15 @@ private:
 		int32 Sample = 0;
 	};
 
-	void EnsureBuilt();
+	/** Builds the network if it has to; Needed: a route it is still learning is finished first. */
+	void EnsureBuilt(const ATaxiRoute* Needed = nullptr);
 	void Build();
-	/** Samples a route added during play and works out the places near it again (AddRoute). */
-	void AddTrack(ATaxiRoute* Route);
+	/** Works on the routes added during play until the deadline (or until Until is done; budget below 0: no limit). */
+	void StepAdds(double BudgetSeconds, const ATaxiRoute* Until = nullptr);
+	/** One step further with the route being added, until the deadline: true when it is done (FAddJob::Done) or dropped. */
+	bool StepAddJob(double Deadline);
+	/** The job's scratch per sample back to Spare, clean again (only what the job touched is set). */
+	void KeepScratch(FAddJob& J);
 	/** A track's two-way stretches (with the 100 m before them where one waits) and crossings, from the sample flags. */
 	void CollectStretches(int32 TrackIndex);
 	/**
@@ -352,6 +414,17 @@ private:
 	TArray<uint16> AddedCrossings;
 	TMap<int32, FAddedTrack> AddedTracks;
 	TArray<TWeakObjectPtr<ATaxiRoute>> PendingAdds;
+	TUniquePtr<FAddJob> Job;
+	/** The scratch per sample of the network of the last job (CoincideLocal, PairLocal: -1, State: 0), kept so the next one does not allocate and clear megabytes. */
+	struct FAddScratch
+	{
+		TArray<int32> CoincideLocal;
+		TArray<int32> PairLocal;
+		TArray<float> CoincideDistance;
+		TArray<float> PairDistance;
+		TArray<uint8> State;
+	};
+	FAddScratch Spare;
 	TMap<FIntPoint, TArray<int32>> CoarseGrid;
 	TArray<FTrack> Tracks;
 	TArray<FStretch> TwoWays;

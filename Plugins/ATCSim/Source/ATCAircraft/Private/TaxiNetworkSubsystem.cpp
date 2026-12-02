@@ -79,6 +79,22 @@ namespace
 	}
 
 	/** Can a grid cell hold a point within Radius of Location (1 cm to spare)? Cells out of reach need not be searched. */
+	/** Scratch per sample kept between routes added during play: to Num entries, the new ones Value (the others are clean already). */
+	template <typename T>
+	void SizeScratch(TArray<T>& Array, int32 Num, T Value)
+	{
+		const int32 Had = FMath::Min(Array.Num(), Num);
+		if (Array.Max() < Num)
+		{
+			Array.Reserve(Num + 32768);   // room for the next ones
+		}
+		Array.SetNumUninitialized(Num, EAllowShrinking::No);
+		for (int32 Index = Had; Index < Num; ++Index)
+		{
+			Array[Index] = Value;
+		}
+	}
+
 	bool CellInReach(const FVector& Location, const FIntPoint& Cell, float Size, float Radius)
 	{
 		const double GapX = FMath::Max3(0.0, Cell.X * double(Size) - Location.X, Location.X - (Cell.X + 1) * double(Size));
@@ -99,6 +115,9 @@ namespace
 		return uint16((1 << ((Bin + Offset + 15) % 16)) | (1 << ((Bin + Offset) % 16)) | (1 << ((Bin + Offset + 1) % 16)));
 	}
 }
+
+static TAutoConsoleVariable<float> CVarNetworkAddMs(TEXT("atc.NetworkAddMs"), 1.5f,
+	TEXT("Milliseconds per frame the taxi network spends on learning a route added during play (a planned route). 0 = all at once."));
 
 bool UTaxiNetworkSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
@@ -128,6 +147,11 @@ void UTaxiNetworkSubsystem::Tick(float DeltaTime)
 	if (bDrawClaims)
 	{
 		DrawClaims();
+	}
+	if (!bDirty && (Job.IsValid() || PendingAdds.Num() > 0))
+	{
+		const float Ms = CVarNetworkAddMs.GetValueOnGameThread();
+		StepAdds(Ms > 0.f ? Ms / 1000.0 : -1.0);
 	}
 }
 
@@ -210,34 +234,27 @@ FString UTaxiNetworkSubsystem::NameOf(const TObjectKey<AActor>& Key) const
 	return Actor->Implements<UAircraftInfo>() ? IAircraftInfo::Execute_GetCallsign(Actor).ToString() : Actor->GetName();
 }
 
-void UTaxiNetworkSubsystem::EnsureBuilt()
+void UTaxiNetworkSubsystem::EnsureBuilt(const ATaxiRoute* Needed)
 {
 	if (bDirty)
 	{
 		Build();
 		return;
 	}
-	if (PendingAdds.Num() > 0)
+	// Asked about a route it is still learning: learn it now (and the ones in line before it)
+	if (Needed && IsPending(Needed))
 	{
-		const TArray<TWeakObjectPtr<ATaxiRoute>> Adds = MoveTemp(PendingAdds);
-		PendingAdds.Reset();
-		for (const TWeakObjectPtr<ATaxiRoute>& Route : Adds)
-		{
-			if (Route.IsValid())
-			{
-				AddTrack(Route.Get());
-			}
-		}
+		FinishAdds(Needed);
 	}
 }
 
 void UTaxiNetworkSubsystem::AddRoute(ATaxiRoute* Route)
 {
-	// Not built yet (or to be built again): the build takes it along. Otherwise at the next request (its spline may
-	// still get its points in this frame)
-	if (Route && !bDirty)
+	// Not built yet (or to be built again): the build takes it along. Otherwise learnt a little per frame from the next
+	// frame on (its spline may still get its points in this one), or at once when somebody asks about it
+	if (Route && !bDirty && !IsPending(Route) && !TrackOf.Contains(Route))
 	{
-		PendingAdds.AddUnique(Route);
+		PendingAdds.Add(Route);
 	}
 }
 
@@ -285,6 +302,7 @@ void UTaxiNetworkSubsystem::Build()
 	AddedCrossings.Reset();
 	AddedTracks.Reset();
 	PendingAdds.Reset();
+	Job.Reset();
 	CoarseGrid.Reset();
 	TwoWaySamples = 0;
 	CrossingSamples = 0;
@@ -461,6 +479,16 @@ void UTaxiNetworkSubsystem::Build()
 	}
 	AddedCrossings.SetNumZeroed(Samples.Num());
 	CountFlags();
+
+	// Room for routes added during play (AddRoute), so adding one does not move these (megabytes at a big airport)
+	const int32 Room = Samples.Num() + 32768;
+	Samples.Reserve(Room);
+	SampleTrack.Reserve(Room);
+	SampleFlags.Reserve(Room);
+	BaseCrossing.Reserve(Room);
+	AddedCrossings.Reserve(Room);
+	PairsOf.Reserve(Room);
+	CoincidentStart.Reserve(Room + 1);
 
 	// Per track its two-way stretches and crossings, short gaps bridged
 	for (int32 TrackIndex = 0; TrackIndex < Tracks.Num(); ++TrackIndex)
@@ -829,7 +857,7 @@ void UTaxiNetworkSubsystem::SetWaiting(FClaim& Claim, int32 Track, int32 First, 
 float UTaxiNetworkSubsystem::UpdateClaim(const AActor* Aircraft, const FTaxiClaimRequest& Request, AActor*& OutBlocker)
 {
 	OutBlocker = nullptr;
-	EnsureBuilt();
+	EnsureBuilt(Request.Route);
 	const int32 TrackIndex = FindTrack(Request.Route);
 	if (!Aircraft || TrackIndex == INDEX_NONE)
 	{
@@ -1009,7 +1037,7 @@ float UTaxiNetworkSubsystem::UpdateClaim(const AActor* Aircraft, const FTaxiClai
 bool UTaxiNetworkSubsystem::ClaimStretch(const AActor* Aircraft, const FTaxiClaimRequest& Request, AActor*& OutBlocker, bool bCheckOnly)
 {
 	OutBlocker = nullptr;
-	EnsureBuilt();
+	EnsureBuilt(Request.Route);
 	const int32 TrackIndex = FindTrack(Request.Route);
 	if ((!Aircraft && !bCheckOnly) || TrackIndex == INDEX_NONE)
 	{
@@ -1074,7 +1102,7 @@ bool UTaxiNetworkSubsystem::ClaimStretch(const AActor* Aircraft, const FTaxiClai
 bool UTaxiNetworkSubsystem::ReserveTwoWay(const AActor* Aircraft, const FTaxiClaimRequest& Request, AActor*& OutBlocker, bool bCheckOnly)
 {
 	OutBlocker = nullptr;
-	EnsureBuilt();
+	EnsureBuilt(Request.Route);
 	const int32 TrackIndex = FindTrack(Request.Route);
 	if ((!Aircraft && !bCheckOnly) || TrackIndex == INDEX_NONE)
 	{
@@ -1144,7 +1172,7 @@ bool UTaxiNetworkSubsystem::HasClaim(const AActor* Aircraft) const
 
 void UTaxiNetworkSubsystem::ClaimBody(const AActor* Aircraft, const FTaxiClaimRequest& Request)
 {
-	EnsureBuilt();
+	EnsureBuilt(Request.Route);
 	const int32 TrackIndex = FindTrack(Request.Route);
 	if (!Aircraft || TrackIndex == INDEX_NONE)
 	{
@@ -1169,7 +1197,7 @@ void UTaxiNetworkSubsystem::ClaimBody(const AActor* Aircraft, const FTaxiClaimRe
 bool UTaxiNetworkSubsystem::IsStretchFree(ATaxiRoute* Route, float FromCm, float ToCm, float HalfSpanCm, AActor*& OutBlocker)
 {
 	OutBlocker = nullptr;
-	EnsureBuilt();
+	EnsureBuilt(Route);
 	const int32 TrackIndex = FindTrack(Route);
 	if (TrackIndex == INDEX_NONE)
 	{
@@ -1249,7 +1277,7 @@ ATaxiRoute* UTaxiNetworkSubsystem::ChooseLane(const AActor* Aircraft, ATaxiRoute
 	{
 		return Planned;
 	}
-	EnsureBuilt();
+	EnsureBuilt(Planned);
 	TArray<ATaxiRoute*> Lanes = { Planned };
 	for (ATaxiRoute* Alternative : Planned->Alternatives)
 	{
@@ -1728,268 +1756,466 @@ void UTaxiNetworkSubsystem::CountFlags()
 	}
 }
 
-void UTaxiNetworkSubsystem::AddTrack(ATaxiRoute* Route)
+bool UTaxiNetworkSubsystem::IsPending(const ATaxiRoute* Route) const
 {
-	const float Length = Route ? Route->GetLength() : 0.f;
-	if (!Route || Length < StepCm || TrackOf.Contains(Route))
+	return Route && ((Job.IsValid() && Job->Route.Get() == Route)
+		|| PendingAdds.ContainsByPredicate([Route](const TWeakObjectPtr<ATaxiRoute>& Entry) { return Entry.Get() == Route; }));
+}
+
+void UTaxiNetworkSubsystem::FinishAdds(const ATaxiRoute* Until)
+{
+	StepAdds(-1.0, Until);
+}
+
+void UTaxiNetworkSubsystem::StepAdds(double BudgetSeconds, const ATaxiRoute* Until)
+{
+	if (bDirty)
 	{
 		return;
 	}
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(ATC_NetworkAdd);
-	const double StartSeconds = FPlatformTime::Seconds();
-	const int32 TrackIndex = Tracks.Num();
+	const double Deadline = BudgetSeconds < 0.0 ? DBL_MAX : FPlatformTime::Seconds() + BudgetSeconds;
+	while (true)
 	{
-		FTrack& Track = Tracks.AddDefaulted_GetRef();
-		Track.Route = Route;
-		Track.First = Samples.Num();
-		Track.Num = 2 * OutsideSamples + FMath::FloorToInt(Length / StepCm) + 1;
-		Track.bAdded = true;
-	}
-	TrackOf.Add(Route, TrackIndex);
-	const int32 First = Tracks[TrackIndex].First;
-	const int32 Num = Tracks[TrackIndex].Num;
-	for (int32 Local = 0; Local < Num; ++Local)
-	{
-		const float Cm = SampleCm(Local);
-		FSample& Sample = Samples.AddDefaulted_GetRef();
-		Sample.Location = Route->GetLocationAt(Cm);
-		Sample.Direction = (Route->GetLocationAt(Cm + 100.f) - Route->GetLocationAt(Cm - 100.f)).GetSafeNormal2D();
-		SampleTrack.Add(TrackIndex);
-		SampleFlags.Add(0);
-		BaseCrossing.Add(0);
-		AddedCrossings.Add(0);
-		PairsOf.AddDefaulted();
-		CoincidentStart.Add(Coincident.Num());   // its coincidences go to ExtraCoincident
-		SampleGrid.FindOrAdd(CellOf(Sample.Location, GridCm)).Add(Samples.Num() - 1);
-		CoarseGrid.FindOrAdd(CellOf(Sample.Location, CoarseCm)).Add(Samples.Num() - 1);
-	}
-
-	const double SampledSeconds = FPlatformTime::Seconds();
-	// Per sample of the other routes (flat arrays, not sets: a busy taxiway has a hundred routes on it): the nearest sample
-	// of this route on the same piece of taxiway and the nearest one the other way (-1: none), and what it is to this route
-	enum : uint8 { KnowsThis = 1, CrossedByThis = 2, SameWayOpposite = 4 };
-	const int32 AllSamples = Samples.Num();
-	TArray<int32> CoincideLocal, PairLocal;
-	TArray<float> CoincideDistance, PairDistance;
-	TArray<uint8> State;
-	CoincideLocal.SetNumUninitialized(AllSamples);
-	PairLocal.SetNumUninitialized(AllSamples);
-	FMemory::Memset(CoincideLocal.GetData(), 0xFF, AllSamples * sizeof(int32));   // all -1
-	FMemory::Memset(PairLocal.GetData(), 0xFF, AllSamples * sizeof(int32));
-	CoincideDistance.SetNumUninitialized(AllSamples);
-	PairDistance.SetNumUninitialized(AllSamples);
-	State.SetNumZeroed(AllSamples);
-	TArray<int32> Known, Crossed;
-	// (another route added during play, a sample of this one): it knows this one there / it crosses this one there
-	TSet<TPair<int32, int32>> KnownBy, CrossedBy;
-	auto Note = [&](int32 Mine, int32 Other)
-	{
-		if (!(State[Other] & KnowsThis))
+		// The next route in line: one that is still there and not known yet
+		while (!Job.IsValid() && PendingAdds.Num() > 0)
 		{
-			State[Other] |= KnowsThis;
-			Known.Add(Other);
+			ATaxiRoute* Route = PendingAdds[0].Get();
+			PendingAdds.RemoveAt(0);
+			if (Route && Route->GetLength() >= StepCm && !TrackOf.Contains(Route))
+			{
+				Job = MakeUnique<FAddJob>();
+				Job->Route = Route;
+				Job->Length = Route->GetLength();
+				Job->Num = 2 * OutsideSamples + FMath::FloorToInt(Job->Length / StepCm) + 1;
+			}
+		}
+		if (!Job.IsValid())
+		{
+			return;
+		}
+		const ATaxiRoute* Route = Job->Route.Get();
+		const double StepStart = FPlatformTime::Seconds();
+		const int32 StartPhase = Job->Phase;
+		const int32 StartNext = Job->Next;
+		const bool bDone = StepAddJob(Deadline);
+		if (Job.IsValid())
+		{
+			const double Spent = FPlatformTime::Seconds() - StepStart;
+			FAddJob& J = *Job;
+			J.Seconds += Spent;
+			J.LongestPhase = Spent > J.LongestSeconds ? StartPhase : J.LongestPhase;
+			J.LongestSeconds = FMath::Max(J.LongestSeconds, Spent);
+			++J.Steps;
+			if (Deadline < DBL_MAX && Spent > 0.008)
+			{
+				UE_LOG(LogATC, Display, TEXT("Taxi network: a slow step adding %s: %.1f ms, from phase %d at %d to phase %d at %d"),
+					Route ? *Route->RouteTag.ToString() : TEXT("?"), Spent * 1000.0, StartPhase, StartNext, J.Phase, J.Next);
+			}
+			if (J.Phase == FAddJob::Done)
+			{
+				UE_LOG(LogATC, Display, TEXT("Taxi network: route %s added (%.1f km, %d samples of other routes know it, %d other routes collected again) in %.1f ms over %d frames, at most %.1f ms in one (phase %d)"),
+					Route ? *Route->RouteTag.ToString() : TEXT("?"), J.Length / 100000.f, AddedTracks.FindChecked(J.TrackIndex).Known.Num(), J.Refresh.Num() - 1,
+					J.Seconds * 1000.0, J.Steps, J.LongestSeconds * 1000.0, J.LongestPhase);
+				Job.Reset();
+			}
+		}
+		if (!bDone)
+		{
+			if (Deadline < DBL_MAX)
+			{
+				return;   // the rest in the next frame
+			}
+			continue;
+		}
+		if ((Until && Route == Until) || FPlatformTime::Seconds() >= Deadline)
+		{
+			return;
+		}
+	}
+}
+
+bool UTaxiNetworkSubsystem::StepAddJob(double Deadline)
+{
+	FAddJob& J = *Job;
+	auto OutOfTime = [Deadline]() { return FPlatformTime::Seconds() >= Deadline; };
+	enum : uint8 { KnowsThis = 1, CrossedByThis = 2, SameWayOpposite = 4 };
+	auto Note = [&J, this](int32 Mine, int32 Other)
+	{
+		if (!(J.State[Other] & KnowsThis))
+		{
+			J.State[Other] |= KnowsThis;
+			J.Known.Add(Other);
 		}
 		if (Tracks[SampleTrack[Other]].bAdded)
 		{
-			KnownBy.Add({ SampleTrack[Other], Mine });
+			J.KnownBy.Add({ SampleTrack[Other], Mine });
 		}
 	};
 	// Per other route, for the sample of this one at hand (Stamp): where it is in that sample's list, and how far
-	TArray<int32> Stamp, Slot;
-	TArray<float> SlotDistance;
-	Stamp.Init(INDEX_NONE, Tracks.Num());
-	Slot.SetNumUninitialized(Tracks.Num());
-	SlotDistance.SetNumUninitialized(Tracks.Num());
-	auto Nearest = [&](int32 Index, int32 OtherTrack, float DistanceSquared, TFunctionRef<int32()> Add, TFunctionRef<void(int32)> Move)
+	auto Nearest = [&J](int32 Local, int32 OtherTrack, float DistanceSquared, TFunctionRef<int32()> Add, TFunctionRef<void(int32)> Move)
 	{
-		if (Stamp[OtherTrack] != Index)
+		if (J.Stamp[OtherTrack] != Local)
 		{
-			Stamp[OtherTrack] = Index;
-			Slot[OtherTrack] = Add();
-			SlotDistance[OtherTrack] = DistanceSquared;
+			J.Stamp[OtherTrack] = Local;
+			J.Slot[OtherTrack] = Add();
+			J.SlotDistance[OtherTrack] = DistanceSquared;
 		}
-		else if (DistanceSquared < SlotDistance[OtherTrack])
+		else if (DistanceSquared < J.SlotDistance[OtherTrack])
 		{
-			Move(Slot[OtherTrack]);
-			SlotDistance[OtherTrack] = DistanceSquared;
+			Move(J.Slot[OtherTrack]);
+			J.SlotDistance[OtherTrack] = DistanceSquared;
 		}
 	};
 
-	// Which routes run through each new sample, and the new route through theirs (the same rules as the full build)
-	for (int32 Local = 0; Local < Num; ++Local)
+	// 0. Its samples (kept aside: nothing of it is in the network before step 3)
+	if (J.Phase == 0)
 	{
-		const int32 Index = First + Local;
-		const FSample& Mine = Samples[Index];
-		TArray<FCoincident, TInlineAllocator<2>> Through;
-		const FIntPoint Center = CellOf(Mine.Location, GridCm);
-		for (int32 X = -1; X <= 1; ++X)
+		const ATaxiRoute* Route = J.Route.Get();
+		if (!Route)
 		{
-			for (int32 Y = -1; Y <= 1; ++Y)
+			Job.Reset();
+			return true;
+		}
+		while (J.Next < J.Num)
+		{
+			const float Cm = SampleCm(J.Next++);
+			FSample& Sample = J.Mine.AddDefaulted_GetRef();
+			Sample.Location = Route->GetLocationAt(Cm);
+			Sample.Direction = (Route->GetLocationAt(Cm + 100.f) - Route->GetLocationAt(Cm - 100.f)).GetSafeNormal2D();
+			if ((J.Next & 15) == 0 && OutOfTime())
 			{
-				const TArray<int32>* Cell = CellInReach(Mine.Location, Center + FIntPoint(X, Y), GridCm, CoincideCm) ? SampleGrid.Find(Center + FIntPoint(X, Y)) : nullptr;
-				for (const int32 Other : Cell ? *Cell : TArray<int32>())
-				{
-					const int32 OtherTrack = SampleTrack[Other];
-					const float Dot = Mine.Direction | Samples[Other].Direction;
-					const float DistanceSquared = FVector::DistSquared2D(Mine.Location, Samples[Other].Location);
-					if (OtherTrack == TrackIndex || DistanceSquared > CoincideCm * CoincideCm || FMath::Abs(Dot) < 0.9f)
-					{
-						continue;
-					}
-					const int32 OtherLocal = Other - Tracks[OtherTrack].First;
-					Nearest(Index, OtherTrack, DistanceSquared,
-						[&]() { return Through.Add({ OtherTrack, OtherLocal, Dot < 0.f }); },
-						[&](int32 At) { Through[At].Local = OtherLocal; Through[At].bOpposite = Dot < 0.f; });
-					if (CoincideLocal[Other] == INDEX_NONE || DistanceSquared < CoincideDistance[Other])
-					{
-						CoincideLocal[Other] = Local;
-						CoincideDistance[Other] = DistanceSquared;
-						State[Other] = (State[Other] & ~SameWayOpposite) | (Dot < 0.f ? SameWayOpposite : 0);
-					}
-					Note(Index, Other);
-				}
+				return false;
 			}
 		}
-		if (Through.Num() > 0)
-		{
-			ExtraCoincident.Add(Index, Through);
-		}
-	}
-	for (const int32 Other : Known)
-	{
-		if (CoincideLocal[Other] != INDEX_NONE)
-		{
-			ExtraCoincident.FindOrAdd(Other).Add({ TrackIndex, CoincideLocal[Other], (State[Other] & SameWayOpposite) != 0 });
-		}
+		// Per sample of the other routes (flat arrays, not sets: a busy taxiway has a hundred routes on it): the nearest
+		// sample of this route on the same piece of taxiway and the nearest one the other way (-1: none), and what it is.
+		// Those of the last route added, clean again: only the samples added since get their -1 and 0
+		const int32 AllSamples = Samples.Num();
+		J.CoincideLocal = MoveTemp(Spare.CoincideLocal);
+		J.PairLocal = MoveTemp(Spare.PairLocal);
+		J.CoincideDistance = MoveTemp(Spare.CoincideDistance);
+		J.PairDistance = MoveTemp(Spare.PairDistance);
+		J.State = MoveTemp(Spare.State);
+		SizeScratch(J.CoincideLocal, AllSamples, int32(INDEX_NONE));
+		SizeScratch(J.PairLocal, AllSamples, int32(INDEX_NONE));
+		SizeScratch(J.CoincideDistance, AllSamples, 0.f);
+		SizeScratch(J.PairDistance, AllSamples, 0.f);
+		SizeScratch(J.State, AllSamples, uint8(0));
+		J.Stamp.Init(INDEX_NONE, Tracks.Num());
+		J.Slot.SetNumUninitialized(Tracks.Num());
+		J.SlotDistance.SetNumUninitialized(Tracks.Num());
+		J.ThroughStamp.Init(INDEX_NONE, Tracks.Num());
+		J.Through.SetNum(J.Num);
+		J.Pairs.SetNum(J.Num);
+		J.CrossingMine.SetNumZeroed(J.Num);
+		J.Phase = 1;
+		J.Next = 0;
+		return false;   // the routes through them from the beginning of a frame
 	}
 
-	const double CoincidentSeconds = FPlatformTime::Seconds();
-	// Two-way (another route close by the other way) and crossings (another taxiway at an angle within 50 m), both ways round
-	const float CrossCos = FMath::Cos(FMath::DegreesToRadians(10.f));
-	const int32 Range = FMath::CeilToInt(TwoWayRadiusCm / CoarseCm);
-	Stamp.Init(INDEX_NONE, Tracks.Num());
-	TArray<int32> ThroughStamp;   // routes that run through the new sample at hand (Relation >= 0)
-	ThroughStamp.Init(INDEX_NONE, Tracks.Num());
-	for (int32 Local = 0; Local < Num; ++Local)
+	// 1. Which routes run through each new sample, and the new route through theirs (the same rules as the full build)
+	if (J.Phase == 1)
 	{
-		const int32 Index = First + Local;
-		const FSample& Mine = Samples[Index];
-		if (const TArray<FCoincident, TInlineAllocator<2>>* Through = ExtraCoincident.Find(Index))
+		while (J.Next < J.Num)
 		{
-			for (const FCoincident& Entry : *Through)
+			const int32 Local = J.Next++;
+			const FSample& Mine = J.Mine[Local];
+			TArray<FCoincident, TInlineAllocator<2>>& Through = J.Through[Local];
+			const FIntPoint Center = CellOf(Mine.Location, GridCm);
+			for (int32 X = -1; X <= 1; ++X)
 			{
-				ThroughStamp[Entry.Track] = Index;
-			}
-		}
-		TArray<FOppositePair>& Pairs = PairsOf[Index];
-		const FIntPoint Center = CellOf(Mine.Location, CoarseCm);
-		for (int32 X = -Range; X <= Range; ++X)
-		{
-			for (int32 Y = -Range; Y <= Range; ++Y)
-			{
-				const TArray<int32>* Cell = CellInReach(Mine.Location, Center + FIntPoint(X, Y), CoarseCm, TwoWayRadiusCm) ? CoarseGrid.Find(Center + FIntPoint(X, Y)) : nullptr;
-				for (const int32 Other : Cell ? *Cell : TArray<int32>())
+				for (int32 Y = -1; Y <= 1; ++Y)
 				{
-					const int32 OtherTrack = SampleTrack[Other];
-					const float DistanceSquared = FVector::DistSquared2D(Mine.Location, Samples[Other].Location);
-					if (OtherTrack == TrackIndex || DistanceSquared > TwoWayRadiusCm * TwoWayRadiusCm)
+					const TArray<int32>* Cell = CellInReach(Mine.Location, Center + FIntPoint(X, Y), GridCm, CoincideCm) ? SampleGrid.Find(Center + FIntPoint(X, Y)) : nullptr;
+					for (const int32 Other : Cell ? *Cell : TArray<int32>())
 					{
-						continue;
-					}
-					const float Dot = Mine.Direction | Samples[Other].Direction;
-					if (Dot <= (DistanceSquared < CoincideCm * CoincideCm ? SameLaneDot : ParallelDot))
-					{
+						const int32 OtherTrack = SampleTrack[Other];
+						const float Dot = Mine.Direction | Samples[Other].Direction;
+						const float DistanceSquared = FVector::DistSquared2D(Mine.Location, Samples[Other].Location);
+						if (DistanceSquared > CoincideCm * CoincideCm || FMath::Abs(Dot) < 0.9f)
+						{
+							continue;
+						}
 						const int32 OtherLocal = Other - Tracks[OtherTrack].First;
-						Nearest(Index, OtherTrack, DistanceSquared,
-							[&]() { return Pairs.Add({ Local, OtherTrack, OtherLocal }); },
-							[&](int32 At) { Pairs[At].OtherLocal = OtherLocal; });
-						if (PairLocal[Other] == INDEX_NONE || DistanceSquared < PairDistance[Other])
+						Nearest(Local, OtherTrack, DistanceSquared,
+							[&]() { return Through.Add({ OtherTrack, OtherLocal, Dot < 0.f }); },
+							[&](int32 At) { Through[At].Local = OtherLocal; Through[At].bOpposite = Dot < 0.f; });
+						if (J.CoincideLocal[Other] == INDEX_NONE || DistanceSquared < J.CoincideDistance[Other])
 						{
-							PairLocal[Other] = Local;
-							PairDistance[Other] = DistanceSquared;
+							J.CoincideLocal[Other] = Local;
+							J.CoincideDistance[Other] = DistanceSquared;
+							J.State[Other] = (J.State[Other] & ~SameWayOpposite) | (Dot < 0.f ? SameWayOpposite : 0);
 						}
-						Note(Index, Other);
+						Note(Local, Other);
 					}
-					if (DistanceSquared < CrossingRadiusCm * CrossingRadiusCm && FMath::Abs(Dot) < CrossCos)
+				}
+			}
+			if (OutOfTime())
+			{
+				return false;
+			}
+		}
+		J.Stamp.Init(INDEX_NONE, Tracks.Num());
+		J.Phase = 2;
+		J.Next = 0;
+	}
+
+	// 2. Two-way (another route close by the other way) and crossings (another taxiway at an angle within 50 m), both ways round
+	if (J.Phase == 2)
+	{
+		const float CrossCos = FMath::Cos(FMath::DegreesToRadians(10.f));
+		const int32 Range = FMath::CeilToInt(TwoWayRadiusCm / CoarseCm);
+		while (J.Next < J.Num)
+		{
+			const int32 Local = J.Next++;
+			const FSample& Mine = J.Mine[Local];
+			for (const FCoincident& Entry : J.Through[Local])
+			{
+				J.ThroughStamp[Entry.Track] = Local;   // routes that run through this sample (Relation >= 0)
+			}
+			TArray<FOppositePair>& Pairs = J.Pairs[Local];
+			const FIntPoint Center = CellOf(Mine.Location, CoarseCm);
+			for (int32 X = -Range; X <= Range; ++X)
+			{
+				for (int32 Y = -Range; Y <= Range; ++Y)
+				{
+					const TArray<int32>* Cell = CellInReach(Mine.Location, Center + FIntPoint(X, Y), CoarseCm, TwoWayRadiusCm) ? CoarseGrid.Find(Center + FIntPoint(X, Y)) : nullptr;
+					for (const int32 Other : Cell ? *Cell : TArray<int32>())
 					{
-						// A route that bends away from another where it still runs through it is a shared curve, not a crossing
-						if (!(State[Other] & CrossedByThis) && ThroughStamp[OtherTrack] != Index)
+						const int32 OtherTrack = SampleTrack[Other];
+						const float DistanceSquared = FVector::DistSquared2D(Mine.Location, Samples[Other].Location);
+						if (DistanceSquared > TwoWayRadiusCm * TwoWayRadiusCm)
 						{
-							State[Other] |= CrossedByThis;
-							Crossed.Add(Other);
+							continue;
 						}
-						if (CoincideLocal[Other] == INDEX_NONE)   // this route does not run through the other there
+						const float Dot = Mine.Direction | Samples[Other].Direction;
+						if (Dot <= (DistanceSquared < CoincideCm * CoincideCm ? SameLaneDot : ParallelDot))
 						{
-							if (Tracks[OtherTrack].bAdded)
+							const int32 OtherLocal = Other - Tracks[OtherTrack].First;
+							Nearest(Local, OtherTrack, DistanceSquared,
+								[&]() { return Pairs.Add({ Local, OtherTrack, OtherLocal }); },
+								[&](int32 At) { Pairs[At].OtherLocal = OtherLocal; });
+							if (J.PairLocal[Other] == INDEX_NONE || DistanceSquared < J.PairDistance[Other])
 							{
-								CrossedBy.Add({ OtherTrack, Index });
+								J.PairLocal[Other] = Local;
+								J.PairDistance[Other] = DistanceSquared;
 							}
-							else
+							Note(Local, Other);
+						}
+						if (DistanceSquared < CrossingRadiusCm * CrossingRadiusCm && FMath::Abs(Dot) < CrossCos)
+						{
+							// A route that bends away from another where it still runs through it is a shared curve, not a crossing
+							if (!(J.State[Other] & CrossedByThis) && J.ThroughStamp[OtherTrack] != Local)
 							{
-								BaseCrossing[Index] = 1;
+								J.State[Other] |= CrossedByThis;
+								J.Crossed.Add(Other);
+							}
+							if (J.CoincideLocal[Other] == INDEX_NONE)   // this route does not run through the other there
+							{
+								if (Tracks[OtherTrack].bAdded)
+								{
+									J.CrossedBy.Add({ OtherTrack, Local });
+								}
+								else
+								{
+									J.CrossingMine[Local] = 1;
+								}
 							}
 						}
 					}
 				}
 			}
+			if (OutOfTime())
+			{
+				return false;
+			}
 		}
+		J.Phase = 3;
+		J.Next = 0;
+		return false;   // writing in starts at the beginning of a frame
 	}
-	TArray<int32> Paired;
-	for (const int32 Other : Known)
+
+	// 3. Into the network: its samples and what it found about them. From here on the job is finished before anything else
+	// changes the network (RemoveRoute)
+	if (J.Phase == 3)
 	{
-		if (PairLocal[Other] != INDEX_NONE)
+		J.TrackIndex = Tracks.Num();
+		FTrack& Track = Tracks.AddDefaulted_GetRef();
+		Track.Route = J.Route;
+		Track.First = Samples.Num();
+		Track.Num = J.Num;
+		Track.bAdded = true;
+		J.First = Track.First;
+		for (int32 Local = 0; Local < J.Num; ++Local)
 		{
-			PairsOf[Other].Add({ Other - Tracks[SampleTrack[Other]].First, TrackIndex, PairLocal[Other] });
-			Paired.Add(Other);
+			const int32 Index = Samples.Add(J.Mine[Local]);
+			SampleTrack.Add(J.TrackIndex);
+			SampleFlags.Add(0);
+			BaseCrossing.Add(J.CrossingMine[Local]);
+			AddedCrossings.Add(0);
+			PairsOf.Add(MoveTemp(J.Pairs[Local]));
+			CoincidentStart.Add(Coincident.Num());   // its coincidences go to ExtraCoincident
+			SampleGrid.FindOrAdd(CellOf(J.Mine[Local].Location, GridCm)).Add(Index);
+			CoarseGrid.FindOrAdd(CellOf(J.Mine[Local].Location, CoarseCm)).Add(Index);
+			if (J.Through[Local].Num() > 0)
+			{
+				ExtraCoincident.Add(Index, J.Through[Local]);
+			}
+		}
+		J.Phase = 4;
+		J.Next = 0;
+		if (OutOfTime())
+		{
+			return false;
 		}
 	}
 
-	const double PairsSeconds = FPlatformTime::Seconds();
-	for (const int32 Sample : Crossed)
+	// 4. What the other routes learn: this one through their samples, and the other way close by
+	if (J.Phase == 4)
 	{
-		++AddedCrossings[Sample];
-	}
-	for (const TPair<int32, int32>& Entry : CrossedBy)
-	{
-		++AddedCrossings[Entry.Value];
-		AddedTracks.FindChecked(Entry.Key).Crossed.Add(Entry.Value);
-	}
-	for (const TPair<int32, int32>& Entry : KnownBy)
-	{
-		AddedTracks.FindChecked(Entry.Key).Known.Add(Entry.Value);
+		while (J.Next < J.Known.Num())
+		{
+			const int32 Other = J.Known[J.Next++];
+			if (J.CoincideLocal[Other] != INDEX_NONE)
+			{
+				ExtraCoincident.FindOrAdd(Other).Add({ J.TrackIndex, J.CoincideLocal[Other], (J.State[Other] & SameWayOpposite) != 0 });
+			}
+			if (J.PairLocal[Other] != INDEX_NONE)
+			{
+				PairsOf[Other].Add({ Other - Tracks[SampleTrack[Other]].First, J.TrackIndex, J.PairLocal[Other] });
+				J.Paired.Add(Other);
+			}
+			if ((J.Next & 255) == 0 && OutOfTime())
+			{
+				return false;
+			}
+		}
+		J.Phase = 5;
+		return false;
 	}
 
-	// Only routes where a sample becomes two-way or a crossing are collected again; elsewhere the new pairs go straight
-	// into the two-way stretches they already lie in
-	TSet<int32> Refresh = { TrackIndex };
-	for (const TArray<int32>* List : { &Known, &Crossed })
+	// 5. Its crossings, and what the other routes added during play learn about it
+	if (J.Phase == 5)
+	{
+		for (const int32 Sample : J.Crossed)
+		{
+			++AddedCrossings[Sample];
+		}
+		for (const TPair<int32, int32>& Entry : J.CrossedBy)
+		{
+			++AddedCrossings[J.First + Entry.Value];
+			AddedTracks.FindChecked(Entry.Key).Crossed.Add(J.First + Entry.Value);
+		}
+		for (const TPair<int32, int32>& Entry : J.KnownBy)
+		{
+			AddedTracks.FindChecked(Entry.Key).Known.Add(J.First + Entry.Value);
+		}
+		J.Phase = 6;
+		J.Next = 0;
+		if (OutOfTime())
+		{
+			return false;
+		}
+	}
+
+	// 6. Only routes where a sample becomes two-way or a crossing collect their stretches again; elsewhere the new pairs go
+	// straight into the two-way stretches they already lie in (7)
+	if (J.Phase == 6)
+	{
+		while (J.Next < J.Known.Num() + J.Crossed.Num())
+		{
+			const int32 At = J.Next++;
+			const int32 Sample = At < J.Known.Num() ? J.Known[At] : J.Crossed[At - J.Known.Num()];
+			const FTrack& Other = Tracks[SampleTrack[Sample]];
+			if (FlagsOf(Sample) != SampleFlags[Sample] || (J.PairLocal[Sample] != INDEX_NONE && Other.TwoWay[Sample - Other.First] == INDEX_NONE))
+			{
+				J.RefreshSet.Add(SampleTrack[Sample]);
+			}
+			if ((J.Next & 255) == 0 && OutOfTime())
+			{
+				return false;
+			}
+		}
+		J.Phase = 7;
+		J.Next = 0;
+	}
+
+	// 7. The new pairs into the stretches of the routes that are not collected again
+	if (J.Phase == 7)
+	{
+		while (J.Next < J.Paired.Num())
+		{
+			const int32 Sample = J.Paired[J.Next++];
+			if (!J.RefreshSet.Contains(SampleTrack[Sample]))
+			{
+				const FTrack& Other = Tracks[SampleTrack[Sample]];
+				TwoWays[Other.TwoWay[Sample - Other.First]].Pairs.Add(PairsOf[Sample].Last());
+			}
+			if ((J.Next & 255) == 0 && OutOfTime())
+			{
+				return false;
+			}
+		}
+		J.Refresh = { J.TrackIndex };
+		J.Refresh.Append(J.RefreshSet.Array());
+		J.Phase = 8;
+		J.Next = 0;
+		if (OutOfTime())
+		{
+			return false;
+		}
+	}
+
+	// 8. The stretches of this route, and of the others where it made a new two-way stretch or crossing, one route at a time
+	if (J.Phase == 8)
+	{
+		while (J.Next < J.Refresh.Num())
+		{
+			RefreshTracks({ J.Refresh[J.Next++] });
+			if (OutOfTime())
+			{
+				return false;
+			}
+		}
+		J.Phase = 9;
+	}
+
+	// 9. Known: from now on it can be asked about
+	KeepScratch(J);
+	FAddedTrack& Info = AddedTracks.Add(J.TrackIndex);
+	Info.Known = MoveTemp(J.Known);
+	Info.Crossed = MoveTemp(J.Crossed);
+	if (ATaxiRoute* Route = J.Route.Get())
+	{
+		TrackOf.Add(Route, J.TrackIndex);
+	}
+	CountFlags();
+	J.Phase = FAddJob::Done;
+	return true;
+}
+
+void UTaxiNetworkSubsystem::KeepScratch(FAddJob& J)
+{
+	if (J.CoincideLocal.Num() == 0)
+	{
+		return;   // not taken yet
+	}
+	// Every sample the job set something of is in Known (coincidence, two-way) or Crossed
+	for (const TArray<int32>* List : { &J.Known, &J.Crossed })
 	{
 		for (const int32 Sample : *List)
 		{
-			const FTrack& Track = Tracks[SampleTrack[Sample]];
-			if (FlagsOf(Sample) != SampleFlags[Sample] || (PairLocal[Sample] != INDEX_NONE && Track.TwoWay[Sample - Track.First] == INDEX_NONE))
-			{
-				Refresh.Add(SampleTrack[Sample]);
-			}
+			J.CoincideLocal[Sample] = INDEX_NONE;
+			J.PairLocal[Sample] = INDEX_NONE;
+			J.State[Sample] = 0;
 		}
 	}
-	for (const int32 Sample : Paired)
-	{
-		const FTrack& Track = Tracks[SampleTrack[Sample]];
-		if (!Refresh.Contains(SampleTrack[Sample]))
-		{
-			TwoWays[Track.TwoWay[Sample - Track.First]].Pairs.Add(PairsOf[Sample].Last());
-		}
-	}
-	FAddedTrack& Info = AddedTracks.Add(TrackIndex);
-	Info.Known = MoveTemp(Known);
-	Info.Crossed = MoveTemp(Crossed);
-	const double BookedSeconds = FPlatformTime::Seconds();
-	RefreshTracks(Refresh);
-	CountFlags();
-	UE_LOG(LogATC, Display, TEXT("Taxi network: route %s added (%.1f km, %d samples of other routes know it, %d other routes collected again) in %.1f ms (same lane %.1f, two-way and crossings %.1f, stretches %.1f)"),
-		*Route->RouteTag.ToString(), Length / 100000.f, Info.Known.Num(), Refresh.Num() - 1, (FPlatformTime::Seconds() - StartSeconds) * 1000.0,
-		(CoincidentSeconds - SampledSeconds) * 1000.0, (PairsSeconds - CoincidentSeconds) * 1000.0, (FPlatformTime::Seconds() - BookedSeconds) * 1000.0);
+	Spare.CoincideLocal = MoveTemp(J.CoincideLocal);
+	Spare.PairLocal = MoveTemp(J.PairLocal);
+	Spare.CoincideDistance = MoveTemp(J.CoincideDistance);
+	Spare.PairDistance = MoveTemp(J.PairDistance);
+	Spare.State = MoveTemp(J.State);
 }
 
 uint8 UTaxiNetworkSubsystem::FlagsOf(int32 Sample) const
@@ -2000,6 +2226,24 @@ uint8 UTaxiNetworkSubsystem::FlagsOf(int32 Sample) const
 void UTaxiNetworkSubsystem::RemoveRoute(ATaxiRoute* Route)
 {
 	PendingAdds.RemoveAll([Route](const TWeakObjectPtr<ATaxiRoute>& Entry) { return !Entry.IsValid() || Entry.Get() == Route; });
+	if (Job.IsValid() && !bDirty)
+	{
+		if (Job->Route.Get() == Route && Job->Phase < 3)
+		{
+			KeepScratch(*Job);
+			Job.Reset();   // nothing of it is in the network yet
+			return;
+		}
+		// Half written in: finish it, so the network is whole before something leaves it
+		while (Job.IsValid())
+		{
+			StepAddJob(DBL_MAX);
+			if (Job.IsValid() && Job->Phase == FAddJob::Done)
+			{
+				Job.Reset();
+			}
+		}
+	}
 	const int32 TrackIndex = bDirty ? INDEX_NONE : FindTrack(Route);
 	if (TrackIndex == INDEX_NONE)
 	{
@@ -2221,6 +2465,7 @@ void UTaxiNetworkSubsystem::RefreshTracks(const TSet<int32>& Refresh)
 FString UTaxiNetworkSubsystem::Fingerprint(const ATaxiRoute* Route)
 {
 	EnsureBuilt();
+	FinishAdds();
 	const int32 TrackIndex = FindTrack(Route);
 	if (TrackIndex == INDEX_NONE)
 	{

@@ -68,6 +68,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Shot naam` | Screenshot naar `Saved/Screenshots/ATC` (`ATC.Shot naam ui`: met de widgets) |
 | `ATC.After 30 ATC.Weather Mist` | Commando later uitvoeren (demo's, tests) |
 | `ATC.PlanTaxi KLM1023` | Dit vertrek (of `next [aantal]`: de volgende) krijgt bij de pushback een route die het spel zelf uitrekent over `DA_TaxiGraph_EHAM`, in plaats van de vaste. Die route is tijdelijk: weg als het vliegtuig weg is. `off` = weer de vaste. Stap 3 van `Docs/Plan_Knooppuntennetwerk.md` |
+| `atc.DynamicRoutes 1` | Alle vertrekken en aankomsten rijden over routes die het spel zelf uitrekent: vertrek van de pushback naar de baan, aankomst van de afrit naar de gate (uitrol, afrit en de laatste 30 m blijven van de vaste route). Lukt dat niet, dan de vaste route (`0` = altijd de vaste, standaard). Het netwerk leert een nieuwe route in stukjes van hoogstens `atc.NetworkAddMs` (1,5) ms per frame. Stap 4 |
 | `ATC.NetworkCheck` | Bouwt het taxinetwerk opnieuw (een paar seconden) en zegt welke routes anders zijn dan wat de toevoegingen tijdens het spel maakten, met de eerste regel die verschilt. Voor het controleren van stap 3. Daarna horen de tijdelijke routes bij de volledige build: weghalen bouwt dan alles opnieuw (6 s) |
 | `ATC.Network` | Het taxinetwerk in de log: alle reserveringen, wie op wie wacht, en wat de botsingscontrole zag (`plot` = plaatje in `Saved/ATC`, `plot KLM1023 500` = 500 m rond dat vliegtuig) |
 | `ATC.Claims 1` | De gereserveerde stukken taxibaan boven de taxibanen tekenen (één kleur per vliegtuig, rood = wacht erop) |
@@ -463,7 +464,7 @@ De console staat ongeveer 3 m achter de standaardplek, achter de pilaar. **In VR
 `ATC.Tower` brengt je terug naar de standaardplek.
 
 ## Tests
-Session Frontend > Automation > `ATCSim` (35 tests), of zonder editor:
+Session Frontend > Automation > `ATCSim` (38 tests), of zonder editor:
 `UnrealEditor-Cmd.exe Import_testing_obi.uproject -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty" -nullrhi -FORCELOGFLUSH`
 (`-TestExit` stopt het proces hard; zonder `-FORCELOGFLUSH` mist het eind van de log soms, en lijkt het alsof er tests ontbreken.)
 
@@ -477,6 +478,10 @@ landing gaat vóór wie op de grond wacht), `DeadlockBreaker` (een kring wordt g
 een geparkeerd model krijgt een vliegtuig van dat type en die maatschappij; het model komt terug als dat vliegtuig weggaat zonder te
 vertrekken). De tests waarin gereden wordt,
 controleren ook dat niemand overlapt en dat het hoofdgestel binnen 1 cm op de lijn blijft.
+
+Het knooppuntennetwerk: `PlannedRoute` (een vertrek over een route die er net nog niet was), `NetworkAddRoute` (een route erbij of eraf
+tijdens het spel geeft hetzelfde netwerk als een volledige build) en `PlannedArrival` (een aankomst houdt uitrol, afrit en de laatste
+30 m van de vaste route, en rijdt daartussen de kortere weg over het netwerk; is die weg gelijk aan de vaste, dan blijft de vaste).
 
 Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot:
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),

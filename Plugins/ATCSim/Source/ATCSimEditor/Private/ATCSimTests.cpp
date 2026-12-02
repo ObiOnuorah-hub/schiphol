@@ -32,6 +32,7 @@
 #include "TaxiGraphData.h"
 #include "TaxiPlanner.h"
 #include "TaxiRoute.h"
+#include "TaxiShape.h"
 #include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
 #include "TrafficMixData.h"
@@ -44,6 +45,7 @@
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/StrongObjectPtr.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCLensTest, "ATCSim.Camera.FocalLengthToFOV", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -1813,6 +1815,37 @@ bool FATCNetworkAddRouteTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("route %d the same as after a full build"), Index), Incremental[Index], Full[Index]);
 	}
 	TestTrue(TEXT("still no claim lost"), Network->HasClaim(Holder));
+
+	// A little per frame, as at a big airport (here a tiny budget): not known before it is done, nothing else changes
+	// meanwhile, and then the same as all at once
+	const FString AgainName = Again->GetName();
+	Again->Destroy();
+	Prints(Base);
+	IConsoleVariable* Budget = IConsoleManager::Get().FindConsoleVariable(TEXT("atc.NetworkAddMs"));
+	const float OldBudget = Budget ? Budget->GetFloat() : 1.5f;
+	if (Budget)
+	{
+		Budget->Set(0.0001f, ECVF_SetByCode);
+	}
+	ATaxiRoute* Slow = ATCTest::MakeTaxiway(World, Beside);
+	int32 Ticks = 0;
+	for (; Ticks < 100000 && Network->IsPending(Slow); ++Ticks)
+	{
+		Network->Tick(0.02f);
+	}
+	if (Budget)
+	{
+		Budget->Set(OldBudget, ECVF_SetByCode);
+	}
+	TestTrue(FString::Printf(TEXT("learnt a little per frame (%d frames)"), Ticks), Ticks > 10 && !Network->IsPending(Slow));
+	TestTrue(TEXT("the claim stays while it learns"), Network->GetClaim(Holder, ClaimRouteAfter, ClaimFromAfter, ClaimToAfter) && ClaimRouteAfter == ClaimRoute
+		&& ClaimFromAfter == ClaimFrom && ClaimToAfter == ClaimTo);
+	All.Last() = Slow;
+	const TArray<FString> Spread = Prints(All);
+	for (int32 Index = 0; Index < All.Num(); ++Index)
+	{
+		TestEqual(FString::Printf(TEXT("route %d the same as when learnt at once"), Index), Spread[Index], Incremental[Index].Replace(*AgainName, *Slow->GetName()));
+	}
 	ATCTest::DestroyPlayWorld(World);
 	return true;
 }
@@ -1977,6 +2010,111 @@ bool FATCPlannedRouteTest::RunTest(const FString& Parameters)
 	Departure->Destroy();
 	TestFalse(TEXT("the route went with the aircraft"), Weak.IsValid() && !Weak->IsActorBeingDestroyed());
 	TestEqual(TEXT("the eastbound taxiway as before"), Network->Fingerprint(Eastbound), EastBefore);
+	ATCTest::DestroyPlayWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCPlannedArrivalTest, "ATCSim.Aircraft.PlannedArrival", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * Step 4: an arrival's way in over the taxi network. Its fixed route lands on 27, turns off and makes a detour 100 m
+ * south before its stand; the planned way keeps the rollout and the runway exit exactly, goes straight along the
+ * taxiway instead of the detour, and ends on the stand exactly as the fixed route does. A fixed route that already goes
+ * that way (corners rounded a little differently) is kept.
+ */
+bool FATCPlannedArrivalTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimPlannedArrivalWorld"));
+	UTaxiNetworkSubsystem* Network = World->GetSubsystem<UTaxiNetworkSubsystem>();
+	UTaxiGraphData* Graph = ATCTest::MakeSmallAirport();
+	UAircraftTypeData* Type = ATCTest::MakeNarrowBody();
+	const TStrongObjectPtr<UTaxiGraphData> KeepGraph(Graph);   // past the garbage collection while it taxies
+	const TStrongObjectPtr<UAircraftTypeData> KeepType(Type);
+	const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(TEXT("Route.EHAM.A31.Arr27"));
+	// Fixed routes as the route builder makes them: 30 m arcs in the corners, the tangents of ATCTaxiShape::SetSplinePoints
+	auto MakeFixed = [World, &Tag](const TArray<FVector>& Corners)
+	{
+		ATaxiRoute* Made = World->SpawnActor<ATaxiRoute>(FVector::ZeroVector, FRotator::ZeroRotator);
+		Made->bShowCenterline = false;
+		Made->RouteTag = Tag;
+		ATCTaxiShape::SetSplinePoints(Made->Spline, ATCMapSurvey::RoundCorners(Corners, 3000.f));
+		Made->SmoothEnds();   // as at Play
+		Made->Rebuild();
+		return Made;
+	};
+	ATaxiRoute* Fixed = MakeFixed({ FVector(80000, 0, 0), FVector(20000, 0, 0), FVector(20000, -20000, 0), FVector(45000, -20000, 0),
+		FVector(45000, -30000, 0), FVector(85000, -30000, 0), FVector(85000, -20000, 0), FVector(120000, -20000, 0) });
+
+	// Its stand is not in the network yet: no planned way
+	FString Why;
+	TestNull(TEXT("no stand in the network: no planned way"), ATCTaxiPlanner::SpawnArrivalRoute(World, *Graph, Fixed, Type, &Why));
+	TestTrue(FString::Printf(TEXT("and it says why (%s)"), *Why), Why.Contains(TEXT("stand")));
+	Graph->Nodes[0].Stand = TEXT("Stand.EHAM.A31");   // the gate at the east end of the taxiway
+
+	ATaxiRoute* Route = ATCTaxiPlanner::SpawnArrivalRoute(World, *Graph, Fixed, Type, &Why);
+	if (!TestNotNull(FString::Printf(TEXT("a planned way was made (%s)"), *Why), Route))
+	{
+		ATCTest::DestroyPlayWorld(World);
+		return false;
+	}
+	AddInfo(Why);
+	TestTrue(TEXT("temporary, with the fixed route's tag"), Route->bTemporary && Route->RouteTag == Tag);
+	TestTrue(TEXT("looking the tag up gives the fixed route"), World->GetSubsystem<UTrafficSubsystem>()->FindRoute(Tag) == Fixed);
+	const float HeadCm = Fixed->GetRunwayVacatedCm() + 3000.f;
+	// To the side of the fixed route's line (along it a spline's distance table is off by up to a metre or so, in each
+	// route its own way)
+	auto Sideways = [Route, Fixed](float OnRoute, float OnFixed)
+	{
+		const FVector2D Along = FVector2D(Fixed->Spline->GetDirectionAtDistanceAlongSpline(OnFixed, ESplineCoordinateSpace::World)).GetSafeNormal();
+		return float(FMath::Abs(FVector2D::CrossProduct(Along, FVector2D(Route->GetLocationAt(OnRoute) - Fixed->GetLocationAt(OnFixed)))));
+	};
+	float HeadOff = 0.f, TailOff = 0.f;
+	for (float Distance = 0.f; Distance <= HeadCm; Distance += 100.f)
+	{
+		HeadOff = FMath::Max(HeadOff, Sideways(Distance, Distance));
+	}
+	for (float Back = 0.f; Back <= 3000.f; Back += 100.f)
+	{
+		TailOff = FMath::Max(TailOff, Sideways(Route->GetLength() - Back, Fixed->GetLength() - Back));
+	}
+	TestTrue(FString::Printf(TEXT("rollout and runway exit on the fixed route's line (%.2f cm to the side)"), HeadOff), HeadOff < 5.f);
+	TestTrue(FString::Printf(TEXT("the last 30 m onto the stand on the fixed route's line (%.2f cm to the side)"), TailOff), TailOff < 5.f);
+	TestEqual(TEXT("it vacates the runway at the same place"), Route->GetRunwayVacatedCm(), Fixed->GetRunwayVacatedCm());
+	float Southmost = 0.f;
+	for (float Distance = 0.f; Distance <= Route->GetLength(); Distance += 200.f)
+	{
+		Southmost = FMath::Min(Southmost, float(Route->GetLocationAt(Distance).Y));
+	}
+	TestTrue(FString::Printf(TEXT("no detour: along the taxiway (southmost %.1f m)"), Southmost / 100.f), Southmost > -20300.f);
+	TestTrue(FString::Printf(TEXT("shorter (%.0f m instead of %.0f m)"), Route->GetLength() / 100.f, Fixed->GetLength() / 100.f), Route->GetLength() < Fixed->GetLength() - 15000.f);
+	TestEqual(TEXT("no stops (no runway to cross)"), Route->GetAllStops().Num(), 0);
+	float Tightest = BIG_NUMBER;
+	for (float Distance = 1000.f; Distance < Route->GetLength() - 1000.f; Distance += 200.f)
+	{
+		const FVector A = Route->GetLocationAt(Distance - 1000.f), B = Route->GetLocationAt(Distance), C = Route->GetLocationAt(Distance + 1000.f);
+		const double Cross = FMath::Abs(FVector2D::CrossProduct(FVector2D(B - A), FVector2D(C - A)));
+		Tightest = Cross < 1.0 ? Tightest : FMath::Min(Tightest, float(FVector2D::Distance(FVector2D(A), FVector2D(B)) * FVector2D::Distance(FVector2D(B), FVector2D(C))
+			* FVector2D::Distance(FVector2D(A), FVector2D(C)) / (2.0 * Cross)));
+	}
+	TestTrue(FString::Printf(TEXT("no bend under 20 m (tightest %.0f m)"), Tightest / 100.f), Tightest > 2000.f);
+
+	// An aircraft taxies it from the runway exit onto the stand, on the line all the way
+	AATCAircraft* Arrival = ATCTest::StartOnRoute(World, Type, TEXT("ARR1"), Route, HeadCm - 5000.f);
+	Arrival->TaxiController->SetTemporaryRoute(Route);
+	ATCTest::FWatch Drive;
+	while (Drive.Seconds < 600.f && Arrival->TaxiController->GetState() != ETaxiState::Arrived)
+	{
+		Drive.Step(World, { Arrival });
+	}
+	TestTrue(TEXT("on its stand"), Arrival->TaxiController->GetState() == ETaxiState::Arrived);
+	TestTrue(TEXT("on its route all the way (within 1 cm)"), Drive.MaxOffLineCm < 1.f);
+	TestTrue(TEXT("the network learned it"), !Network->Fingerprint(Route).IsEmpty());
+	Arrival->Destroy();
+
+	// A fixed route along the taxiway itself (its corner 30 m round, the network's 50 m): kept
+	ATaxiRoute* Straight = MakeFixed({ FVector(80000, 0, 0), FVector(20000, 0, 0), FVector(20000, -20000, 0), FVector(120000, -20000, 0) });
+	TestNull(TEXT("the same way as the fixed route: no planned way"), ATCTaxiPlanner::SpawnArrivalRoute(World, *Graph, Straight, Type, &Why));
+	TestTrue(FString::Printf(TEXT("and it says why (%s)"), *Why), Why.Contains(TEXT("same way")));
 	ATCTest::DestroyPlayWorld(World);
 	return true;
 }

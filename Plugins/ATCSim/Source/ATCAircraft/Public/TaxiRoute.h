@@ -115,6 +115,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi")
 	FGameplayTag RouteTag;
 
+	/** Made during play for one aircraft (a planned route): it carries the tag of the fixed route it stands in for, but looking a tag up gives the fixed route. */
+	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Taxi")
+	bool bTemporary = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Taxi")
 	TArray<FTaxiWaypoint> Waypoints;
 
