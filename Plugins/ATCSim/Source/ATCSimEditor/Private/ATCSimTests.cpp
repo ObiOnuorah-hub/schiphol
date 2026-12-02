@@ -29,6 +29,8 @@
 #include "Stand.h"
 #include "TaxiControllerComponent.h"
 #include "TaxiNetworkSubsystem.h"
+#include "TaxiGraphData.h"
+#include "TaxiPlanner.h"
 #include "TaxiRoute.h"
 #include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
@@ -1737,6 +1739,244 @@ bool FATCSoundTest::RunTest(const FString& Parameters)
 	}
 	const UATCAmbienceSubsystem* Ambience = World->GetSubsystem<UATCAmbienceSubsystem>();
 	TestTrue(TEXT("cab sound in a game world"), Ambience && Ambience->GetWind() != nullptr);
+	ATCTest::DestroyPlayWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCNetworkAddRouteTest, "ATCSim.Aircraft.NetworkAddRoute", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * A route made during play (step 3): the reservation network learns it without building everything again. What it
+ * knows then is the same as after a full build with that route; taking the route away gives back exactly what it knew
+ * before. An aircraft that holds taxiway meanwhile keeps its claim.
+ */
+bool FATCNetworkAddRouteTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimAddRouteWorld"));
+	UTaxiNetworkSubsystem* Network = World->GetSubsystem<UTaxiNetworkSubsystem>();
+	// East and west over one taxiway, a crossing taxiway, and a short one along part of the first
+	TArray<ATaxiRoute*> Base = {
+		ATCTest::MakeTaxiway(World, { FVector(0, 0, 0), FVector(200000, 0, 0) }),
+		ATCTest::MakeTaxiway(World, { FVector(200000, 0, 0), FVector(0, 0, 0) }),
+		ATCTest::MakeTaxiway(World, { FVector(100000, -50000, 0), FVector(100000, 50000, 0) }),
+		ATCTest::MakeTaxiway(World, { FVector(50000, 0, 0), FVector(150000, 0, 0) }) };
+	UAircraftTypeData* Type = ATCTest::MakeNarrowBody();
+	AATCAircraft* Holder = ATCTest::StartOnRoute(World, Type, TEXT("HOLD1"), Base[0], 30000.f);
+	ATCTest::FWatch Watch;
+	for (int32 Frame = 0; Frame < 5; ++Frame)
+	{
+		Watch.Step(World, { Holder });
+	}
+	auto Prints = [Network](const TArray<ATaxiRoute*>& Routes)
+	{
+		TArray<FString> Result;
+		for (const ATaxiRoute* Route : Routes)
+		{
+			Result.Add(Network->Fingerprint(Route));
+		}
+		return Result;
+	};
+	const TArray<FString> Before = Prints(Base);
+	ATaxiRoute* ClaimRoute = nullptr;
+	float ClaimFrom = 0.f, ClaimTo = 0.f;
+	TestTrue(TEXT("the aircraft holds taxiway"), Network->GetClaim(Holder, ClaimRoute, ClaimFrom, ClaimTo));
+
+	// A route 40 m beside the first the other way, over the crossing taxiway: two-way with it, a crossing with the other
+	const TArray<FVector> Beside = { FVector(180000, 4000, 0), FVector(20000, 4000, 0) };
+	ATaxiRoute* Added = ATCTest::MakeTaxiway(World, Beside);
+	TArray<ATaxiRoute*> All = Base;
+	All.Add(Added);
+	const TArray<FString> Learned = Prints(All);
+	TestTrue(TEXT("the new route is two-way and crosses"), Learned.Last().Contains(TEXT("\n w")) && Learned.Last().Contains(TEXT("\n x")));
+	TestTrue(TEXT("the first taxiway knows it"), Learned[0] != Before[0] && Learned[0].Contains(Added->GetName()));
+	ATaxiRoute* ClaimRouteAfter = nullptr;
+	float ClaimFromAfter = 0.f, ClaimToAfter = 0.f;
+	TestTrue(TEXT("the claim stays"), Network->GetClaim(Holder, ClaimRouteAfter, ClaimFromAfter, ClaimToAfter) && ClaimRouteAfter == ClaimRoute
+		&& ClaimFromAfter == ClaimFrom && ClaimToAfter == ClaimTo);
+
+	// Taken away: everything as before
+	Added->Destroy();
+	const TArray<FString> After = Prints(Base);
+	for (int32 Index = 0; Index < Base.Num(); ++Index)
+	{
+		TestEqual(FString::Printf(TEXT("route %d as before after the new one is gone"), Index), After[Index], Before[Index]);
+	}
+
+	// Once more, and then a full build of the same routes: the same
+	ATaxiRoute* Again = ATCTest::MakeTaxiway(World, Beside);
+	All.Last() = Again;
+	const TArray<FString> Incremental = Prints(All);
+	Network->MarkDirty();
+	const TArray<FString> Full = Prints(All);
+	for (int32 Index = 0; Index < All.Num(); ++Index)
+	{
+		TestEqual(FString::Printf(TEXT("route %d the same as after a full build"), Index), Incremental[Index], Full[Index]);
+	}
+	TestTrue(TEXT("still no claim lost"), Network->HasClaim(Holder));
+	ATCTest::DestroyPlayWorld(World);
+	return true;
+}
+
+namespace ATCTest
+{
+	/** An arc from From going In to the point where it goes Out (2D, unit, 90 degrees apart), as a line of points. */
+	TArray<FVector> Arc(const FVector& From, const FVector2D& In, const FVector2D& Out, float RadiusCm)
+	{
+		const FVector Center = From + FVector(Out, 0.0) * RadiusCm;
+		TArray<FVector> Points;
+		for (int32 Step = 0; Step <= 18; ++Step)
+		{
+			const float T = HALF_PI * Step / 18.f;
+			Points.Add(Center - FVector(Out, 0.0) * RadiusCm * FMath::Cos(T) + FVector(In, 0.0) * RadiusCm * FMath::Sin(T));
+		}
+		return Points;
+	}
+
+	/**
+	 * A small airport as a taxi network: runway 09/27 (3 km along X), a taxiway 200 m south of it going west, a turn north
+	 * into an entry with a holding point 90 m from the centre line, a curve onto the runway 240 m from threshold 09.
+	 */
+	UTaxiGraphData* MakeSmallAirport()
+	{
+		UTaxiGraphData* Graph = NewObject<UTaxiGraphData>();
+		FTaxiGraphRunway& Runway = Graph->Runways.AddDefaulted_GetRef();
+		Runway.Ref = TEXT("09/27");
+		Runway.EndA = TEXT("09");
+		Runway.EndB = TEXT("27");
+		Runway.A = FVector(0, 0, 0);
+		Runway.B = FVector(300000, 0, 0);
+		auto Node = [Graph](const FVector& Location)
+		{
+			FTaxiGraphNode& Added = Graph->Nodes.AddDefaulted_GetRef();
+			Added.Location = Location;
+			return Graph->Nodes.Num() - 1;
+		};
+		auto Edge = [Graph](int32 A, int32 B, const TArray<FVector>& Points, ETaxiEdgeKind Kind)
+		{
+			FTaxiGraphEdge& Added = Graph->Edges.AddDefaulted_GetRef();
+			Added.A = A;
+			Added.B = B;
+			Added.Points = Points;
+			Added.Kind = Kind;
+			Added.Runway = Kind == ETaxiEdgeKind::Runway || Kind == ETaxiEdgeKind::Exit ? FName(TEXT("09/27")) : NAME_None;
+			for (int32 Index = 1; Index < Points.Num(); ++Index)
+			{
+				Added.LengthCm += FVector::Dist(Points[Index - 1], Points[Index]);
+			}
+			Added.TangentA = FVector2D(Points[1] - Points[0]).GetSafeNormal();
+			Added.TangentB = FVector2D(Points.Last() - Points[Points.Num() - 2]).GetSafeNormal();
+			Graph->Nodes[A].Edges.Add(Graph->Edges.Num() - 1);
+			Graph->Nodes[B].Edges.Add(Graph->Edges.Num() - 1);
+		};
+		const int32 Gate = Node(FVector(120000, -20000, 0));
+		const int32 Corner = Node(FVector(25000, -20000, 0));
+		const int32 North = Node(FVector(20000, -15000, 0));
+		const int32 Hold = Node(FVector(20000, -9000, 0));
+		const int32 Entry = Node(FVector(20000, -4000, 0));
+		const int32 OnRunway = Node(FVector(24000, 0, 0));
+		const int32 End09 = Node(FVector(0, 0, 0));
+		const int32 End27 = Node(FVector(300000, 0, 0));
+		Graph->Nodes[Hold].bHoldingPoint = true;
+		Graph->Nodes[Hold].Runway = TEXT("09/27");
+		for (const int32 Each : { OnRunway, End09, End27 })
+		{
+			Graph->Nodes[Each].bOnRunway = true;
+			Graph->Nodes[Each].Runway = TEXT("09/27");
+		}
+		Graph->Nodes[End09].bRunwayEnd = Graph->Nodes[End27].bRunwayEnd = true;
+		Edge(Gate, Corner, { Graph->Nodes[Gate].Location, FVector(60000, -20000, 0), Graph->Nodes[Corner].Location }, ETaxiEdgeKind::Taxiway);
+		Edge(Corner, North, Arc(Graph->Nodes[Corner].Location, FVector2D(-1, 0), FVector2D(0, 1), 5000.f), ETaxiEdgeKind::Taxiway);
+		Edge(North, Hold, { Graph->Nodes[North].Location, Graph->Nodes[Hold].Location }, ETaxiEdgeKind::Taxiway);
+		Edge(Hold, Entry, { Graph->Nodes[Hold].Location, Graph->Nodes[Entry].Location }, ETaxiEdgeKind::Exit);
+		Edge(Entry, OnRunway, Arc(Graph->Nodes[Entry].Location, FVector2D(0, 1), FVector2D(1, 0), 4000.f), ETaxiEdgeKind::Exit);
+		Edge(End09, OnRunway, { Graph->Nodes[End09].Location, Graph->Nodes[OnRunway].Location }, ETaxiEdgeKind::Runway);
+		Edge(OnRunway, End27, { Graph->Nodes[OnRunway].Location, Graph->Nodes[End27].Location }, ETaxiEdgeKind::Runway);
+		return Graph;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCPlannedRouteTest, "ATCSim.Aircraft.PlannedRoute", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * Step 3: a departure route worked out over a taxi network during play and made into a route that was not there
+ * before: from where the aircraft stands, round the corner, stopped with its nose behind the holding point, after the
+ * clearance lined up on the runway centre line. The reservation network learns it and forgets it again.
+ */
+bool FATCPlannedRouteTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimPlannedWorld"));
+	UTaxiNetworkSubsystem* Network = World->GetSubsystem<UTaxiNetworkSubsystem>();
+	UTaxiGraphData* Graph = ATCTest::MakeSmallAirport();
+	UAircraftTypeData* Type = ATCTest::MakeNarrowBody();
+
+	// Somebody taxiing east over the same taxiway: the network is built and in use
+	ATaxiRoute* Eastbound = ATCTest::MakeTaxiway(World, { FVector(30000, -20000, 0), FVector(150000, -20000, 0) });
+	AATCAircraft* Other = ATCTest::StartOnRoute(World, Type, TEXT("EAST1"), Eastbound, 100000.f);
+	ATCTest::FWatch Watch;
+	Watch.Step(World, { Other });
+	const FString EastBefore = Network->Fingerprint(Eastbound);
+
+	FTaxiPlanRequest Request;
+	Request.WingspanM = Type->WingspanM;
+	const FVector From(110000, -20000, 0);
+	const FTaxiPlan Plan = ATCTaxiPlanner::PlanDeparture(*Graph, Request, From, FVector2D(-1, 0), TEXT("09"));
+	TestEqual(TEXT("planned over the taxiway, the turn, the entry and onto the runway"), Plan.Edges.Num(), 5);
+	FTaxiRouteSpec Spec;
+	Spec.Type = Type;
+	Spec.From = From;
+	Spec.TakeoffEnd = TEXT("09");
+	ATaxiRoute* Route = ATCTaxiPlanner::SpawnRoute(World, *Graph, Plan, Spec);
+	if (!TestNotNull(TEXT("a route was made"), Route))
+	{
+		ATCTest::DestroyPlayWorld(World);
+		return false;
+	}
+	TestTrue(TEXT("it starts where the aircraft stands"), FVector::Dist2D(Route->GetLocationAt(0.f), From) < 10.f);
+	const FVector End = Route->GetLocationAt(Route->GetLength());
+	TestTrue(TEXT("it ends lined up 100 m on the centre line"), FMath::Abs(End.Y) < 10.f && FMath::Abs(End.X - 34000.f) < 100.f);
+	TestTrue(TEXT("the lineup is straight along the runway"), (Route->GetDirectionAt(Route->GetLength() - 3000.f) | FVector(1, 0, 0)) > 0.9999f);
+	TestTrue(TEXT("takeoff line on the centre line"), Route->TakeoffDirection.Equals(FVector(1, 0, 0), 1e-3) && FMath::Abs(Route->TakeoffLinePoint.Y) < 1.f);
+	const TArray<FTaxiStop>& Stops = Route->GetAllStops();
+	TestTrue(TEXT("one stop: the holding point, with clearance"), Stops.Num() == 1 && Stops[0].Name == FName(TEXT("Holding point 09")) && Stops[0].bRequiresClearance);
+	float Tightest = BIG_NUMBER;
+	for (float Distance = 1000.f; Distance < Route->GetLength() - 1000.f; Distance += 200.f)
+	{
+		const FVector A = Route->GetLocationAt(Distance - 1000.f), B = Route->GetLocationAt(Distance), C = Route->GetLocationAt(Distance + 1000.f);
+		const double Cross = FMath::Abs(FVector2D::CrossProduct(FVector2D(B - A), FVector2D(C - A)));
+		Tightest = Cross < 1.0 ? Tightest : FMath::Min(Tightest, float(FVector2D::Distance(FVector2D(A), FVector2D(B)) * FVector2D::Distance(FVector2D(B), FVector2D(C))
+			* FVector2D::Distance(FVector2D(A), FVector2D(C)) / (2.0 * Cross)));
+	}
+	TestTrue(FString::Printf(TEXT("no bend under 20 m (tightest %.0f m)"), Tightest / 100.f), Tightest > 2000.f);
+
+	// The network knows it at the next request: two-way with the eastbound taxiway
+	AATCAircraft* Departure = ATCTest::StartOnRoute(World, Type, TEXT("PLAN1"), Route, 0.f);
+	Departure->TaxiController->SetTemporaryRoute(Route);
+	TestTrue(TEXT("the network learned it (two-way with the eastbound one)"), Network->Fingerprint(Route).Contains(Eastbound->GetName()));
+
+	// It taxies to the holding point and waits there for its clearance, its nose behind the holding position
+	ATCTest::FWatch Drive;
+	while (Drive.Seconds < 300.f && Departure->TaxiController->GetWaitingStopName().IsEmpty())
+	{
+		Drive.Step(World, { Departure, Other });
+	}
+	TestEqual(TEXT("waits at the holding point"), Departure->TaxiController->GetWaitingStopName(), FString(TEXT("Holding point 09")));
+	const FVector Nose = Departure->GetActorLocation() + Departure->GetActorForwardVector() * Type->GetNoseOffsetCm();
+	TestTrue(FString::Printf(TEXT("nose behind the holding position (%.1f m from the centre line)"), -Nose.Y / 100.f), Nose.Y < -9000.f + 100.f);
+	Departure->TaxiController->ContinueTaxi();
+	while (Drive.Seconds < 600.f && Departure->TaxiController->GetState() != ETaxiState::Arrived)
+	{
+		Drive.Step(World, { Departure, Other });
+	}
+	TestTrue(TEXT("lined up at the end of the route"), Departure->TaxiController->GetState() == ETaxiState::Arrived && FMath::Abs(Departure->GetActorLocation().Y) < 50.f);
+	TestTrue(TEXT("nose along the runway"), (Departure->GetActorForwardVector() | FVector(1, 0, 0)) > 0.999f);
+	TestTrue(TEXT("on its route all the way (within 1 cm)"), Drive.MaxOffLineCm < 1.f);
+	TestEqual(TEXT("no overlap"), Drive.Overlaps, 0);
+
+	// The aircraft goes, and its route with it: the network forgets it
+	TWeakObjectPtr<ATaxiRoute> Weak = Route;
+	Departure->Destroy();
+	TestFalse(TEXT("the route went with the aircraft"), Weak.IsValid() && !Weak->IsActorBeingDestroyed());
+	TestEqual(TEXT("the eastbound taxiway as before"), Network->Fingerprint(Eastbound), EastBefore);
 	ATCTest::DestroyPlayWorld(World);
 	return true;
 }

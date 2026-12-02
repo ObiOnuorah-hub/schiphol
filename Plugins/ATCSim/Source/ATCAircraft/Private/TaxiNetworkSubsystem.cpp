@@ -78,6 +78,14 @@ namespace
 		return FIntPoint(FMath::FloorToInt(Location.X / Size), FMath::FloorToInt(Location.Y / Size));
 	}
 
+	/** Can a grid cell hold a point within Radius of Location (1 cm to spare)? Cells out of reach need not be searched. */
+	bool CellInReach(const FVector& Location, const FIntPoint& Cell, float Size, float Radius)
+	{
+		const double GapX = FMath::Max3(0.0, Cell.X * double(Size) - Location.X, Location.X - (Cell.X + 1) * double(Size));
+		const double GapY = FMath::Max3(0.0, Cell.Y * double(Size) - Location.Y, Location.Y - (Cell.Y + 1) * double(Size));
+		return GapX * GapX + GapY * GapY <= (Radius + 1.0) * (Radius + 1.0);
+	}
+
 	/** Direction bin of 22.5 degrees (0..15). */
 	int32 DirectionBin(const FVector& Direction)
 	{
@@ -154,6 +162,16 @@ int32 UTaxiNetworkSubsystem::Relation(int32 Sample, int32 Track) const
 			return Coincident[Entry].bOpposite ? 1 : 0;
 		}
 	}
+	if (const TArray<FCoincident, TInlineAllocator<2>>* Extra = ExtraCoincident.Find(Sample))
+	{
+		for (const FCoincident& Entry : *Extra)
+		{
+			if (Entry.Track == Track)
+			{
+				return Entry.bOpposite ? 1 : 0;
+			}
+		}
+	}
 	return -1;
 }
 
@@ -197,6 +215,29 @@ void UTaxiNetworkSubsystem::EnsureBuilt()
 	if (bDirty)
 	{
 		Build();
+		return;
+	}
+	if (PendingAdds.Num() > 0)
+	{
+		const TArray<TWeakObjectPtr<ATaxiRoute>> Adds = MoveTemp(PendingAdds);
+		PendingAdds.Reset();
+		for (const TWeakObjectPtr<ATaxiRoute>& Route : Adds)
+		{
+			if (Route.IsValid())
+			{
+				AddTrack(Route.Get());
+			}
+		}
+	}
+}
+
+void UTaxiNetworkSubsystem::AddRoute(ATaxiRoute* Route)
+{
+	// Not built yet (or to be built again): the build takes it along. Otherwise at the next request (its spline may
+	// still get its points in this frame)
+	if (Route && !bDirty)
+	{
+		PendingAdds.AddUnique(Route);
 	}
 }
 
@@ -238,6 +279,13 @@ void UTaxiNetworkSubsystem::Build()
 	HeldGrid.Reset();
 	Claims.Reset();
 	SideCache.Reset();
+	ExtraCoincident.Reset();
+	PairsOf.Reset();
+	BaseCrossing.Reset();
+	AddedCrossings.Reset();
+	AddedTracks.Reset();
+	PendingAdds.Reset();
+	CoarseGrid.Reset();
 	TwoWaySamples = 0;
 	CrossingSamples = 0;
 	ClearanceCm = GetDefault<UATCSimSettings>()->WingtipClearanceM * ATCUnits::MetersToCm;
@@ -320,7 +368,6 @@ void UTaxiNetworkSubsystem::Build()
 	// Two-way: another route close by the other way. Crossing: another taxiway at an angle within 50 m. Per coarse cell
 	// which directions pass, so stretches with only same-way traffic are skipped quickly
 	TMap<FIntPoint, uint16> CellDirections;
-	TMap<FIntPoint, TArray<int32>> CoarseGrid;
 	for (int32 Index = 0; Index < Samples.Num(); ++Index)
 	{
 		const FIntPoint Cell = CellOf(Samples[Index].Location, CoarseCm);
@@ -357,7 +404,6 @@ void UTaxiNetworkSubsystem::Build()
 		return false;
 	};
 	// Per two-way sample the nearest sample of every route that runs the other way close by
-	TArray<TArray<FOppositePair>> PairsOf;
 	PairsOf.SetNum(Samples.Num());
 	const int32 TwoWayRange = FMath::CeilToInt(TwoWayRadiusCm / CoarseCm);
 	for (int32 Index = 0; Index < Samples.Num(); ++Index)
@@ -406,75 +452,20 @@ void UTaxiNetworkSubsystem::Build()
 		const bool bCrossing = Find(Index, CrossingRadiusCm, uint16(~((1 << Bin) | (1 << ((Bin + 8) % 16)))),
 			[&](int32 Other) { return FMath::Abs(Mine.Direction | Samples[Other].Direction) < CrossCos && Relation(Other, MyTrack) < 0; });
 		Flags[Index] = (Pairs.Num() > 0 ? 1 : 0) | (bCrossing ? 2 : 0);
-		TwoWaySamples += Pairs.Num() > 0 ? 1 : 0;
-		CrossingSamples += bCrossing ? 1 : 0;
 	}
 	SampleFlags = Flags;
+	BaseCrossing.SetNumZeroed(Samples.Num());
+	for (int32 Index = 0; Index < Samples.Num(); ++Index)
+	{
+		BaseCrossing[Index] = (Flags[Index] & 2) ? 1 : 0;
+	}
+	AddedCrossings.SetNumZeroed(Samples.Num());
+	CountFlags();
 
 	// Per track its two-way stretches and crossings, short gaps bridged
 	for (int32 TrackIndex = 0; TrackIndex < Tracks.Num(); ++TrackIndex)
 	{
-		FTrack& Track = Tracks[TrackIndex];
-		auto Collect = [&](uint8 Flag, int32 Bridge, TArray<int32>& Index, TArray<FStretch>& Into)
-		{
-			TArray<FStretch> Found;
-			int32 Previous = INDEX_NONE;
-			for (int32 Local = 0; Local < Track.Num; ++Local)
-			{
-				if (Flags[Track.First + Local] & Flag)
-				{
-					if (Found.Num() == 0 || Local - Previous > Bridge + 1)
-					{
-						Found.Add({ Local, Local });
-					}
-					Found.Last().Last = Local;
-					Previous = Local;
-				}
-			}
-			Index.Init(INDEX_NONE, Track.Num);
-			for (const FStretch& Stretch : Found)
-			{
-				for (int32 Local = Stretch.First; Local <= Stretch.Last; ++Local)
-				{
-					Index[Local] = Into.Num();
-				}
-				Into.Add(Stretch);
-			}
-		};
-		const int32 FirstTwoWay = TwoWays.Num();
-		Collect(1, TwoWayBridgeSamples, Track.TwoWay, TwoWays);
-		Collect(2, CrossingBridgeSamples, Track.Crossing, Crossings);
-		for (int32 Index = FirstTwoWay; Index < TwoWays.Num(); ++Index)
-		{
-			for (int32 Local = TwoWays[Index].First; Local <= TwoWays[Index].Last; ++Local)
-			{
-				TwoWays[Index].Pairs.Append(PairsOf[Track.First + Local]);
-			}
-		}
-
-		// The wait for a two-way stretch is 100 m before it, but not behind a stop that needs a clearance, nor in the stretch before
-		TArray<int32> ClearanceStops;
-		for (const FTaxiStop& Stop : Track.Route->GetAllStops())
-		{
-			if (Stop.bRequiresClearance)
-			{
-				ClearanceStops.Add(LocalSample(Track, Stop.Distance));
-			}
-		}
-		for (int32 Index = FirstTwoWay; Index < TwoWays.Num(); ++Index)
-		{
-			FStretch& Stretch = TwoWays[Index];
-			int32 Start = FMath::Max(Stretch.First - ApproachSamples, Index > FirstTwoWay ? TwoWays[Index - 1].Last + 1 : 0);
-			for (int32 Stop : ClearanceStops)
-			{
-				Start = Stop < Stretch.First ? FMath::Max(Start, FMath::Min(Stop + 4, Stretch.First)) : Start;
-			}
-			for (int32 Local = Start; Local < Stretch.First; ++Local)
-			{
-				Track.TwoWay[Local] = Index;
-			}
-			Stretch.First = Start;
-		}
+		CollectStretches(TrackIndex);
 	}
 
 	// The claims back, on the new samples of their routes
@@ -512,6 +503,71 @@ void UTaxiNetworkSubsystem::Build()
 	UE_LOG(LogATC, Display, TEXT("Taxi network: %d routes, %d samples, %.1f km two-way in %d stretches, %.1f km at %d crossings, built in %.0f ms"),
 		Tracks.Num(), Samples.Num(), TwoWaySamples * StepCm / 100000.f, TwoWays.Num(), CrossingSamples * StepCm / 100000.f, Crossings.Num(),
 		(FPlatformTime::Seconds() - StartSeconds) * 1000.0);
+}
+
+void UTaxiNetworkSubsystem::CollectStretches(int32 TrackIndex)
+{
+	FTrack& Track = Tracks[TrackIndex];
+	auto Collect = [&](uint8 Flag, int32 Bridge, TArray<int32>& Index, TArray<FStretch>& Into)
+	{
+		TArray<FStretch> Found;
+		int32 Previous = INDEX_NONE;
+		for (int32 Local = 0; Local < Track.Num; ++Local)
+		{
+			if (SampleFlags[Track.First + Local] & Flag)
+			{
+				if (Found.Num() == 0 || Local - Previous > Bridge + 1)
+				{
+					Found.Add({ Local, Local });
+				}
+				Found.Last().Last = Local;
+				Previous = Local;
+			}
+		}
+		Index.Init(INDEX_NONE, Track.Num);
+		for (const FStretch& Stretch : Found)
+		{
+			for (int32 Local = Stretch.First; Local <= Stretch.Last; ++Local)
+			{
+				Index[Local] = Into.Num();
+			}
+			Into.Add(Stretch);
+		}
+	};
+	const int32 FirstTwoWay = TwoWays.Num();
+	Collect(1, TwoWayBridgeSamples, Track.TwoWay, TwoWays);
+	Collect(2, CrossingBridgeSamples, Track.Crossing, Crossings);
+	for (int32 Index = FirstTwoWay; Index < TwoWays.Num(); ++Index)
+	{
+		for (int32 Local = TwoWays[Index].First; Local <= TwoWays[Index].Last; ++Local)
+		{
+			TwoWays[Index].Pairs.Append(PairsOf[Track.First + Local]);
+		}
+	}
+
+	// The wait for a two-way stretch is 100 m before it, but not behind a stop that needs a clearance, nor in the stretch before
+	TArray<int32> ClearanceStops;
+	for (const FTaxiStop& Stop : Track.Route->GetAllStops())
+	{
+		if (Stop.bRequiresClearance)
+		{
+			ClearanceStops.Add(LocalSample(Track, Stop.Distance));
+		}
+	}
+	for (int32 Index = FirstTwoWay; Index < TwoWays.Num(); ++Index)
+	{
+		FStretch& Stretch = TwoWays[Index];
+		int32 Start = FMath::Max(Stretch.First - ApproachSamples, Index > FirstTwoWay ? TwoWays[Index - 1].Last + 1 : 0);
+		for (int32 Stop : ClearanceStops)
+		{
+			Start = Stop < Stretch.First ? FMath::Max(Start, FMath::Min(Stop + 4, Stretch.First)) : Start;
+		}
+		for (int32 Local = Start; Local < Stretch.First; ++Local)
+		{
+			Track.TwoWay[Local] = Index;
+		}
+		Stretch.First = Start;
+	}
 }
 
 bool UTaxiNetworkSubsystem::Conflicts(int32 Mine, float MyRadius, int32 Theirs, float TheirRadius) const
@@ -1248,9 +1304,13 @@ ATaxiRoute* UTaxiNetworkSubsystem::ChooseLane(const AActor* Aircraft, ATaxiRoute
 		for (int32 Local = From; Local < Track.Num - OutsideSamples; ++Local)
 		{
 			const int32 Sample = Track.First + Local;
-			for (int32 Entry = CoincidentStart[Sample]; Entry < CoincidentStart[Sample + 1]; ++Entry)
+			TArray<FCoincident, TInlineAllocator<4>> ThroughHere(Coincident.GetData() + CoincidentStart[Sample], CoincidentStart[Sample + 1] - CoincidentStart[Sample]);
+			if (const TArray<FCoincident, TInlineAllocator<2>>* Extra = ExtraCoincident.Find(Sample))
 			{
-				const FCoincident& Through = Coincident[Entry];
+				ThroughHere.Append(*Extra);
+			}
+			for (const FCoincident& Through : ThroughHere)
+			{
 				const TArray<TPair<int32, TObjectKey<AActor>>>* There = OnTrack.Find(Through.Track);
 				for (const TPair<int32, TObjectKey<AActor>>& Other : There ? *There : TArray<TPair<int32, TObjectKey<AActor>>>())
 				{
@@ -1618,6 +1678,10 @@ void UTaxiNetworkSubsystem::Plot(const FString& Name, const FVector& Center, flo
 	};
 	for (int32 Index = 0; Index < Samples.Num(); ++Index)
 	{
+		if (Tracks[SampleTrack[Index]].bGone)
+		{
+			continue;
+		}
 		const uint8 Flags = SampleFlags.IsValidIndex(Index) ? SampleFlags[Index] : 0;
 		Paint(Samples[Index].Location, (Flags & 2) ? FColor(150, 70, 170) : (Flags & 1) ? FColor(150, 130, 40) : FColor(85, 85, 85), 0);
 	}
@@ -1648,4 +1712,578 @@ void UTaxiNetworkSubsystem::Plot(const FString& Name, const FVector& Center, flo
 	const FString File = FPaths::ProjectSavedDir() / TEXT("ATC") / Name + TEXT(".png");
 	FFileHelper::SaveArrayToFile(Png, *File);
 	UE_LOG(LogATC, Display, TEXT("Taxi network picture: %s"), *File);
+}
+
+void UTaxiNetworkSubsystem::CountFlags()
+{
+	TwoWaySamples = 0;
+	CrossingSamples = 0;
+	for (int32 Index = 0; Index < Samples.Num(); ++Index)
+	{
+		if (!Tracks[SampleTrack[Index]].bGone)
+		{
+			TwoWaySamples += (SampleFlags[Index] & 1) ? 1 : 0;
+			CrossingSamples += (SampleFlags[Index] & 2) ? 1 : 0;
+		}
+	}
+}
+
+void UTaxiNetworkSubsystem::AddTrack(ATaxiRoute* Route)
+{
+	const float Length = Route ? Route->GetLength() : 0.f;
+	if (!Route || Length < StepCm || TrackOf.Contains(Route))
+	{
+		return;
+	}
+	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(ATC_NetworkAdd);
+	const double StartSeconds = FPlatformTime::Seconds();
+	const int32 TrackIndex = Tracks.Num();
+	{
+		FTrack& Track = Tracks.AddDefaulted_GetRef();
+		Track.Route = Route;
+		Track.First = Samples.Num();
+		Track.Num = 2 * OutsideSamples + FMath::FloorToInt(Length / StepCm) + 1;
+		Track.bAdded = true;
+	}
+	TrackOf.Add(Route, TrackIndex);
+	const int32 First = Tracks[TrackIndex].First;
+	const int32 Num = Tracks[TrackIndex].Num;
+	for (int32 Local = 0; Local < Num; ++Local)
+	{
+		const float Cm = SampleCm(Local);
+		FSample& Sample = Samples.AddDefaulted_GetRef();
+		Sample.Location = Route->GetLocationAt(Cm);
+		Sample.Direction = (Route->GetLocationAt(Cm + 100.f) - Route->GetLocationAt(Cm - 100.f)).GetSafeNormal2D();
+		SampleTrack.Add(TrackIndex);
+		SampleFlags.Add(0);
+		BaseCrossing.Add(0);
+		AddedCrossings.Add(0);
+		PairsOf.AddDefaulted();
+		CoincidentStart.Add(Coincident.Num());   // its coincidences go to ExtraCoincident
+		SampleGrid.FindOrAdd(CellOf(Sample.Location, GridCm)).Add(Samples.Num() - 1);
+		CoarseGrid.FindOrAdd(CellOf(Sample.Location, CoarseCm)).Add(Samples.Num() - 1);
+	}
+
+	const double SampledSeconds = FPlatformTime::Seconds();
+	// Per sample of the other routes (flat arrays, not sets: a busy taxiway has a hundred routes on it): the nearest sample
+	// of this route on the same piece of taxiway and the nearest one the other way (-1: none), and what it is to this route
+	enum : uint8 { KnowsThis = 1, CrossedByThis = 2, SameWayOpposite = 4 };
+	const int32 AllSamples = Samples.Num();
+	TArray<int32> CoincideLocal, PairLocal;
+	TArray<float> CoincideDistance, PairDistance;
+	TArray<uint8> State;
+	CoincideLocal.SetNumUninitialized(AllSamples);
+	PairLocal.SetNumUninitialized(AllSamples);
+	FMemory::Memset(CoincideLocal.GetData(), 0xFF, AllSamples * sizeof(int32));   // all -1
+	FMemory::Memset(PairLocal.GetData(), 0xFF, AllSamples * sizeof(int32));
+	CoincideDistance.SetNumUninitialized(AllSamples);
+	PairDistance.SetNumUninitialized(AllSamples);
+	State.SetNumZeroed(AllSamples);
+	TArray<int32> Known, Crossed;
+	// (another route added during play, a sample of this one): it knows this one there / it crosses this one there
+	TSet<TPair<int32, int32>> KnownBy, CrossedBy;
+	auto Note = [&](int32 Mine, int32 Other)
+	{
+		if (!(State[Other] & KnowsThis))
+		{
+			State[Other] |= KnowsThis;
+			Known.Add(Other);
+		}
+		if (Tracks[SampleTrack[Other]].bAdded)
+		{
+			KnownBy.Add({ SampleTrack[Other], Mine });
+		}
+	};
+	// Per other route, for the sample of this one at hand (Stamp): where it is in that sample's list, and how far
+	TArray<int32> Stamp, Slot;
+	TArray<float> SlotDistance;
+	Stamp.Init(INDEX_NONE, Tracks.Num());
+	Slot.SetNumUninitialized(Tracks.Num());
+	SlotDistance.SetNumUninitialized(Tracks.Num());
+	auto Nearest = [&](int32 Index, int32 OtherTrack, float DistanceSquared, TFunctionRef<int32()> Add, TFunctionRef<void(int32)> Move)
+	{
+		if (Stamp[OtherTrack] != Index)
+		{
+			Stamp[OtherTrack] = Index;
+			Slot[OtherTrack] = Add();
+			SlotDistance[OtherTrack] = DistanceSquared;
+		}
+		else if (DistanceSquared < SlotDistance[OtherTrack])
+		{
+			Move(Slot[OtherTrack]);
+			SlotDistance[OtherTrack] = DistanceSquared;
+		}
+	};
+
+	// Which routes run through each new sample, and the new route through theirs (the same rules as the full build)
+	for (int32 Local = 0; Local < Num; ++Local)
+	{
+		const int32 Index = First + Local;
+		const FSample& Mine = Samples[Index];
+		TArray<FCoincident, TInlineAllocator<2>> Through;
+		const FIntPoint Center = CellOf(Mine.Location, GridCm);
+		for (int32 X = -1; X <= 1; ++X)
+		{
+			for (int32 Y = -1; Y <= 1; ++Y)
+			{
+				const TArray<int32>* Cell = CellInReach(Mine.Location, Center + FIntPoint(X, Y), GridCm, CoincideCm) ? SampleGrid.Find(Center + FIntPoint(X, Y)) : nullptr;
+				for (const int32 Other : Cell ? *Cell : TArray<int32>())
+				{
+					const int32 OtherTrack = SampleTrack[Other];
+					const float Dot = Mine.Direction | Samples[Other].Direction;
+					const float DistanceSquared = FVector::DistSquared2D(Mine.Location, Samples[Other].Location);
+					if (OtherTrack == TrackIndex || DistanceSquared > CoincideCm * CoincideCm || FMath::Abs(Dot) < 0.9f)
+					{
+						continue;
+					}
+					const int32 OtherLocal = Other - Tracks[OtherTrack].First;
+					Nearest(Index, OtherTrack, DistanceSquared,
+						[&]() { return Through.Add({ OtherTrack, OtherLocal, Dot < 0.f }); },
+						[&](int32 At) { Through[At].Local = OtherLocal; Through[At].bOpposite = Dot < 0.f; });
+					if (CoincideLocal[Other] == INDEX_NONE || DistanceSquared < CoincideDistance[Other])
+					{
+						CoincideLocal[Other] = Local;
+						CoincideDistance[Other] = DistanceSquared;
+						State[Other] = (State[Other] & ~SameWayOpposite) | (Dot < 0.f ? SameWayOpposite : 0);
+					}
+					Note(Index, Other);
+				}
+			}
+		}
+		if (Through.Num() > 0)
+		{
+			ExtraCoincident.Add(Index, Through);
+		}
+	}
+	for (const int32 Other : Known)
+	{
+		if (CoincideLocal[Other] != INDEX_NONE)
+		{
+			ExtraCoincident.FindOrAdd(Other).Add({ TrackIndex, CoincideLocal[Other], (State[Other] & SameWayOpposite) != 0 });
+		}
+	}
+
+	const double CoincidentSeconds = FPlatformTime::Seconds();
+	// Two-way (another route close by the other way) and crossings (another taxiway at an angle within 50 m), both ways round
+	const float CrossCos = FMath::Cos(FMath::DegreesToRadians(10.f));
+	const int32 Range = FMath::CeilToInt(TwoWayRadiusCm / CoarseCm);
+	Stamp.Init(INDEX_NONE, Tracks.Num());
+	TArray<int32> ThroughStamp;   // routes that run through the new sample at hand (Relation >= 0)
+	ThroughStamp.Init(INDEX_NONE, Tracks.Num());
+	for (int32 Local = 0; Local < Num; ++Local)
+	{
+		const int32 Index = First + Local;
+		const FSample& Mine = Samples[Index];
+		if (const TArray<FCoincident, TInlineAllocator<2>>* Through = ExtraCoincident.Find(Index))
+		{
+			for (const FCoincident& Entry : *Through)
+			{
+				ThroughStamp[Entry.Track] = Index;
+			}
+		}
+		TArray<FOppositePair>& Pairs = PairsOf[Index];
+		const FIntPoint Center = CellOf(Mine.Location, CoarseCm);
+		for (int32 X = -Range; X <= Range; ++X)
+		{
+			for (int32 Y = -Range; Y <= Range; ++Y)
+			{
+				const TArray<int32>* Cell = CellInReach(Mine.Location, Center + FIntPoint(X, Y), CoarseCm, TwoWayRadiusCm) ? CoarseGrid.Find(Center + FIntPoint(X, Y)) : nullptr;
+				for (const int32 Other : Cell ? *Cell : TArray<int32>())
+				{
+					const int32 OtherTrack = SampleTrack[Other];
+					const float DistanceSquared = FVector::DistSquared2D(Mine.Location, Samples[Other].Location);
+					if (OtherTrack == TrackIndex || DistanceSquared > TwoWayRadiusCm * TwoWayRadiusCm)
+					{
+						continue;
+					}
+					const float Dot = Mine.Direction | Samples[Other].Direction;
+					if (Dot <= (DistanceSquared < CoincideCm * CoincideCm ? SameLaneDot : ParallelDot))
+					{
+						const int32 OtherLocal = Other - Tracks[OtherTrack].First;
+						Nearest(Index, OtherTrack, DistanceSquared,
+							[&]() { return Pairs.Add({ Local, OtherTrack, OtherLocal }); },
+							[&](int32 At) { Pairs[At].OtherLocal = OtherLocal; });
+						if (PairLocal[Other] == INDEX_NONE || DistanceSquared < PairDistance[Other])
+						{
+							PairLocal[Other] = Local;
+							PairDistance[Other] = DistanceSquared;
+						}
+						Note(Index, Other);
+					}
+					if (DistanceSquared < CrossingRadiusCm * CrossingRadiusCm && FMath::Abs(Dot) < CrossCos)
+					{
+						// A route that bends away from another where it still runs through it is a shared curve, not a crossing
+						if (!(State[Other] & CrossedByThis) && ThroughStamp[OtherTrack] != Index)
+						{
+							State[Other] |= CrossedByThis;
+							Crossed.Add(Other);
+						}
+						if (CoincideLocal[Other] == INDEX_NONE)   // this route does not run through the other there
+						{
+							if (Tracks[OtherTrack].bAdded)
+							{
+								CrossedBy.Add({ OtherTrack, Index });
+							}
+							else
+							{
+								BaseCrossing[Index] = 1;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	TArray<int32> Paired;
+	for (const int32 Other : Known)
+	{
+		if (PairLocal[Other] != INDEX_NONE)
+		{
+			PairsOf[Other].Add({ Other - Tracks[SampleTrack[Other]].First, TrackIndex, PairLocal[Other] });
+			Paired.Add(Other);
+		}
+	}
+
+	const double PairsSeconds = FPlatformTime::Seconds();
+	for (const int32 Sample : Crossed)
+	{
+		++AddedCrossings[Sample];
+	}
+	for (const TPair<int32, int32>& Entry : CrossedBy)
+	{
+		++AddedCrossings[Entry.Value];
+		AddedTracks.FindChecked(Entry.Key).Crossed.Add(Entry.Value);
+	}
+	for (const TPair<int32, int32>& Entry : KnownBy)
+	{
+		AddedTracks.FindChecked(Entry.Key).Known.Add(Entry.Value);
+	}
+
+	// Only routes where a sample becomes two-way or a crossing are collected again; elsewhere the new pairs go straight
+	// into the two-way stretches they already lie in
+	TSet<int32> Refresh = { TrackIndex };
+	for (const TArray<int32>* List : { &Known, &Crossed })
+	{
+		for (const int32 Sample : *List)
+		{
+			const FTrack& Track = Tracks[SampleTrack[Sample]];
+			if (FlagsOf(Sample) != SampleFlags[Sample] || (PairLocal[Sample] != INDEX_NONE && Track.TwoWay[Sample - Track.First] == INDEX_NONE))
+			{
+				Refresh.Add(SampleTrack[Sample]);
+			}
+		}
+	}
+	for (const int32 Sample : Paired)
+	{
+		const FTrack& Track = Tracks[SampleTrack[Sample]];
+		if (!Refresh.Contains(SampleTrack[Sample]))
+		{
+			TwoWays[Track.TwoWay[Sample - Track.First]].Pairs.Add(PairsOf[Sample].Last());
+		}
+	}
+	FAddedTrack& Info = AddedTracks.Add(TrackIndex);
+	Info.Known = MoveTemp(Known);
+	Info.Crossed = MoveTemp(Crossed);
+	const double BookedSeconds = FPlatformTime::Seconds();
+	RefreshTracks(Refresh);
+	CountFlags();
+	UE_LOG(LogATC, Display, TEXT("Taxi network: route %s added (%.1f km, %d samples of other routes know it, %d other routes collected again) in %.1f ms (same lane %.1f, two-way and crossings %.1f, stretches %.1f)"),
+		*Route->RouteTag.ToString(), Length / 100000.f, Info.Known.Num(), Refresh.Num() - 1, (FPlatformTime::Seconds() - StartSeconds) * 1000.0,
+		(CoincidentSeconds - SampledSeconds) * 1000.0, (PairsSeconds - CoincidentSeconds) * 1000.0, (FPlatformTime::Seconds() - BookedSeconds) * 1000.0);
+}
+
+uint8 UTaxiNetworkSubsystem::FlagsOf(int32 Sample) const
+{
+	return uint8((PairsOf[Sample].Num() > 0 ? 1 : 0) | (BaseCrossing[Sample] || AddedCrossings[Sample] > 0 ? 2 : 0));
+}
+
+void UTaxiNetworkSubsystem::RemoveRoute(ATaxiRoute* Route)
+{
+	PendingAdds.RemoveAll([Route](const TWeakObjectPtr<ATaxiRoute>& Entry) { return !Entry.IsValid() || Entry.Get() == Route; });
+	const int32 TrackIndex = bDirty ? INDEX_NONE : FindTrack(Route);
+	if (TrackIndex == INDEX_NONE)
+	{
+		return;
+	}
+	const FAddedTrack* Info = AddedTracks.Find(TrackIndex);
+	if (!Info)
+	{
+		MarkDirty();   // a route of the full build (or the world ends): build again at the next request
+		return;
+	}
+	const double StartSeconds = FPlatformTime::Seconds();
+	TArray<int32> Unpaired;
+	for (const int32 Sample : Info->Known)
+	{
+		if (TArray<FCoincident, TInlineAllocator<2>>* List = ExtraCoincident.Find(Sample))
+		{
+			List->RemoveAll([TrackIndex](const FCoincident& Entry) { return Entry.Track == TrackIndex; });
+			if (List->IsEmpty())
+			{
+				ExtraCoincident.Remove(Sample);
+			}
+		}
+		if (PairsOf[Sample].RemoveAll([TrackIndex](const FOppositePair& Pair) { return Pair.OtherTrack == TrackIndex; }) > 0)
+		{
+			Unpaired.Add(Sample);
+		}
+	}
+	for (const int32 Sample : Info->Crossed)
+	{
+		AddedCrossings[Sample] = AddedCrossings[Sample] > 0 ? AddedCrossings[Sample] - 1 : 0;
+	}
+	// Only routes where a sample stops being two-way or a crossing are collected again; elsewhere the pairs with this
+	// route just leave their two-way stretches
+	TSet<int32> Refresh;
+	for (const TArray<int32>* List : { &Info->Known, &Info->Crossed })
+	{
+		for (const int32 Sample : *List)
+		{
+			if (!Tracks[SampleTrack[Sample]].bGone && SampleTrack[Sample] != TrackIndex && FlagsOf(Sample) != SampleFlags[Sample])
+			{
+				Refresh.Add(SampleTrack[Sample]);
+			}
+		}
+	}
+	TSet<int32> Cleaned;
+	for (const int32 Sample : Unpaired)
+	{
+		const FTrack& Other = Tracks[SampleTrack[Sample]];
+		const int32 Stretch = Other.bGone || SampleTrack[Sample] == TrackIndex || Refresh.Contains(SampleTrack[Sample]) ? INDEX_NONE : Other.TwoWay[Sample - Other.First];
+		if (Stretch != INDEX_NONE && !Cleaned.Contains(Stretch))
+		{
+			Cleaned.Add(Stretch);
+			TwoWays[Stretch].Pairs.RemoveAll([TrackIndex](const FOppositePair& Pair) { return Pair.OtherTrack == TrackIndex; });
+		}
+	}
+
+	// Who was on it or waited for it lets go
+	for (TPair<TObjectKey<AActor>, FClaim>& Pair : Claims)
+	{
+		FClaim& Claim = Pair.Value;
+		if (Claim.Track == TrackIndex)
+		{
+			ClearHeld(Pair.Key, Claim);
+			Claim.Locks.Reset();
+		}
+		Claim.Reserved.RemoveAll([TrackIndex](const FClaim::FReserved& Ahead) { return Ahead.Track == TrackIndex; });
+		if (Claim.WantedTrack == TrackIndex)
+		{
+			Claim.WaitingSince = -1.f;
+			Claim.WantedTrack = INDEX_NONE;
+			Claim.WantedTwoWay = INDEX_NONE;
+		}
+	}
+
+	// Its own samples and stretches
+	FTrack& Track = Tracks[TrackIndex];
+	for (int32 Local = 0; Local < Track.Num; ++Local)
+	{
+		const int32 Sample = Track.First + Local;
+		ExtraCoincident.Remove(Sample);
+		PairsOf[Sample].Empty();
+		SampleFlags[Sample] = 0;
+		BaseCrossing[Sample] = 0;
+		AddedCrossings[Sample] = 0;
+		if (TArray<int32>* Cell = SampleGrid.Find(CellOf(Samples[Sample].Location, GridCm)))
+		{
+			Cell->RemoveSwap(Sample);
+		}
+		if (TArray<int32>* Cell = CoarseGrid.Find(CellOf(Samples[Sample].Location, CoarseCm)))
+		{
+			Cell->RemoveSwap(Sample);
+		}
+	}
+	for (const int32 Old : Track.TwoWay)
+	{
+		if (Old != INDEX_NONE)
+		{
+			TwoWays[Old].Pairs.Empty();
+			TwoWays[Old].First = 0;
+			TwoWays[Old].Last = -1;
+		}
+	}
+	for (const int32 Old : Track.Crossing)
+	{
+		if (Old != INDEX_NONE)
+		{
+			Crossings[Old].First = 0;
+			Crossings[Old].Last = -1;
+		}
+	}
+	Track.TwoWay.Empty();
+	Track.Crossing.Empty();
+	Track.bGone = true;
+	Track.Route = nullptr;
+	TrackOf.Remove(Route);
+	AddedTracks.Remove(TrackIndex);
+	Refresh.Remove(TrackIndex);
+	RefreshTracks(Refresh);
+	CountFlags();
+	UE_LOG(LogATC, Display, TEXT("Taxi network: route %s removed (%d other routes collected again) in %.1f ms"), Route ? *Route->RouteTag.ToString() : TEXT("?"),
+		Refresh.Num(), (FPlatformTime::Seconds() - StartSeconds) * 1000.0);
+}
+
+void UTaxiNetworkSubsystem::RefreshTracks(const TSet<int32>& Refresh)
+{
+	TSet<int32> OldTwoWays, OldCrossings;
+	for (const int32 TrackIndex : Refresh)
+	{
+		FTrack& Track = Tracks[TrackIndex];
+		if (Track.bGone)
+		{
+			continue;
+		}
+		for (int32 Local = 0; Local < Track.Num; ++Local)
+		{
+			const int32 Sample = Track.First + Local;
+			SampleFlags[Sample] = FlagsOf(Sample);
+		}
+		for (const int32 Old : Track.TwoWay)
+		{
+			if (Old != INDEX_NONE)
+			{
+				OldTwoWays.Add(Old);
+			}
+		}
+		for (const int32 Old : Track.Crossing)
+		{
+			if (Old != INDEX_NONE)
+			{
+				OldCrossings.Add(Old);
+			}
+		}
+		CollectStretches(TrackIndex);
+	}
+
+	// The new stretches over the places of an old one (still as it was: the old ones go at the end)
+	auto Remap = [this](int32 TrackIndex, int32 Old, int32 From, TFunctionRef<void(int32)> Add)
+	{
+		const FTrack& Track = Tracks[TrackIndex];
+		const FStretch& Was = TwoWays[Old];
+		for (int32 Local = FMath::Max3(Was.First, From, 0); Local <= FMath::Min(Was.Last, Track.Num - 1); ++Local)
+		{
+			if (Track.TwoWay[Local] != INDEX_NONE)
+			{
+				Add(Track.TwoWay[Local]);
+			}
+		}
+	};
+	for (TPair<TObjectKey<AActor>, FClaim>& Pair : Claims)
+	{
+		FClaim& Claim = Pair.Value;
+		if (Refresh.Contains(Claim.Track) && !Tracks[Claim.Track].bGone)
+		{
+			TArray<int32, TInlineAllocator<2>> Locks;
+			for (const int32 Old : Claim.Locks)
+			{
+				Remap(Claim.Track, Old, 0, [&Locks](int32 New) { Locks.AddUnique(New); });
+			}
+			Claim.Locks = Locks;
+			// A two-way stretch that is new where it stands: it is there first
+			LockUnder(Claim, Claim.First, Claim.Last);
+		}
+		TArray<FClaim::FReserved, TInlineAllocator<2>> Reserved;
+		for (const FClaim::FReserved& Ahead : Claim.Reserved)
+		{
+			if (!Refresh.Contains(Ahead.Track))
+			{
+				Reserved.Add(Ahead);
+				continue;
+			}
+			Remap(Ahead.Track, Ahead.TwoWay, Ahead.From, [&Reserved, &Ahead](int32 New)
+			{
+				if (!Reserved.ContainsByPredicate([&Ahead, New](const FClaim::FReserved& Entry) { return Entry.Track == Ahead.Track && Entry.TwoWay == New; }))
+				{
+					Reserved.Add({ Ahead.Track, New, Ahead.From });
+				}
+			});
+		}
+		Claim.Reserved = Reserved;
+		if (Claim.WantedTwoWay != INDEX_NONE && Refresh.Contains(Claim.WantedTrack) && Tracks[Claim.WantedTrack].TwoWay.IsValidIndex(Claim.WantedFirst))
+		{
+			Claim.WantedTwoWay = Tracks[Claim.WantedTrack].TwoWay[Claim.WantedFirst];
+		}
+	}
+	for (const int32 Old : OldTwoWays)
+	{
+		TwoWays[Old].Pairs.Empty();
+		TwoWays[Old].First = 0;
+		TwoWays[Old].Last = -1;
+	}
+	for (const int32 Old : OldCrossings)
+	{
+		Crossings[Old].First = 0;
+		Crossings[Old].Last = -1;
+	}
+}
+
+FString UTaxiNetworkSubsystem::Fingerprint(const ATaxiRoute* Route)
+{
+	EnsureBuilt();
+	const int32 TrackIndex = FindTrack(Route);
+	if (TrackIndex == INDEX_NONE)
+	{
+		return TEXT("(not in the network)");
+	}
+	const FTrack& Track = Tracks[TrackIndex];
+	auto NameOfTrack = [this](int32 Other)
+	{
+		const ATaxiRoute* Of = Tracks.IsValidIndex(Other) ? Tracks[Other].Route.Get() : nullptr;
+		return Of ? Of->GetName() : FString(TEXT("?"));
+	};
+	FString Text;
+	for (int32 Local = 0; Local < Track.Num; ++Local)
+	{
+		Text += FString::Printf(TEXT("%d"), SampleFlags[Track.First + Local]);
+	}
+	for (int32 Local = 0; Local < Track.Num; ++Local)
+	{
+		const int32 Sample = Track.First + Local;
+		TArray<FString> Through;
+		for (int32 Entry = CoincidentStart[Sample]; Entry < CoincidentStart[Sample + 1]; ++Entry)
+		{
+			Through.Add(FString::Printf(TEXT("%s:%d%s"), *NameOfTrack(Coincident[Entry].Track), Coincident[Entry].Local, Coincident[Entry].bOpposite ? TEXT("o") : TEXT("")));
+		}
+		if (const TArray<FCoincident, TInlineAllocator<2>>* Extra = ExtraCoincident.Find(Sample))
+		{
+			for (const FCoincident& Entry : *Extra)
+			{
+				Through.Add(FString::Printf(TEXT("%s:%d%s"), *NameOfTrack(Entry.Track), Entry.Local, Entry.bOpposite ? TEXT("o") : TEXT("")));
+			}
+		}
+		Through.Sort();
+		if (Through.Num() > 0)
+		{
+			Text += FString::Printf(TEXT("\n c%d %s"), Local, *FString::Join(Through, TEXT(" ")));
+		}
+	}
+	TArray<int32> Seen;
+	for (int32 Local = 0; Local < Track.Num; ++Local)
+	{
+		const int32 Index = Track.TwoWay.IsValidIndex(Local) ? Track.TwoWay[Local] : INDEX_NONE;
+		if (Index == INDEX_NONE || Seen.Contains(Index))
+		{
+			continue;
+		}
+		Seen.Add(Index);
+		TArray<FString> Partners;
+		for (const FOppositePair& Pair : TwoWays[Index].Pairs)
+		{
+			Partners.Add(FString::Printf(TEXT("%d>%s:%d"), Pair.Local, *NameOfTrack(Pair.OtherTrack), Pair.OtherLocal));
+		}
+		Partners.Sort();
+		Text += FString::Printf(TEXT("\n w%d-%d %s"), TwoWays[Index].First, TwoWays[Index].Last, *FString::Join(Partners, TEXT(" ")));
+	}
+	Seen.Reset();
+	for (int32 Local = 0; Local < Track.Num; ++Local)
+	{
+		const int32 Index = Track.Crossing.IsValidIndex(Local) ? Track.Crossing[Local] : INDEX_NONE;
+		if (Index != INDEX_NONE && !Seen.Contains(Index))
+		{
+			Seen.Add(Index);
+			Text += FString::Printf(TEXT("\n x%d-%d"), Crossings[Index].First, Crossings[Index].Last);
+		}
+	}
+	return Text;
 }

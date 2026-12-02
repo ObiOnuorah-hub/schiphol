@@ -121,6 +121,40 @@ struct FTaxiGraphEdge
 	/** The runway of a runway, exit or crossing stretch. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
 	FName Runway;
+
+	/**
+	 * Direction of travel from A to B where it leaves A, and where it arrives at B (2D, unit): that of the painted line,
+	 * also on a short hop between two lines that touch. Driven from B to A both turn round.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FVector2D TangentA = FVector2D::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FVector2D TangentB = FVector2D::ZeroVector;
+};
+
+/** A place on the network: on an edge, going one way, some distance from where that way starts. */
+USTRUCT(BlueprintType)
+struct FTaxiGraphPosition
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Taxi graph")
+	int32 Edge = INDEX_NONE;
+
+	/** Going from B to A. */
+	UPROPERTY(BlueprintReadOnly, Category = "Taxi graph")
+	bool bReverse = false;
+
+	/** From the node it comes from (A, or B when reversed), along the edge (cm). */
+	UPROPERTY(BlueprintReadOnly, Category = "Taxi graph")
+	float DistanceCm = 0.f;
+
+	/** How far the location was from the edge (cm). */
+	UPROPERTY(BlueprintReadOnly, Category = "Taxi graph")
+	float OffsetCm = 0.f;
+
+	bool IsValid() const { return Edge != INDEX_NONE; }
 };
 
 USTRUCT(BlueprintType)
@@ -192,6 +226,26 @@ public:
 	/** Direction of travel (2D, unit) along an edge where it arrives at Node, coming from its other end. */
 	FVector2D DirectionInto(int32 Edge, int32 Node) const;
 
+	/**
+	 * The place on the network nearest to Location (2D, within MaxDistanceCm) where an aircraft going Heading fits: the
+	 * edge's direction there within 35 degrees of it (zero Heading: any direction). OnlyKind: only edges of that kind.
+	 */
+	FTaxiGraphPosition Locate(const FVector& Location, const FVector2D& Heading, float MaxDistanceCm = 3000.f, TOptional<ETaxiEdgeKind> OnlyKind = {}) const;
+
+	/** The node an edge is driven from / to. */
+	int32 FromNode(int32 Edge, bool bReverse) const { return bReverse ? Edges[Edge].B : Edges[Edge].A; }
+	int32 ToNode(int32 Edge, bool bReverse) const { return bReverse ? Edges[Edge].A : Edges[Edge].B; }
+
+	/** Direction of travel where an edge is left from its start / arrived at its end, driven that way. */
+	FVector2D StartTangent(int32 Edge, bool bReverse) const { return bReverse ? -Edges[Edge].TangentB : Edges[Edge].TangentA; }
+	FVector2D EndTangent(int32 Edge, bool bReverse) const { return bReverse ? -Edges[Edge].TangentA : Edges[Edge].TangentB; }
+
+	/** Point and direction at a distance along an edge driven that way. */
+	FVector PointAlong(int32 Edge, bool bReverse, float DistanceCm, FVector2D* OutDirection = nullptr) const;
+
 	/** The widest wingspan for a taxiway of that width (ICAO 23 m: code E, 65 m); 0 = no limit known. */
 	static float MaxWingspanM(float WidthM);
+
+	/** The network of the map that is played: /Game/Airports/<map>/Data/DA_TaxiGraph_<map>; null when it has none. */
+	static const UTaxiGraphData* ForWorld(const UWorld* World);
 };

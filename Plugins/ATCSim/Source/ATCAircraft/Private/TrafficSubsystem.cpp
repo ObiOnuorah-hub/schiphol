@@ -8,7 +8,9 @@
 #include "ATCUnits.h"
 #include "Stand.h"
 #include "TaxiControllerComponent.h"
+#include "TaxiGraphData.h"
 #include "TaxiNetworkSubsystem.h"
+#include "TaxiPlanner.h"
 #include "TaxiRoute.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
@@ -25,9 +27,10 @@ void UTrafficSubsystem::UnregisterStand(AStand* Stand) { Stands.Remove(Stand); }
 void UTrafficSubsystem::RegisterRoute(ATaxiRoute* Route)
 {
 	Routes.AddUnique(Route);
+	// A route made during play (a planned route): the network learns it without building everything again
 	if (UTaxiNetworkSubsystem* Network = GetWorld()->GetSubsystem<UTaxiNetworkSubsystem>())
 	{
-		Network->MarkDirty();
+		Network->AddRoute(Route);
 	}
 }
 
@@ -36,7 +39,7 @@ void UTrafficSubsystem::UnregisterRoute(ATaxiRoute* Route)
 	Routes.Remove(Route);
 	if (UTaxiNetworkSubsystem* Network = GetWorld() ? GetWorld()->GetSubsystem<UTaxiNetworkSubsystem>() : nullptr)
 	{
-		Network->MarkDirty();
+		Network->RemoveRoute(Route);
 	}
 }
 
@@ -300,7 +303,35 @@ bool UTrafficSubsystem::SendCommand(FName Callsign, FGameplayTag Command, FGamep
 		Request.TaxiRouteAfter = AssignedRoute;
 		Request.bAutoTaxi = Identity ? Identity->bAutoTaxiAfterPushback : true;
 		Request.bRequiresApproval = Identity && Identity->bPushbackNeedsApproval;
+		// Step 3: a taxi route worked out over the network instead of the fixed one (ATC.PlanTaxi)
+		const bool bListed = PlanTaxiFor.Contains(Callsign);
+		ATaxiRoute* Planned = nullptr;
+		if (bListed || PlanTaxiNext > 0)
+		{
+			Planned = PlanDepartureRoute(Target, Identity && Identity->Stand ? Identity->Stand->FindPushbackRoute(Parameter) : nullptr, AssignedRoute);
+			Request.TaxiRouteAfter = Planned ? Planned : AssignedRoute;
+		}
 		bAccepted = IAircraftCommands::Execute_RequestPushback(Target, Request);
+		if (Planned)
+		{
+			UTaxiControllerComponent* Taxi = Target->FindComponentByClass<UTaxiControllerComponent>();
+			if (bAccepted && Taxi)
+			{
+				Taxi->SetTemporaryRoute(Planned);
+				if (bListed)
+				{
+					PlanTaxiFor.Remove(Callsign);
+				}
+				else
+				{
+					--PlanTaxiNext;
+				}
+			}
+			else
+			{
+				Planned->Destroy();
+			}
+		}
 	}
 	else if (Command == TAG_ATC_Cmd_Taxi)
 	{
@@ -324,4 +355,64 @@ void UTrafficSubsystem::BroadcastAircraftEvent(AActor* InAircraft, const FGamepl
 {
 	const FName Callsign = InAircraft && InAircraft->Implements<UAircraftInfo>() ? IAircraftInfo::Execute_GetCallsign(InAircraft) : NAME_None;
 	OnAircraftEvent.Broadcast(InAircraft, Callsign, EventTag, Detail);
+}
+
+ATaxiRoute* UTrafficSubsystem::PlanDepartureRoute(AActor* InAircraft, ATaxiRoute* Push, ATaxiRoute* Fixed)
+{
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	const FString Tag = Fixed ? Fixed->RouteTag.ToString() : FString();
+	const int32 RunwayAt = Tag.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	const FName Callsign = InAircraft && InAircraft->Implements<UAircraftInfo>() ? IAircraftInfo::Execute_GetCallsign(InAircraft) : NAME_None;
+	if (!Graph || !InAircraft || !Push || RunwayAt == INDEX_NONE)
+	{
+		UE_LOG(LogATC, Warning, TEXT("%s: no planned taxi route, %s"), *Callsign.ToString(),
+			!Graph ? TEXT("this map has no taxi network (ATC.BakeTaxiGraph)") : TEXT("no pushback or departure route to stand in for"));
+		return nullptr;
+	}
+	const double StartSeconds = FPlatformTime::Seconds();
+	const FName End(*Tag.Mid(RunwayAt + 4));
+	FVector2D Way;
+	const FTaxiGraphRunway* Runway = ATCTaxiPlanner::FindRunwayEnd(*Graph, End, &Way);
+	// Lined up where the fixed route lines up: its first point on the runway centre line going the takeoff way
+	FVector LineupNear = FVector::ZeroVector;
+	for (float Distance = 0.f; Runway && Distance < Fixed->GetLength() && LineupNear.IsZero(); Distance += 200.f)
+	{
+		const FVector Point = Fixed->GetLocationAt(Distance);
+		const FVector2D Along = FVector2D(Fixed->GetDirectionAt(Distance)).GetSafeNormal();
+		if (FMath::PointDistToSegment(FVector(Point.X, Point.Y, 0.0), FVector(Runway->A.X, Runway->A.Y, 0.0), FVector(Runway->B.X, Runway->B.Y, 0.0)) < 300.0
+			&& FVector2D::DotProduct(Along, Way) > 0.95)
+		{
+			LineupNear = Point;
+		}
+	}
+	const UTaxiControllerComponent* Taxi = InAircraft->FindComponentByClass<UTaxiControllerComponent>();
+	const UAircraftTypeData* Type = Taxi ? Taxi->AircraftType.Get() : nullptr;
+	const UAircraftIdentityComponent* Identity = InAircraft->FindComponentByClass<UAircraftIdentityComponent>();
+	FTaxiPlanRequest Request;
+	Request.OwnStand = Identity && Identity->Stand ? Identity->Stand->StandTag.GetTagName() : NAME_None;
+	Request.WingspanM = Type ? Type->WingspanM : 0.f;
+	// Where the pushback ends; the nose points against the way the tug pushed it
+	const FVector From = Push->GetLocationAt(Push->GetLength());
+	const FVector2D Heading = -FVector2D(Push->GetDirectionAt(Push->GetLength())).GetSafeNormal();
+	const FTaxiPlan Plan = ATCTaxiPlanner::PlanDeparture(*Graph, Request, From, Heading, End, LineupNear);
+	FTaxiRouteSpec Spec;
+	Spec.Tag = Fixed->RouteTag;
+	Spec.Type = Type;
+	Spec.From = From;
+	Spec.TakeoffEnd = End;
+	ATaxiRoute* Route = Plan.IsValid() ? ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Plan, Spec) : nullptr;
+	if (!Route)
+	{
+		UE_LOG(LogATC, Warning, TEXT("%s: no way over the taxi network from its pushback to %s, it takes the fixed route"), *Callsign.ToString(), *End.ToString());
+		return nullptr;
+	}
+	FString Stops;
+	for (const FTaxiStop& Stop : Route->GetAllStops())
+	{
+		Stops += FString::Printf(TEXT("%s%s at %.0f m"), Stops.IsEmpty() ? TEXT("") : TEXT(", "), *Stop.Name.ToString(), Stop.Distance / 100.f);
+	}
+	UE_LOG(LogATC, Display, TEXT("%s: taxi route planned over the network to %s: %.0f m (fixed %.0f m), %d stretches, made in %.1f ms; heading %s the fixed route's; %s"),
+		*Callsign.ToString(), *End.ToString(), Route->GetLength() / 100.f, Fixed->GetLength() / 100.f, Plan.Edges.Num(), (FPlatformTime::Seconds() - StartSeconds) * 1000.0,
+		FVector2D::DotProduct(Heading, FVector2D(Fixed->GetDirectionAt(0.f)).GetSafeNormal()) > 0.9 ? TEXT("as") : TEXT("NOT as"), Stops.IsEmpty() ? TEXT("no stops") : *Stops);
+	return Route;
 }

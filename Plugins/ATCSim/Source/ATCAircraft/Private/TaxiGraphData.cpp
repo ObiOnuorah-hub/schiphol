@@ -1,4 +1,6 @@
 #include "TaxiGraphData.h"
+#include "Engine/World.h"
+#include "Misc/PackageName.h"
 
 int32 UTaxiGraphData::FindStand(FName Stand) const
 {
@@ -51,17 +53,117 @@ namespace
 
 FVector2D UTaxiGraphData::DirectionFrom(int32 Edge, int32 Node) const
 {
-	return Edges.IsValidIndex(Edge) ? StartDirection(Edges[Edge].Points, Edges[Edge].A != Node) : FVector2D::ZeroVector;
+	if (!Edges.IsValidIndex(Edge))
+	{
+		return FVector2D::ZeroVector;
+	}
+	const bool bReverse = Edges[Edge].A != Node;
+	const FVector2D Tangent = StartTangent(Edge, bReverse);
+	return Tangent.IsZero() ? StartDirection(Edges[Edge].Points, bReverse) : Tangent;
 }
 
 FVector2D UTaxiGraphData::DirectionInto(int32 Edge, int32 Node) const
 {
-	// Arriving at Node is leaving it backwards
-	return Edges.IsValidIndex(Edge) ? -StartDirection(Edges[Edge].Points, Edges[Edge].A != Node) : FVector2D::ZeroVector;
+	if (!Edges.IsValidIndex(Edge))
+	{
+		return FVector2D::ZeroVector;
+	}
+	// Arriving at Node: driven from the other end
+	const bool bReverse = Edges[Edge].B != Node;
+	const FVector2D Tangent = EndTangent(Edge, bReverse);
+	return Tangent.IsZero() ? -StartDirection(Edges[Edge].Points, !bReverse) : Tangent;
+}
+
+FTaxiGraphPosition UTaxiGraphData::Locate(const FVector& Location, const FVector2D& Heading, float MaxDistanceCm, TOptional<ETaxiEdgeKind> OnlyKind) const
+{
+	FTaxiGraphPosition Best;
+	double BestDistance = MaxDistanceCm;
+	const double MinCos = FMath::Cos(FMath::DegreesToRadians(35.0));
+	const FVector2D Here(Location);
+	for (int32 EdgeIndex = 0; EdgeIndex < Edges.Num(); ++EdgeIndex)
+	{
+		const FTaxiGraphEdge& Edge = Edges[EdgeIndex];
+		// A hop between two touching lines goes sideways: never a place to be on
+		if (Edge.Shape == ETaxiEdgeShape::Join || (OnlyKind.IsSet() && Edge.Kind != OnlyKind.GetValue()))
+		{
+			continue;
+		}
+		double Along = 0.0;
+		for (int32 Index = 1; Index < Edge.Points.Num(); ++Index)
+		{
+			const FVector2D P0(Edge.Points[Index - 1]), P1(Edge.Points[Index]);
+			const FVector2D Segment = P1 - P0;
+			const double Length = Segment.Size();
+			if (Length < 1.0)
+			{
+				continue;
+			}
+			const FVector2D Direction = Segment / Length;
+			const double T = FMath::Clamp(FVector2D::DotProduct(Here - P0, Direction), 0.0, Length);
+			const double Distance = FVector2D::Distance(Here, P0 + Direction * T);
+			if (Distance < BestDistance)
+			{
+				const double Cos = Heading.IsZero() ? 1.0 : FVector2D::DotProduct(Direction, Heading.GetSafeNormal());
+				if (FMath::Abs(Cos) >= MinCos)
+				{
+					BestDistance = Distance;
+					Best.Edge = EdgeIndex;
+					Best.bReverse = Cos < 0.0;
+					Best.DistanceCm = Best.bReverse ? Edge.LengthCm - float(Along + T) : float(Along + T);
+					Best.OffsetCm = float(Distance);
+				}
+			}
+			Along += FVector::Dist(Edge.Points[Index - 1], Edge.Points[Index]);
+		}
+	}
+	return Best;
+}
+
+FVector UTaxiGraphData::PointAlong(int32 Edge, bool bReverse, float DistanceCm, FVector2D* OutDirection) const
+{
+	const TArray<FVector>& Points = Edges[Edge].Points;
+	const int32 Num = Points.Num();
+	float Left = FMath::Max(DistanceCm, 0.f);
+	for (int32 Step = 1; Step < Num; ++Step)
+	{
+		const FVector& P0 = bReverse ? Points[Num - Step] : Points[Step - 1];
+		const FVector& P1 = bReverse ? Points[Num - 1 - Step] : Points[Step];
+		const float Length = FVector::Dist(P0, P1);
+		if (Left <= Length || Step == Num - 1)
+		{
+			if (OutDirection)
+			{
+				*OutDirection = FVector2D(P1 - P0).GetSafeNormal();
+			}
+			return Length > 0.f ? FMath::Lerp(P0, P1, FMath::Min(Left / Length, 1.f)) : P1;
+		}
+		Left -= Length;
+	}
+	if (OutDirection)
+	{
+		*OutDirection = StartTangent(Edge, bReverse);
+	}
+	return Num > 0 ? (bReverse ? Points[0] : Points.Last()) : FVector::ZeroVector;
 }
 
 float UTaxiGraphData::MaxWingspanM(float WidthM)
 {
 	// ICAO Annex 14 taxiway widths: F 25 m, D/E 23 m, C 15-18 m, B 10.5 m, A 7.5 m
 	return WidthM <= 0.f ? 0.f : WidthM >= 25.f ? 80.f : WidthM >= 23.f ? 65.f : WidthM >= 18.f ? 52.f : WidthM >= 15.f ? 36.f : WidthM >= 10.5f ? 24.f : 15.f;
+}
+
+const UTaxiGraphData* UTaxiGraphData::ForWorld(const UWorld* World)
+{
+	if (!World)
+	{
+		return nullptr;
+	}
+	const FString Map = UWorld::RemovePIEPrefix(World->GetMapName());
+	const FString Path = FString::Printf(TEXT("/Game/Airports/%s/Data/DA_TaxiGraph_%s.DA_TaxiGraph_%s"), *Map, *Map, *Map);
+	// Loaded once; after that it is found in memory
+	if (const UTaxiGraphData* Loaded = FindObject<UTaxiGraphData>(nullptr, *Path))
+	{
+		return Loaded;
+	}
+	return FPackageName::DoesPackageExist(FString::Printf(TEXT("/Game/Airports/%s/Data/DA_TaxiGraph_%s"), *Map, *Map)) ? LoadObject<UTaxiGraphData>(nullptr, *Path) : nullptr;
 }

@@ -66,6 +66,17 @@ public:
 	 */
 	bool IsSpaceClear(const FVector& Tail, const FVector& Nose, float HalfSpanCm, float ClearanceCm, AActor*& OutBlocker) const;
 
+	/**
+	 * A departure's way from the end of its pushback (Push) to its runway, worked out over the map's taxi network
+	 * (UTaxiGraphData, step 3 of Docs/Plan_Knooppuntennetwerk.md) to where Fixed lines up: a new temporary route with
+	 * Fixed's tag. Null (and a warning) when the map has no network or there is no way.
+	 */
+	ATaxiRoute* PlanDepartureRoute(AActor* Aircraft, ATaxiRoute* Push, ATaxiRoute* Fixed);
+
+	/** These departures (callsigns), and the next PlanTaxiNext ones, get a planned taxi route at their pushback (ATC.PlanTaxi). */
+	TSet<FName> PlanTaxiFor;
+	int32 PlanTaxiNext = 0;
+
 	/** Cmd.Pushback (parameter: Pushback.*), Cmd.Taxi (parameter: Route.*, empty = assigned), Cmd.HoldPosition, Cmd.Continue. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Traffic")
 	bool SendCommand(FName Callsign, FGameplayTag Command, FGameplayTag Parameter);

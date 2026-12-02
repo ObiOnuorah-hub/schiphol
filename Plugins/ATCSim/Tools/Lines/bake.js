@@ -9,7 +9,7 @@ const L = require('./lib.js'), PV = require('./pave.js'), NET = require('./net.j
 const t0 = Date.now();
 const routes = L.loadRoutes();
 const net = NET.buildNet(routes);
-const { chains, N, near, extra, ends } = net;
+const { chains, N, near, extra, ends, tan } = net;
 const runways = RW.load(routes);
 const hyp = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
@@ -91,7 +91,7 @@ for (const r of runways) {
           best = { score, r, aq, w, p, rad };
         }
       }
-      if (best) { connectors.push(best); keyset.add(best.w); }
+      if (best) { best.t0 = t0; best.t1 = E.s === 0 ? [-N[best.w].tx, -N[best.w].ty] : [N[best.w].tx, N[best.w].ty]; connectors.push(best); keyset.add(best.w); }
     }
   }
 }
@@ -104,13 +104,14 @@ for (const [c, ks] of keysOf) {
   ks.sort((a, b) => a - b);
   for (const k of ks) { const v = chains[c].first + k; nodeOf.set(v, nodes.length); nodes.push({ x: N[v].x, y: N[v].y, flags: '' }); }
 }
-const addEdge = (a, b, pts, shape, extraFields = {}) => { edges.push(Object.assign({ a, b, pts, shape, kind: '', name: '', width: 0, keep: 0, runway: '' }, extraFields)); };
+const addEdge = (a, b, pts, shape, extraFields = {}) => { edges.push(Object.assign({ a, b, pts, shape, kind: '', name: '', width: 0, keep: 0, runway: '', ta: [0, 0], tb: [0, 0] }, extraFields)); };
 // along the lines
 for (const [c, ks] of keysOf) {
   const ch = chains[c];
   for (let i = 1; i < ks.length; i++) {
     const p = ch.p.slice(ks[i - 1], ks[i] + 1);
-    addEdge(nodeOf.get(ch.first + ks[i - 1]), nodeOf.get(ch.first + ks[i]), p, ch.virtual ? 'osm' : 'line', { chain: c });
+    const n0 = N[ch.first + ks[i - 1]], n1 = N[ch.first + ks[i]];
+    addEdge(nodeOf.get(ch.first + ks[i - 1]), nodeOf.get(ch.first + ks[i]), p, ch.virtual ? 'osm' : 'line', { chain: c, ta: [n0.tx, n0.ty], tb: [n1.tx, n1.ty] });
   }
 }
 // the links (each one is in `extra` both ways: once is enough)
@@ -143,7 +144,7 @@ for (const [x, list] of extra) for (const e of list) {
   // over a runway only straight across (a painted taxiway that crosses it), never a bend
   const pts = [[N[v].x, N[v].y], ...(e.pts || []), [N[w].x, N[w].y]];
   if (e.kind !== 'join' && runways.some(r => crossesAt(r, pts) && (e.kind === 'turn' || crossesAt(r, pts) < 0.7))) { dropped.runway++; continue; }
-  addEdge(nodeOf.get(v), nodeOf.get(w), pts, e.kind);
+  addEdge(nodeOf.get(v), nodeOf.get(w), pts, e.kind, { ta: tan(v, x & 1), tb: tan(w, e.to & 1) });
 }
 // runways: a node at every connector and at both ends, the centreline between them
 const rwyNodes = new Map();
@@ -153,10 +154,20 @@ const rwyNode = (r, aq) => {
   const id = nodes.length; nodes.push({ x: r.a[0] + r.dir[0] * aq, y: r.a[1] + r.dir[1] * aq, flags: 'R', runway: r.ref, along: aq }); list.push({ aq, id }); return id;
 };
 for (const r of runways) { nodes[rwyNode(r, 0)].flags += 'T'; nodes[rwyNode(r, r.len)].flags += 'T'; }
-for (const C of connectors) addEdge(rwyNode(C.r, C.aq), nodeOf.get(C.w), C.p, 'connector', { kind: 'exit', runway: C.r.ref });
+for (const C of connectors) addEdge(rwyNode(C.r, C.aq), nodeOf.get(C.w), C.p, 'connector', { kind: 'exit', runway: C.r.ref, ta: C.t0, tb: C.t1 });
+// a yellow line that runs onto the centreline and ends there (a lead-on or lead-off line painted on the runway): joined
+let onCentre = 0;
+for (const r of runways) for (const E of ends) {
+  const n = N[E.v], [al, si] = RW.locate(r, n.x, n.y);
+  if (al < -30 || al > r.len + 30 || Math.abs(si) >= 3 || Math.abs(E.t[0] * r.dir[0] + E.t[1] * r.dir[1]) < 0.9) continue;
+  const id = rwyNode(r, Math.max(0, Math.min(r.len, al)));
+  addEdge(nodeOf.get(E.v), id, [[n.x, n.y], [nodes[id].x, nodes[id].y]], 'join', { kind: 'exit', runway: r.ref, ta: E.t, tb: E.t });
+  onCentre++;
+}
+console.log('lines ending on a runway centreline', onCentre);
 for (const r of runways) {
   const list = rwyNodes.get(r.ref).sort((a, b) => a.aq - b.aq);
-  for (let i = 1; i < list.length; i++) addEdge(list[i - 1].id, list[i].id, [[nodes[list[i - 1].id].x, nodes[list[i - 1].id].y], [nodes[list[i].id].x, nodes[list[i].id].y]], 'runway', { kind: 'runway', runway: r.ref });
+  for (let i = 1; i < list.length; i++) addEdge(list[i - 1].id, list[i].id, [[nodes[list[i - 1].id].x, nodes[list[i - 1].id].y], [nodes[list[i].id].x, nodes[list[i].id].y]], 'runway', { kind: 'runway', runway: r.ref, ta: r.dir, tb: r.dir });
 }
 for (const v of holds) { const n = nodes[nodeOf.get(v)]; n.flags += 'H'; let best = '', bd = 200; for (const r of runways) { const [al, si] = RW.locate(r, n.x, n.y); if (al > -150 && al < r.len + 150 && Math.abs(si) < bd) { bd = Math.abs(si); best = r.ref; } } n.runway = best; }
 for (const s of stands) if (s.v >= 0) { const n = nodes[nodeOf.get(s.v)]; if (n.stand) continue; n.flags += s.gate ? 'G' : 'S'; n.stand = s.name; }
@@ -197,7 +208,7 @@ for (const e of edges) {
 }
 // keep right on the dual taxiways: the other one is on the left
 for (const e of edges) {
-  if (e.kind !== 'taxiway' || e.shape !== 'line') continue;
+  if (e.kind !== 'taxiway' || !['line', 'gap', 'osm'].includes(e.shape)) continue;
   const [x, y, tx, ty] = samples(e.pts, 1)[0];
   let left = false, right = false;
   near(x, y, 115, (v, d) => {
@@ -230,10 +241,11 @@ const out = ['# Taxi network of EHAM for the game: nodes and two-way edges over 
   '# Made by Plugins/ATCSim/Tools/Lines/bake.js, put into the game by ATC.BakeTaxiGraph. Node flags: H holding point, R runway, T runway end, G traffic gate, S other stand.',
   '# runway <ref> <end a> <end b> <ax> <ay> <bx> <by> <half width>',
   '# node <id> <x> <y> <flags|-> <runway|-> <stand|->',
-  '# edge <id> <a> <b> <kind> <shape> <taxiway|-> <width m> <keep right: 1 along, -1 against, 0> <runway|-> <points> <x y>...'];
+  '# edge <id> <a> <b> <kind> <shape> <taxiway|-> <width m> <keep right: 1 along, -1 against, 0> <runway|-> <direction at a: x y> <direction at b: x y> <points> <x y>...',
+  '#   (the directions are those of travel from a to b; driven the other way they turn round)'];
 for (const r of runways) out.push(['runway', r.ref, r.ends[0], r.ends[1], cm(r.a[0]), cm(r.a[1]), cm(r.b[0]), cm(r.b[1]), cm(r.w)].join(' '));
 nodes.forEach((n, i) => out.push(['node', i, cm(n.x), cm(n.y), n.flags || '-', n.runway || '-', n.stand || '-'].join(' ')));
-edges.forEach((e, i) => { const p = simplify(e.pts, 0.08); out.push(['edge', i, e.a, e.b, e.kind, e.shape, e.name || '-', e.width.toFixed(1), e.keep, e.runway || '-', p.length, ...p.map(q => cm(q[0]) + ' ' + cm(q[1]))].join(' ')); });
+edges.forEach((e, i) => { const p = simplify(e.pts, 0.08); out.push(['edge', i, e.a, e.b, e.kind, e.shape, e.name || '-', e.width.toFixed(1), e.keep, e.runway || '-', e.ta[0].toFixed(4), e.ta[1].toFixed(4), e.tb[0].toFixed(4), e.tb[1].toFixed(4), p.length, ...p.map(q => cm(q[0]) + ' ' + cm(q[1]))].join(' ')); });
 L.fs.mkdirSync(__dirname + '/../../Data/TaxiGraph', { recursive: true });
 L.fs.writeFileSync(__dirname + '/../../Data/TaxiGraph/EHAM.txt', out.join('\n') + '\n');
 console.log('written Data/TaxiGraph/EHAM.txt', (out.join('\n').length / 1e6).toFixed(1), 'MB,', ((Date.now() - t0) / 1000).toFixed(0) + 's');

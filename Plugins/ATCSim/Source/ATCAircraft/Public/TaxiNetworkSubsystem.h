@@ -82,8 +82,21 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 
-	/** A route came or went: the network is rebuilt at the next request. Claims are kept. */
+	/** Build everything again at the next request (claims are kept). */
 	void MarkDirty() { bDirty = true; }
+
+	/**
+	 * A route came during play (a planned route): at the next request it is sampled and only the places near it are
+	 * worked out again, in milliseconds instead of building everything (seconds at a big airport). Claims, locks,
+	 * reservations and waits stay.
+	 */
+	void AddRoute(ATaxiRoute* Route);
+
+	/** A route goes: what other routes knew of it is taken out at once. A route of the full build: built again later. */
+	void RemoveRoute(ATaxiRoute* Route);
+
+	/** For tests: the network as one route sees it (flags per sample, coincidences, two-way stretches and partners, crossings). */
+	FString Fingerprint(const ATaxiRoute* Route);
 
 	/**
 	 * Keeps the aircraft's claim on its route up to date: lets go of what lies behind it and extends it towards WantedCm.
@@ -205,6 +218,17 @@ private:
 		/** Per sample the two-way stretch (index in TwoWays) and the crossing (index in Crossings) it lies in, or INDEX_NONE. */
 		TArray<int32> TwoWay;
 		TArray<int32> Crossing;
+		/** Added during play (AddRoute), not by the full build. */
+		bool bAdded = false;
+		/** Its route is gone (RemoveRoute): its samples are out of the grids, nothing refers to it any more. */
+		bool bGone = false;
+	};
+
+	/** A route added during play: the samples of other routes that know it (coincidence, two-way) and the samples it crosses. */
+	struct FAddedTrack
+	{
+		TArray<int32> Known;
+		TArray<int32> Crossed;
 	};
 
 	struct FClaim
@@ -258,6 +282,19 @@ private:
 
 	void EnsureBuilt();
 	void Build();
+	/** Samples a route added during play and works out the places near it again (AddRoute). */
+	void AddTrack(ATaxiRoute* Route);
+	/** A track's two-way stretches (with the 100 m before them where one waits) and crossings, from the sample flags. */
+	void CollectStretches(int32 TrackIndex);
+	/**
+	 * Flags and stretches of these tracks again; claims keep their locks, reservations and waits on the new stretches over
+	 * the same places, and lock a new two-way stretch they already stand in.
+	 */
+	void RefreshTracks(const TSet<int32>& Refresh);
+	/** Two-way and crossing totals (for ATC.Network). */
+	void CountFlags();
+	/** What a sample is now: 1 two-way (another route close by the other way), 2 crossing. */
+	uint8 FlagsOf(int32 Sample) const;
 	int32 FindTrack(const ATaxiRoute* Route) const;
 	int32 LocalSample(const FTrack& Track, float Cm) const;
 	float SampleCm(int32 Local) const;
@@ -305,6 +342,17 @@ private:
 	/** Coincident[CoincidentStart[S] .. CoincidentStart[S + 1]) are the other routes through sample S. */
 	TArray<int32> CoincidentStart;
 	TArray<FCoincident> Coincident;
+	/** Coincidences with or of routes added during play, per sample (on top of Coincident). */
+	TMap<int32, TArray<FCoincident, TInlineAllocator<2>>> ExtraCoincident;
+	/** Per sample: every route running the other way close by (its nearest sample); a sample with any is two-way. */
+	TArray<TArray<FOppositePair>> PairsOf;
+	/** Per sample: a crossing found by the full build (for a sample of an added route: with a route of the build). */
+	TArray<uint8> BaseCrossing;
+	/** Per sample: how many routes added during play cross it there. */
+	TArray<uint16> AddedCrossings;
+	TMap<int32, FAddedTrack> AddedTracks;
+	TArray<TWeakObjectPtr<ATaxiRoute>> PendingAdds;
+	TMap<FIntPoint, TArray<int32>> CoarseGrid;
 	TArray<FTrack> Tracks;
 	TArray<FStretch> TwoWays;
 	TArray<FStretch> Crossings;

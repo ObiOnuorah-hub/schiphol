@@ -25,6 +25,7 @@
 #include "ScenarioData.h"
 #include "Stand.h"
 #include "TaxiRoute.h"
+#include "TaxiShape.h"
 #include "Algo/Find.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/SkinnedMeshComponent.h"
@@ -1618,32 +1619,7 @@ namespace ATCSetup
 	/** Puts a line of points into the spline of a route. */
 	void SetRoutePoints(ATaxiRoute* Route, const TArray<FVector>& Points)
 	{
-		Route->Spline->ClearSplinePoints(false);
-		TArray<FVector> Clean;
-		for (const FVector& Point : Points)
-		{
-			if (Clean.IsEmpty() || FVector::Dist(Clean.Last(), Point) > 20.f)
-			{
-				Clean.Add(Point);
-			}
-		}
-		for (const FVector& Point : Clean)
-		{
-			Route->Spline->AddSplinePoint(Point, ESplineCoordinateSpace::World, false);
-		}
-		// Tangents along the bisector of the corner, no longer than the shorter of the two segments (and 50 m).
-		// Automatic (CurveClamped) tangents take half the distance between the neighbours: after a 300 m straight that
-		// is a 150 m tangent on a 3 m arc step, and the spline loops there. A tangent as long as an 800 m straight, a
-		// degree off its direction, bows that straight 10 m out to the side
-		for (int32 Index = 0; Index < Clean.Num(); ++Index)
-		{
-			const FVector In = Index > 0 ? Clean[Index] - Clean[Index - 1] : FVector::ZeroVector;
-			const FVector Out = Index < Clean.Num() - 1 ? Clean[Index + 1] - Clean[Index] : FVector::ZeroVector;
-			const FVector Direction = (In.GetSafeNormal() + Out.GetSafeNormal()).GetSafeNormal();
-			const double Length = FMath::Min3(Index > 0 ? In.Size() : Out.Size(), Index < Clean.Num() - 1 ? Out.Size() : In.Size(), 5000.0);
-			Route->Spline->SetTangentsAtSplinePoint(Index, Direction * Length, Direction * Length, ESplineCoordinateSpace::World, false);
-		}
-		Route->Spline->UpdateSpline();
+		ATCTaxiShape::SetSplinePoints(Route->Spline, Points);
 	}
 
 	ATaxiRoute* SpawnRoute(UWorld* World, const FName& RouteTag, const TArray<FVector>& Points)

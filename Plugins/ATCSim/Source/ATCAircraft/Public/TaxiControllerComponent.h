@@ -66,6 +66,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ATC|Taxi")
 	bool StartTaxiVia(const TArray<ATaxiRoute*>& Legs);
 
+	/**
+	 * A route made for this aircraft only (a planned route): removed when it is done with it (it starts another route, or
+	 * the aircraft goes). A temporary route it had before goes now, unless it still drives it.
+	 */
+	void SetTemporaryRoute(ATaxiRoute* Temporary);
+
 	/** Where this taxi ends on the route (cm). */
 	UFUNCTION(BlueprintPure, Category = "ATC|Taxi")
 	float GetEndDistance() const;
@@ -239,7 +245,7 @@ private:
 	/** How long nobody has held this aircraft up: "clear" is only reported after 2 s, not at every short gap. */
 	float ClearSeconds = 0.f;
 
-	/** Route made by StartTaxiVia; removed when the aircraft is done with it. */
+	/** Route made by StartTaxiVia or for it alone (SetTemporaryRoute); removed when the aircraft is done with it. */
 	TWeakObjectPtr<ATaxiRoute> JoinedRoute;
 
 	ETaxiState State = ETaxiState::Idle;

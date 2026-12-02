@@ -269,6 +269,92 @@ namespace ATCCommands
 		Traffic->SendCommand(FName(*Args[0]), Cmd, Args.Num() > 2 ? Tag(Args[2]) : FGameplayTag());
 	}
 
+	/**
+	 * ATC.PlanTaxi <Callsign | next [count] | off>: that departure, or the next ones, get a taxi route worked out over the
+	 * taxi network at their pushback instead of the fixed one (step 3 of Docs/Plan_Knooppuntennetwerk.md).
+	 */
+	void PlanTaxi(const TArray<FString>& Args, UWorld* World)
+	{
+		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		if (!Traffic || Args.Num() == 0)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.PlanTaxi <Callsign | next [count] | off>"));
+			return;
+		}
+		if (Args[0] == TEXT("off"))
+		{
+			Traffic->PlanTaxiFor.Reset();
+			Traffic->PlanTaxiNext = 0;
+		}
+		else if (Args[0] == TEXT("next"))
+		{
+			Traffic->PlanTaxiNext += Args.Num() > 1 ? FMath::Max(FCString::Atoi(*Args[1]), 1) : 1;
+		}
+		else
+		{
+			Traffic->PlanTaxiFor.Add(FName(*Args[0]));
+		}
+		TArray<FString> Names;
+		for (const FName& Name : Traffic->PlanTaxiFor)
+		{
+			Names.Add(Name.ToString());
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.PlanTaxi: the next %d departures%s%s get a planned taxi route at their pushback"), Traffic->PlanTaxiNext,
+			Names.Num() > 0 ? TEXT(" and ") : TEXT(""), *FString::Join(Names, TEXT(" ")));
+	}
+
+	/**
+	 * ATC.NetworkCheck: does the taxi network, with the routes added and removed during play, say the same as a full build?
+	 * Builds it again (some seconds) and compares every route.
+	 */
+	void NetworkCheck(const TArray<FString>& Args, UWorld* World)
+	{
+		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		UTaxiNetworkSubsystem* Network = World ? World->GetSubsystem<UTaxiNetworkSubsystem>() : nullptr;
+		if (!Traffic || !Network)
+		{
+			return;
+		}
+		TMap<FString, FString> Before;
+		for (ATaxiRoute* Route : Traffic->GetAllRoutes())
+		{
+			Before.Add(Route->GetName(), Network->Fingerprint(Route));
+		}
+		Network->MarkDirty();
+		TArray<FString> Different;
+		for (ATaxiRoute* Route : Traffic->GetAllRoutes())
+		{
+			const FString* Was = Before.Find(Route->GetName());
+			const FString Now = Network->Fingerprint(Route);
+			if (!Was || *Was != Now)
+			{
+				Different.Add(Route->RouteTag.ToString());
+				// The first line that differs (line 0: the flags per sample, 1 two-way, 2 crossing)
+				TArray<FString> A, B;
+				(Was ? *Was : FString()).ParseIntoArray(A, TEXT("\n"));
+				Now.ParseIntoArray(B, TEXT("\n"));
+				for (int32 Line = 0; Line < FMath::Max(A.Num(), B.Num()); ++Line)
+				{
+					const FString L1 = A.IsValidIndex(Line) ? A[Line] : FString(TEXT("(none)"));
+					const FString L2 = B.IsValidIndex(Line) ? B[Line] : FString(TEXT("(none)"));
+					if (L1 != L2)
+					{
+						int32 At = 0;
+						while (At < L1.Len() && At < L2.Len() && L1[At] == L2[At])
+						{
+							++At;
+						}
+						UE_LOG(LogATC, Display, TEXT("ATC.NetworkCheck: %s line %d from char %d\n  during play: %s\n  full build:  %s"), *Route->RouteTag.ToString(), Line, At,
+							*L1.Mid(FMath::Max(At - 20, 0), 300), *L2.Mid(FMath::Max(At - 20, 0), 300));
+						break;
+					}
+				}
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.NetworkCheck: %d routes, %d differ from a full build%s%s"), Before.Num(), Different.Num(),
+			Different.Num() > 0 ? TEXT(": ") : TEXT(""), *FString::Join(Different, TEXT(" ")));
+	}
+
 	void Tower(const TArray<FString>& Args, UWorld* World)
 	{
 		if (UAirportSubsystem* Airports = World && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<UAirportSubsystem>() : nullptr)
@@ -909,6 +995,10 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TimeScale));
 	FAutoConsoleCommandWithWorldAndArgs CmdCommand(TEXT("ATC.Cmd"), TEXT("ATC.Cmd <Callsign> <Pushback|Taxi|Hold|Continue> [Parameter tag]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Command));
+	FAutoConsoleCommandWithWorldAndArgs PlanTaxiCommand(TEXT("ATC.PlanTaxi"), TEXT("ATC.PlanTaxi <Callsign | next [count] | off>: departures get a taxi route worked out over the taxi network at their pushback (step 3)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PlanTaxi));
+	FAutoConsoleCommandWithWorldAndArgs NetworkCheckCommand(TEXT("ATC.NetworkCheck"), TEXT("ATC.NetworkCheck: build the taxi network again and say which routes differ from what the additions during play made"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NetworkCheck));
 	FAutoConsoleCommandWithWorldAndArgs TowerCommand(TEXT("ATC.Tower"), TEXT("ATC.Tower <Tower.* tag>: go to a tower position"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Tower));
 	FAutoConsoleCommandWithWorldAndArgs KeyCommand(TEXT("ATC.Key"), TEXT("ATC.Key <key> [seconds]: hold a key as if pressed on the keyboard (Right, PageUp, Tab, Two, L ...)"),

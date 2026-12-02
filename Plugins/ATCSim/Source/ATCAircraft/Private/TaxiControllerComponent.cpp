@@ -234,6 +234,16 @@ bool UTaxiControllerComponent::StartTaxiOnLane(ATaxiRoute* NewRoute, ATaxiRoute*
 	return TryTransition(ETaxiState::Taxiing);
 }
 
+void UTaxiControllerComponent::SetTemporaryRoute(ATaxiRoute* Temporary)
+{
+	ATaxiRoute* Old = JoinedRoute.Get();
+	JoinedRoute = Temporary;
+	if (Old && Old != Temporary && Old != Route)
+	{
+		Old->Destroy();
+	}
+}
+
 bool UTaxiControllerComponent::StartTaxiVia(const TArray<ATaxiRoute*>& InLegs)
 {
 	ATaxiRoute* Joined = ATaxiRoute::JoinRoutes(this, InLegs);
