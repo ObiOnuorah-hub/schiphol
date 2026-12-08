@@ -25,19 +25,20 @@ bool UTrafficSubsystem::UsesDynamicRoutes()
 	return CVarDynamicRoutes.GetValueOnGameThread() != 0;
 }
 
-static TAutoConsoleVariable<int32> CVarFixedDepartureRoutes(TEXT("atc.FixedDepartureRoutes"), 1,
-	TEXT("0: the fixed departure routes of the map (Route.*.Rwy*, with their parallel lanes) are left out when play starts, as when they are ")
-	TEXT("gone from the map: every departure plans its own way (atc.DynamicRoutes). Step 7, part 1. Takes effect at the next Play."));
+static TAutoConsoleVariable<int32> CVarFixedDepartureRoutes(TEXT("atc.FixedDepartureRoutes"), 0,
+	TEXT("0 (default): fixed departure routes (Route.*.Rwy*, with their parallel lanes) are left out when play starts: every departure plans ")
+	TEXT("its own way (atc.DynamicRoutes). Step 7: they are gone from the EHAM map (ATC.RemoveFixedRoutes); 1 uses them again in a map that ")
+	TEXT("still has them (the backup in Saved/Backup_before_Step7Phase3). Takes effect at the next Play."));
 
 bool UTrafficSubsystem::UsesFixedDepartureRoutes()
 {
 	return CVarFixedDepartureRoutes.GetValueOnGameThread() != 0;
 }
 
-static TAutoConsoleVariable<int32> CVarFixedArrivalRoutes(TEXT("atc.FixedArrivalRoutes"), 1,
-	TEXT("0: the fixed arrival routes of the map (Route.*.Arr*, with their parallel lanes) are left out when play starts, as when they are gone ")
-	TEXT("from the map: every arrival lands over a route planned over the taxi network, from its runway over an exit of the network to its ")
-	TEXT("stand (atc.DynamicRoutes). Step 7, part 2. Takes effect at the next Play."));
+static TAutoConsoleVariable<int32> CVarFixedArrivalRoutes(TEXT("atc.FixedArrivalRoutes"), 0,
+	TEXT("0 (default): fixed arrival routes (Route.*.Arr*, with their parallel lanes) are left out when play starts: every arrival lands over ")
+	TEXT("a route planned over the taxi network, from its runway over an exit of the network to its stand (atc.DynamicRoutes). Step 7: they ")
+	TEXT("are gone from the EHAM map (ATC.RemoveFixedRoutes); 1 uses them again in a map that still has them. Takes effect at the next Play."));
 
 bool UTrafficSubsystem::UsesFixedArrivalRoutes()
 {
@@ -471,6 +472,21 @@ ATaxiRoute* UTrafficSubsystem::PlanDepartureRoute(ATaxiRoute* Push, FGameplayTag
 	Spec.FromHeading = Heading;
 	Spec.TakeoffEnd = End;
 	return Plan.IsValid() ? ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Plan, Spec) : nullptr;
+}
+
+ATaxiRoute* UTrafficSubsystem::PlanDepartureRouteFromGate(FGameplayTag RouteTag, const UAircraftTypeData* Type)
+{
+	// Route.EHAM.G4.Rwy24 (or .Alt.Rwy24) -> Stand.EHAM.G4 and its pushback
+	TArray<FString> Parts;
+	RouteTag.ToString().ParseIntoArray(Parts, TEXT("."));
+	if (Parts.Num() < 4)
+	{
+		return nullptr;
+	}
+	const FGameplayTag StandTag = FGameplayTag::RequestGameplayTag(FName(*FString::Printf(TEXT("Stand.%s.%s"), *Parts[1], *Parts[2])), false);
+	const AStand* Stand = StandTag.IsValid() ? FindStand(StandTag) : nullptr;
+	ATaxiRoute* Push = Stand ? Stand->FindPushbackRoute(FGameplayTag()) : nullptr;
+	return Push ? PlanDepartureRoute(Push, RouteTag, Type, StandTag.GetTagName()) : nullptr;
 }
 
 TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, const UAircraftTypeData* Type, FGameplayTag Stand, FName End, float TouchdownFromEndM,

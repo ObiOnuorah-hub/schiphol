@@ -45,6 +45,8 @@
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
 #include "Misc/AutomationTest.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/StrongObjectPtr.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCLensTest, "ATCSim.Camera.FocalLengthToFOV", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -2024,6 +2026,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCPlannedArrivalTest, "ATCSim.Aircraft.Planne
  */
 bool FATCPlannedArrivalTest::RunTest(const FString& Parameters)
 {
+	// A fixed arrival route (step 7: by default they are left out at Play, atc.FixedArrivalRoutes 0): kept for this test
+	IConsoleVariable* FixedArrivals = IConsoleManager::Get().FindConsoleVariable(TEXT("atc.FixedArrivalRoutes"));
+	const int32 FixedArrivalsWere = FixedArrivals ? FixedArrivals->GetInt() : 0;
+	if (FixedArrivals)
+	{
+		FixedArrivals->Set(1, ECVF_SetByCode);
+	}
+	ON_SCOPE_EXIT
+	{
+		if (FixedArrivals)
+		{
+			FixedArrivals->Set(FixedArrivalsWere, ECVF_SetByCode);
+		}
+	};
 	UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimPlannedArrivalWorld"));
 	UTaxiNetworkSubsystem* Network = World->GetSubsystem<UTaxiNetworkSubsystem>();
 	UTaxiGraphData* Graph = ATCTest::MakeSmallAirport();

@@ -81,6 +81,7 @@ FAircraftSpawnRequest AAircraftSpawnPoint::MakeRequest() const
 	Request.TrafficMix = TrafficMix;
 	Request.AircraftClass = AircraftClass;
 	Request.Route = Route;
+	Request.RouteTag = Route ? Route->RouteTag : RouteTag;
 	Request.StartDistanceM = StartDistanceM;
 	Request.EndStop = EndStop;
 	Request.EndDistanceM = EndDistanceM;

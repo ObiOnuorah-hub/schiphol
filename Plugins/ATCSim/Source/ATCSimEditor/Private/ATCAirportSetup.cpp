@@ -5397,6 +5397,104 @@ namespace ATCSetup
 		FConsoleCommandWithArgsDelegate::CreateStatic(&RemoveRoutes));
 
 	/**
+	 * ATC.RemoveFixedRoutes [list]: step 7, part 3 (user 08-12-2026 "Helemaal weghalen"): takes every fixed departure and
+	 * arrival route (a tag with .Rwy or .Arr: also their Alt, Late, Early and End lanes) out of the EHAM map and saves it;
+	 * the pushbacks stay. Every aircraft plans its own way over the taxi network instead. A spawn point on such a route
+	 * keeps the route's name (RouteTag) and plans from that gate; anything else that points at one is named in the log.
+	 * "list": only says what it would do. Back up Content/EHAM/EHAM.umap first.
+	 */
+	void RemoveFixedRoutes(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
+		const bool bListOnly = Args.Contains(TEXT("list"));
+		if (!World || World->GetOutermost()->GetName() != MapPackage)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.RemoveFixedRoutes [list] (open %s first)"), *MapPackage);
+			return;
+		}
+		ATCMapSurvey::LoadWholeWorld(World);
+		TSet<UObject*> Fixed;
+		int32 Departures = 0, Arrivals = 0, Kept = 0, External = 0;
+		for (TActorIterator<ATaxiRoute> It(World); It; ++It)
+		{
+			const FString Tag = It->RouteTag.ToString();
+			const bool bDeparture = Tag.Contains(TEXT(".Rwy"));
+			const bool bArrival = Tag.Contains(TEXT(".Arr"));
+			if (It->bTemporary || (!bDeparture && !bArrival))
+			{
+				++Kept;
+				continue;
+			}
+			Fixed.Add(*It);
+			Departures += bDeparture ? 1 : 0;
+			Arrivals += bArrival ? 1 : 0;
+			External += It->GetExternalPackage() ? 1 : 0;
+		}
+		if (External > 0)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.RemoveFixedRoutes: %d of the routes are saved outside the map (one file per actor): not done"), External);
+			return;
+		}
+
+		// Spawn points: the route's name instead of the route
+		int32 Points = 0;
+		for (TActorIterator<AAircraftSpawnPoint> It(World); It; ++It)
+		{
+			if (It->Route && Fixed.Contains(It->Route))
+			{
+				UE_LOG(LogATC, Display, TEXT("ATC.RemoveFixedRoutes: spawn point %s keeps the name %s (start %.0f m, end at %s)"), *It->SpawnPointTag.ToString(),
+					*It->Route->RouteTag.ToString(), It->StartDistanceM, It->EndStop.IsNone() ? TEXT("the end") : *It->EndStop.ToString());
+				++Points;
+				if (!bListOnly)
+				{
+					It->Modify();
+					It->RouteTag = It->Route->RouteTag;
+					It->Route = nullptr;
+				}
+			}
+		}
+		// Anything else that still points at one of them
+		int32 Others = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (Fixed.Contains(*It) || It->IsA<AAircraftSpawnPoint>())
+			{
+				continue;
+			}
+			TArray<UObject*> Referenced;
+			FReferenceFinder Finder(Referenced, nullptr, false, true, false, false);
+			Finder.FindReferences(*It);
+			for (UActorComponent* Component : It->GetComponents())
+			{
+				Finder.FindReferences(Component);
+			}
+			for (UObject* Object : Referenced)
+			{
+				if (Fixed.Contains(Object))
+				{
+					UE_LOG(LogATC, Warning, TEXT("ATC.RemoveFixedRoutes: %s points at %s"), *It->GetActorNameOrLabel(), *CastChecked<ATaxiRoute>(Object)->RouteTag.ToString());
+					++Others;
+				}
+			}
+		}
+		if (!bListOnly)
+		{
+			for (UObject* Route : Fixed)
+			{
+				World->EditorDestroyActor(CastChecked<AActor>(Route), true);
+			}
+			UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.RemoveFixedRoutes: %d routes (%d departure, %d arrival), %d spawn points now by name, %d other references, %d routes stay%s"),
+			Fixed.Num(), Departures, Arrivals, Points, Others, Kept, bListOnly ? TEXT(" (list only)") : TEXT("; removed, map saved"));
+	}
+
+	FAutoConsoleCommand RemoveFixedRoutesCommand(TEXT("ATC.RemoveFixedRoutes"),
+		TEXT("ATC.RemoveFixedRoutes [list]: removes every fixed departure and arrival route from the EHAM map (pushbacks stay); spawn points keep the route's name; saves the map"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&RemoveFixedRoutes));
+
+	/**
 	 * ATC.ApplyLines [list]: lays the taxi routes of EHAM exactly over the map's yellow lines (user 24-11-2026: "check
 	 * everywhere on the spline and make sure it all follow the yellow line, and if it suddenly ends use logic"). The lines
 	 * were worked out beforehand by Tools/Lines (the middle of every painted strip, painted curves at junctions instead of

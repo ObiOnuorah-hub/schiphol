@@ -33,6 +33,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
 	TObjectPtr<ATaxiRoute> Route;
 
+	/**
+	 * The route by name, for when Route is not in the map (the fixed routes are gone, step 7): a departure route
+	 * (Route.EHAM.G7.Rwy36L) is then planned over the taxi network from the end of that gate's pushback.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
+	FGameplayTag RouteTag;
+
 	/** Where the point stands on the route (main gear of the new aircraft), from its position. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Spawn", meta = (Units = "m"))
 	float StartDistanceM = 0.f;

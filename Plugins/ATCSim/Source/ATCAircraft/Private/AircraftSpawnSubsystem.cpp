@@ -16,6 +16,7 @@
 #include "TrafficSubsystem.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
+#include "Misc/ScopeExit.h"
 #include "TimerManager.h"
 
 namespace
@@ -87,7 +88,10 @@ bool UAircraftSpawnSubsystem::Resolve(FAircraftSpawnRequest& Request)
 	{
 		Request.Route = Traffic->FindRoute(Request.RouteTag);
 	}
-	if (!Request.Route && !Request.StandTag.IsValid())
+	// A departure route by name only (the fixed routes are gone from the map, step 7): planned once the type is known
+	const bool bPlan = !Request.Route && !Request.StandTag.IsValid() && Traffic && Request.RouteTag.IsValid() && UTrafficSubsystem::UsesDynamicRoutes()
+		&& Request.RouteTag.ToString().Contains(TEXT(".Rwy"));
+	if (!Request.Route && !Request.StandTag.IsValid() && !bPlan)
 	{
 		UE_LOG(LogATC, Warning, TEXT("Spawn %s: no route %s and no stand."), *Request.Callsign.ToString(), *Request.RouteTag.ToString());
 		return false;
@@ -127,7 +131,22 @@ bool UAircraftSpawnSubsystem::Resolve(FAircraftSpawnRequest& Request)
 	{
 		Request.Callsign = MakeCallsign(Airlines);
 	}
-	return !Request.Callsign.IsNone();
+	if (Request.Callsign.IsNone())
+	{
+		return false;
+	}
+	if (bPlan)
+	{
+		// From the end of its gate's pushback over the taxi network; the route goes with the aircraft (TrySpawn)
+		Request.Route = Traffic->PlanDepartureRouteFromGate(Request.RouteTag, Request.Type);
+		if (!Request.Route)
+		{
+			UE_LOG(LogATC, Warning, TEXT("Spawn %s: no route %s in the map and no way over the taxi network from its gate."), *Request.Callsign.ToString(),
+				*Request.RouteTag.ToString());
+			return false;
+		}
+	}
+	return true;
 }
 
 FName UAircraftSpawnSubsystem::RequestSpawn(const FAircraftSpawnRequest& InRequest)
@@ -141,6 +160,10 @@ FName UAircraftSpawnSubsystem::RequestSpawn(const FAircraftSpawnRequest& InReque
 	if (IsCallsignInUse(Request.Callsign))
 	{
 		UE_LOG(LogATC, Warning, TEXT("Spawn %s: callsign already in use."), *Request.Callsign.ToString());
+		if (Request.Route && Request.Route->bTemporary && Request.Route != InRequest.Route)
+		{
+			Request.Route->Destroy();   // planned for this request alone
+		}
 		return NAME_None;
 	}
 
@@ -180,6 +203,16 @@ AATCAircraft* UAircraftSpawnSubsystem::TrySpawn(const FAircraftSpawnRequest& InR
 			return nullptr;
 		}
 	}
+	// A route planned just now for this request alone: gone again when the aircraft does not come now
+	ATaxiRoute* PlannedHere = Request.Route && Request.Route != InRequest.Route && Request.Route->bTemporary ? Request.Route.Get() : nullptr;
+	bool bSpawned = false;
+	ON_SCOPE_EXIT
+	{
+		if (PlannedHere && !bSpawned)
+		{
+			PlannedHere->Destroy();
+		}
+	};
 	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	if (!Traffic)
 	{
@@ -324,6 +357,7 @@ AATCAircraft* UAircraftSpawnSubsystem::TrySpawn(const FAircraftSpawnRequest& InR
 	}
 	ReportSpawned(Aircraft, Route, Start);
 	OnAircraftSpawned.Broadcast(Aircraft, Request.Callsign);
+	bSpawned = true;
 	return Aircraft;
 }
 

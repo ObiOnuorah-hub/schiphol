@@ -76,6 +76,9 @@ public:
 	/** The same for an aircraft of this type from this stand, without logging (ATC.CheckPlanned, the queue at the start). */
 	ATaxiRoute* PlanDepartureRoute(ATaxiRoute* Push, FGameplayTag RouteTag, const UAircraftTypeData* Type, FName OwnStand);
 
+	/** The same from the end of the pushback of the gate in RouteTag (Route.EHAM.G4.Rwy24: stand G4), for a spawn by route name. */
+	ATaxiRoute* PlanDepartureRouteFromGate(FGameplayTag RouteTag, const UAircraftTypeData* Type);
+
 	/**
 	 * The aircraft's planned route to RouteTag's runway: the one it has already (made for it alone, with that tag), else a
 	 * new one (PlanDepartureRoute) that it keeps from now on, also while it still waits at its gate. Null: no way.
