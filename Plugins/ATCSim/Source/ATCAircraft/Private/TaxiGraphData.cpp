@@ -167,3 +167,31 @@ const UTaxiGraphData* UTaxiGraphData::ForWorld(const UWorld* World)
 	}
 	return FPackageName::DoesPackageExist(FString::Printf(TEXT("/Game/Airports/%s/Data/DA_TaxiGraph_%s"), *Map, *Map)) ? LoadObject<UTaxiGraphData>(nullptr, *Path) : nullptr;
 }
+
+FName UTaxiGraphData::RunwayUnder(int32 Edge) const
+{
+	if (EdgeRunways.Num() != Edges.Num())
+	{
+		EdgeRunways.Init(NAME_None, Edges.Num());
+		for (int32 Index = 0; Index < Edges.Num(); ++Index)
+		{
+			const FTaxiGraphEdge& Each = Edges[Index];
+			EdgeRunways[Index] = Each.Runway;
+			for (int32 Point = 0; Point < Each.Points.Num() && EdgeRunways[Index].IsNone(); ++Point)
+			{
+				for (const FTaxiGraphRunway& Runway : Runways)
+				{
+					const FVector2D Direction = FVector2D(Runway.B - Runway.A).GetSafeNormal();
+					const FVector2D Offset(Each.Points[Point] - Runway.A);
+					const double Along = FVector2D::DotProduct(Offset, Direction);
+					if (Along > 0.0 && Along < FVector::Dist2D(Runway.A, Runway.B) && FMath::Abs(FVector2D::CrossProduct(Offset, Direction)) < Runway.HalfWidthCm)
+					{
+						EdgeRunways[Index] = Runway.Ref;
+						break;
+					}
+				}
+			}
+		}
+	}
+	return EdgeRunways.IsValidIndex(Edge) ? EdgeRunways[Edge] : NAME_None;
+}

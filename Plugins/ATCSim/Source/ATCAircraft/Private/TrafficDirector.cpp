@@ -129,7 +129,7 @@ const FRunwayCombination* ATrafficDirector::GetRunwayCombination() const
 
 void ATrafficDirector::UpdateRunwayCombination()
 {
-	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	TArray<FString> Own;
 	for (const FTrafficGate& Gate : Gates)
 	{
@@ -168,6 +168,10 @@ void ATrafficDirector::UpdateRunwayCombination()
 			New ? *New->Name : TEXT("-"), New ? *New->Arrival : TEXT("?"), *Departing, Traffic ? Traffic->WindFromDeg : 0.f,
 			Traffic ? Traffic->WindSpeedKt : 0.f, Forced.IsEmpty() ? TEXT("") : TEXT(", chosen by hand"));
 	}
+	if (Traffic)
+	{
+		Traffic->LandingRunwayEnd = GetRunwayCombination() ? FName(*GetRunwayCombination()->Arrival) : NAME_None;
+	}
 }
 
 FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
@@ -181,7 +185,8 @@ FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
 	{
 		return Of.DepartureRoute;
 	}
-	// Its runway in this combination; without a route there, another departure runway of the combination
+	// Its runway in this combination; without a route there, another departure runway of the combination. Planned routes
+	// (atc.DynamicRoutes) need no fixed route: a route name (its tag) is enough
 	const FString Own = Route.Mid(Rwy + 4);
 	TArray<FString> Runways;
 	const FString* Swap = Combination->Departures.Find(Own);
@@ -202,7 +207,7 @@ FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
 	for (const FString& Runway : Runways)
 	{
 		const FGameplayTag Tag = ForRunway(Of.DepartureRoute, Runway);
-		if (Tag.IsValid() && Traffic->FindRoute(Tag))
+		if (Tag.IsValid() && (UTrafficSubsystem::UsesDynamicRoutes() || Traffic->FindRoute(Tag)))
 		{
 			return Tag;
 		}
@@ -367,41 +372,64 @@ void ATrafficDirector::StartTraffic()
 		StandIns += ModelType ? 1 : 0;
 	}
 
-	// Departures already in the queue for the runway: the first takeoffs within minutes
+	// Departures already in the queue for the runway: the first takeoffs within minutes. One for every spawn point
+	// (Spawn.EHAM.Rwy36L: the queue for 36L), for the runway that stands in for it in the combination in use
 	int32 Departing = 0;
+	TSet<int32> QueueGates;
 	for (TActorIterator<AAircraftSpawnPoint> It(GetWorld()); It && bDeparturesAtStart; ++It)
 	{
-		if (!It->Route)
+		const FString Point = It->SpawnPointTag.ToString();
+		const int32 Rwy = Point.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+		if (Rwy == INDEX_NONE)
 		{
 			continue;
 		}
+		FString Runway = Point.Mid(Rwy + 4);
+		const FString* Swap = GetRunwayCombination() ? GetRunwayCombination()->Departures.Find(Runway) : nullptr;
+		Runway = Swap ? *Swap : Runway;
 		FAircraftSpawnRequest Request = It->MakeRequest();
 		Request.TrafficMix = Request.TrafficMix ? Request.TrafficMix.Get() : TrafficMix.Get();
-		// The same gate's route to this runway's stand-in in the combination in use (G4.Rwy24 -> G4.Rwy36L); none: no queue there
-		if (const FRunwayCombination* Combination = GetRunwayCombination())
+		if (UTrafficSubsystem::UsesDynamicRoutes())
 		{
-			const FString Route = It->Route->RouteTag.ToString();
-			const FString Own = Route.Mid(Route.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4);
-			const FString* Swap = Combination->Departures.Find(Own);
-			ATaxiRoute* Swapped = Swap ? Traffic->FindRoute(ForRunway(It->Route->RouteTag, *Swap)) : It->Route.Get();
-			if (!Swapped)
+			// The way of a gate that departs from there, planned from the end of its pushback (another gate for every queue)
+			Request.Route = nullptr;
+			Request.EndStop = NAME_None;
+			Request.EndDistanceM = -1.f;
+			for (int32 Index = 0; Index < Gates.Num() && !Request.Route; ++Index)
 			{
-				continue;
-			}
-			Request.Route = Swapped;
-		}
-		const ATaxiRoute* QueueRoute = Request.Route.Get();
-		for (const FTaxiStop& Stop : QueueRoute->GetAllStops())
-		{
-			if (Stop.bRequiresClearance)
-			{
-				Request.StartDistanceM = FMath::Max(Request.StartDistanceM, Stop.Distance / ATCUnits::MetersToCm - StartDepartureBeforeHoldM);
-				break;
+				const FGameplayTag Tag = DepartureRouteOf(Index);
+				const AStand* Stand = Traffic->FindStand(Gates[Index].Stand);
+				if (!QueueGates.Contains(Index) && Stand && Tag.ToString().EndsWith(TEXT(".Rwy") + Runway))
+				{
+					Request.Route = Traffic->PlanDepartureRoute(Stand->FindPushbackRoute(Gates[Index].PushbackOption), Tag, nullptr, Gates[Index].Stand.GetTagName());
+					QueueGates.Add(Index);
+				}
 			}
 		}
+		else
+		{
+			// The same gate's route to this runway (G4.Rwy24 -> G4.Rwy36L)
+			Request.Route = IsValid(It->Route) ? Traffic->FindRoute(ForRunway(It->Route->RouteTag, Runway)) : nullptr;
+		}
+		if (!Request.Route)
+		{
+			continue;   // no way there: no queue
+		}
+		// Just before the holding point of its runway (the last stop with clearance: the runway crossings come before it)
+		float HoldCm = -1.f;
+		for (const FTaxiStop& Stop : Request.Route->GetAllStops())
+		{
+			HoldCm = Stop.bRequiresClearance ? Stop.Distance : HoldCm;
+		}
+		Request.StartDistanceM = FMath::Max(HoldCm / ATCUnits::MetersToCm - StartDepartureBeforeHoldM, 0.f);
 		Request.bRemoveAtRouteEnd = true;
 		Request.RemoveDelaySeconds = LineUpSeconds;
-		Departing += Spawner->RequestSpawn(Request).IsNone() ? 0 : 1;
+		const bool bQueued = !Spawner->RequestSpawn(Request).IsNone();
+		Departing += bQueued ? 1 : 0;
+		if (!bQueued && Request.Route->bTemporary)
+		{
+			Request.Route->Destroy();
+		}
 	}
 
 	ScheduleArrival();
@@ -893,7 +921,7 @@ void ATrafficDirector::Depart(FName Callsign)
 	}
 	// No pushback into passing traffic: anything moving within 40 m of the pushback path waits the approval
 	bool bPathClear = true;
-	const ATaxiRoute* Push = Aircraft->Identity->Stand ? Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption) : nullptr;
+	ATaxiRoute* Push = Aircraft->Identity->Stand ? Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption) : nullptr;
 	for (AActor* OtherActor : Traffic->GetAllAircraft())
 	{
 		const AATCAircraft* Other = Cast<AATCAircraft>(OtherActor);
@@ -909,20 +937,8 @@ void ATrafficDirector::Depart(FName Callsign)
 			bPathClear = FMath::PointDistToSegment(Push->Spline->GetLocationAtDistanceAlongSpline(Distance, ESplineCoordinateSpace::World), Tail, Nose) > HalfSpan + 4000.f;
 		}
 	}
-	// Nor through an aircraft that stands on the way: along the pushback and the first 600 m (or the whole apron part) of the taxi route
 	UpdateRunwayCombination();
 	const FGameplayTag DepartureRoute = DepartureRouteOf(*Gate);
-	const ATaxiRoute* Taxi = Traffic->FindRoute(DepartureRoute);
-	TArray<FTransform> Way;
-	AddPoses(Push, 0.f, BIG_NUMBER, Aircraft->AircraftType, true, Way);
-	AddPoses(Taxi, 0.f, FMath::Max(60000.f, Taxi && Taxi->SpeedZones.Num() > 0 ? Taxi->SpeedZones[0].EndDistance : 0.f), Aircraft->AircraftType, false, Way);
-	const AATCAircraft* InTheWay = FindInTheWay(Aircraft, Aircraft->AircraftType, Way);
-	if (InTheWay)
-	{
-		UE_LOG(LogATC, Display, TEXT("%s: pushback waits, %s stands in the way (%d places checked)"), *Callsign.ToString(),
-			*InTheWay->Identity->Callsign.ToString(), Way.Num());
-	}
-	bPathClear = bPathClear && !InTheWay;
 
 	// Departure management: only a few departures on their way to one runway at a time, the next one waits at its gate
 	const FString RouteName = DepartureRoute.ToString();
@@ -947,6 +963,28 @@ void ATrafficDirector::Depart(FName Callsign)
 		UE_LOG(LogATC, Display, TEXT("%s waits at the gate: its route goes to %s, the landing runway %s the other way"), *Callsign.ToString(),
 			*Runway.RightChop(4), *Combination->Arrival);
 		bPathClear = false;
+	}
+
+	// Nor through an aircraft that stands on the way: along the pushback and the first 600 m (or the whole apron part) of its
+	// taxi route. That is planned over the network (atc.DynamicRoutes; once, it keeps it while it waits), else the fixed one
+	if (bPathClear)
+	{
+		const ATaxiRoute* Taxi = UTrafficSubsystem::UsesDynamicRoutes() ? Traffic->PrepareDepartureRoute(Aircraft, Push, DepartureRoute) : nullptr;
+		Taxi = Taxi ? Taxi : Traffic->FindRoute(DepartureRoute);
+		TArray<FTransform> Way;
+		AddPoses(Push, 0.f, BIG_NUMBER, Aircraft->AircraftType, true, Way);
+		AddPoses(Taxi, 0.f, FMath::Max(60000.f, Taxi && Taxi->SpeedZones.Num() > 0 ? Taxi->SpeedZones[0].EndDistance : 0.f), Aircraft->AircraftType, false, Way);
+		const AATCAircraft* InTheWay = Taxi ? FindInTheWay(Aircraft, Aircraft->AircraftType, Way) : nullptr;
+		if (!Taxi)
+		{
+			UE_LOG(LogATC, Warning, TEXT("%s waits at the gate: no taxi route to %s"), *Callsign.ToString(), *DepartureRoute.ToString());
+		}
+		else if (InTheWay)
+		{
+			UE_LOG(LogATC, Display, TEXT("%s: pushback waits, %s stands in the way (%d places checked)"), *Callsign.ToString(),
+				*InTheWay->Identity->Callsign.ToString(), Way.Num());
+		}
+		bPathClear = Taxi && !InTheWay;
 	}
 
 	Aircraft->Identity->bRemoveAtRouteEnd = true;

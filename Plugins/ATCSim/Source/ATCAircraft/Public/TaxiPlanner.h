@@ -32,6 +32,10 @@ struct ATCAIRCRAFT_API FTaxiPlanRequest
 	/** Extra cost of crossing a runway (cm): taxiing round its end is better unless that is much longer. */
 	float CrossingCostCm = 100000.f;
 
+	/** The runway in use for landings (its Ref, for example 09/27): crossing it costs LandingCrossingCostCm more, the wait for a gap between the landings. */
+	FName LandingRunway;
+	float LandingCrossingCostCm = 500000.f;
+
 	/** Keep right on dual taxiways: a metre on the wrong one of a pair counts double. */
 	bool bKeepRight = true;
 

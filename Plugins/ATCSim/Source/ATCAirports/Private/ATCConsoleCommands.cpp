@@ -395,7 +395,7 @@ namespace ATCCommands
 			if (bDepartures && Parts.Num() == 4 && Parts[3].StartsWith(TEXT("Rwy")))
 			{
 				ATaxiRoute* Push = Traffic->FindRoute(Tag(FString::Printf(TEXT("Route.%s.%s.Pushback"), *Parts[1], *Parts[2])));
-				ATaxiRoute* Planned = Push ? Traffic->PlanDepartureRoute(Push, Fixed, nullptr, Stand) : nullptr;
+				ATaxiRoute* Planned = Push ? Traffic->PlanDepartureRoute(Push, Fixed->RouteTag, nullptr, Stand) : nullptr;
 				if (!Planned)
 				{
 					++Failed;
@@ -418,13 +418,24 @@ namespace ATCCommands
 				Turned += TurnDeg > 5.f ? 1 : 0;
 				Tight += BendM < 20.f ? 1 : 0;
 				const FVector Where = Planned->GetLocationAt(AtCm), WholeWhere = Planned->GetLocationAt(WholeAtCm);
-				UE_LOG(LogATC, Display, TEXT("CheckPlanned DEP %s: turn at the start %.1f deg, gap %.1f m, tightest bend in the first 150 m %.0f m at %.0f m (%.0f %.0f) [fixed %.0f m], whole route %.0f m at %.0f m of %.0f m (%.0f %.0f) [fixed %.0f m]%s"),
+				// The runways it crosses on the way
+				auto Crossings = [](const ATaxiRoute* Route)
+				{
+					FString Result;
+					for (const FTaxiStop& Stop : Route->GetAllStops())
+					{
+						Result += Stop.Name.ToString().StartsWith(TEXT("Runway crossing ")) ? Stop.Name.ToString().RightChop(16) + TEXT(" ") : FString();
+					}
+					return Result.IsEmpty() ? FString(TEXT("none")) : Result.TrimEnd();
+				};
+				UE_LOG(LogATC, Display, TEXT("CheckPlanned DEP %s: turn at the start %.1f deg, gap %.1f m, tightest bend in the first 150 m %.0f m at %.0f m (%.0f %.0f) [fixed %.0f m], whole route %.0f m at %.0f m of %.0f m (%.0f %.0f) [fixed %.0f m of %.0f m], crosses %s [fixed %s]%s"),
 					*Name, TurnDeg, Gap / 100.f, BendM, AtCm / 100.f, Where.X / 100.f, Where.Y / 100.f, FixedM, WholeM, WholeAtCm / 100.f, Planned->GetLength() / 100.f,
-					WholeWhere.X / 100.f, WholeWhere.Y / 100.f, FixedWholeM, TurnDeg > 5.f || BendM < 20.f ? TEXT(" <-") : TEXT(""));
+					WholeWhere.X / 100.f, WholeWhere.Y / 100.f, FixedWholeM, Fixed->GetLength() / 100.f, *Crossings(Planned), *Crossings(Fixed),
+					TurnDeg > 5.f || BendM < 20.f ? TEXT(" <-") : TEXT(""));
 				if (!Show.IsEmpty())
 				{
 					UE_LOG(LogATC, Display, TEXT("CheckPlanned show: the planned route"));
-					Profile(Planned->Spline, 0.f, 20000.f);
+					Profile(Planned->Spline, 0.f, Planned->GetLength());
 					UE_LOG(LogATC, Display, TEXT("CheckPlanned show: the pushback"));
 					Profile(Push->Spline, 0.f, Push->GetLength());
 					UE_LOG(LogATC, Display, TEXT("CheckPlanned show: the fixed route"));
@@ -474,8 +485,8 @@ namespace ATCCommands
 				Planned->Destroy();
 			}
 		}
-		UE_LOG(LogATC, Display, TEXT("CheckPlanned: %d checked, %d turn more than 5 deg at the start, %d with a bend under 20 m at a change of spline, %d without a planned route"),
-			Checked, Turned, Tight, Failed);
+		UE_LOG(LogATC, Display, TEXT("CheckPlanned: %d checked, %d turn more than 5 deg at the start, %d with a bend under 20 m at a change of spline, %d without a planned route (landing runway %s)"),
+			Checked, Turned, Tight, Failed, *Traffic->LandingRunwayEnd.ToString());
 	}
 
 	/**

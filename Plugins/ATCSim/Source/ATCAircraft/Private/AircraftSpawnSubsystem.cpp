@@ -264,6 +264,11 @@ AATCAircraft* UAircraftSpawnSubsystem::TrySpawn(const FAircraftSpawnRequest& InR
 		CSV_SCOPED_TIMING_STAT_EXCLUSIVE(ATC_FinishSpawning);
 		Aircraft->FinishSpawning(Transform);
 	}
+	// A route made for this aircraft alone (planned over the network) goes with it
+	if (Route->bTemporary)
+	{
+		Aircraft->TaxiController->SetTemporaryRoute(Route);
+	}
 
 	// On the route from the first frame, also when it waits for Cmd.Taxi: other traffic then sees it there
 	Aircraft->Movement->SetPath(Route->Spline, ETravelDirection::Forward, true, Start, true);

@@ -67,14 +67,20 @@ public:
 	bool IsSpaceClear(const FVector& Tail, const FVector& Nose, float HalfSpanCm, float ClearanceCm, AActor*& OutBlocker) const;
 
 	/**
-	 * A departure's way from the end of its pushback (Push) to its runway, worked out over the map's taxi network
-	 * (UTaxiGraphData, step 3 of Docs/Plan_Knooppuntennetwerk.md) to where Fixed lines up: a new temporary route with
-	 * Fixed's tag. Null (and a warning) when the map has no network or there is no way.
+	 * A departure's way from the end of its pushback (Push) to the runway in RouteTag (Route.EHAM.G7.Rwy36L: 36L), worked
+	 * out over the map's taxi network (UTaxiGraphData, step 3 of Docs/Plan_Knooppuntennetwerk.md): a new temporary route
+	 * with that tag. No fixed route needed. Null (and a warning) when the map has no network or there is no way.
 	 */
-	ATaxiRoute* PlanDepartureRoute(AActor* Aircraft, ATaxiRoute* Push, ATaxiRoute* Fixed);
+	ATaxiRoute* PlanDepartureRoute(AActor* Aircraft, ATaxiRoute* Push, FGameplayTag RouteTag);
 
-	/** The same for an aircraft of this type from this stand, without logging (ATC.CheckPlanned). */
-	ATaxiRoute* PlanDepartureRoute(ATaxiRoute* Push, ATaxiRoute* Fixed, const UAircraftTypeData* Type, FName OwnStand);
+	/** The same for an aircraft of this type from this stand, without logging (ATC.CheckPlanned, the queue at the start). */
+	ATaxiRoute* PlanDepartureRoute(ATaxiRoute* Push, FGameplayTag RouteTag, const UAircraftTypeData* Type, FName OwnStand);
+
+	/**
+	 * The aircraft's planned route to RouteTag's runway: the one it has already (made for it alone, with that tag), else a
+	 * new one (PlanDepartureRoute) that it keeps from now on, also while it still waits at its gate. Null: no way.
+	 */
+	ATaxiRoute* PrepareDepartureRoute(AActor* Aircraft, ATaxiRoute* Push, FGameplayTag RouteTag);
 
 	/** These departures (callsigns), and the next PlanTaxiNext ones, get a planned taxi route at their pushback (ATC.PlanTaxi). */
 	TSet<FName> PlanTaxiFor;
@@ -82,6 +88,12 @@ public:
 
 	/** atc.DynamicRoutes 1 (default): every departure and arrival taxis a route worked out over the taxi network (step 4); the fixed routes are the fallback. */
 	static bool UsesDynamicRoutes();
+
+	/** The runway end in use for landings (for example 27), kept up to date by the traffic director: planned routes cross it only when there is no other way. */
+	FName LandingRunwayEnd;
+
+	/** atc.FixedDepartureRoutes 0: the map's fixed departure routes are left out at Play (ATaxiRoute::BeginPlay). */
+	static bool UsesFixedDepartureRoutes();
 
 	/** Cmd.Pushback (parameter: Pushback.*), Cmd.Taxi (parameter: Route.*, empty = assigned), Cmd.HoldPosition, Cmd.Continue. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Traffic")

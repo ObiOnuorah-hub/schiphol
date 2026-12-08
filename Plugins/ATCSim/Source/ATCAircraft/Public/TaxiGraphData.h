@@ -248,4 +248,14 @@ public:
 
 	/** The network of the map that is played: /Game/Airports/<map>/Data/DA_TaxiGraph_<map>; null when it has none. */
 	static const UTaxiGraphData* ForWorld(const UWorld* World);
+
+	/**
+	 * The runway an edge goes onto (its Ref): that of a runway, exit or crossing stretch, and for any other the runway whose
+	 * pavement it reaches (the network calls some exit lines of 27, and the gaps between them along it, taxiway). None: none.
+	 */
+	FName RunwayUnder(int32 Edge) const;
+
+private:
+	/** RunwayUnder of every edge, worked out on first use. */
+	mutable TArray<FName> EdgeRunways;
 };

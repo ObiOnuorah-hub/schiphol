@@ -632,6 +632,12 @@ void ATaxiRoute::SmoothEnds()
 void ATaxiRoute::BeginPlay()
 {
 	Super::BeginPlay();
+	// atc.FixedDepartureRoutes 0: a fixed departure route plays as if it were gone from the map
+	if (!bTemporary && !UTrafficSubsystem::UsesFixedDepartureRoutes() && RouteTag.ToString().Contains(TEXT(".Rwy")))
+	{
+		Destroy();
+		return;
+	}
 	SmoothEnds();
 	// Made of legs: follow them as they are now (a leg may have been changed after this route was built)
 	if (Legs.Num() > 0)

@@ -72,10 +72,13 @@ namespace ATCTaxiPlanner
 		default:
 			break;
 		}
-		if (Edge.Kind == ETaxiEdgeKind::Crossing)
+		// Onto another runway: a crossing, also where the network calls the stretch taxiway (exit lines of 27, the gaps
+		// between them along it: 08-12-2026 the 36L departures went diagonally across 27 there, without the crossing's cost)
+		const FName OnRunway = Graph.RunwayUnder(EdgeIndex);
+		if (Edge.Kind == ETaxiEdgeKind::Crossing || (!OnRunway.IsNone() && OnRunway != Request.Runway))
 		{
 			Factor *= 1.5f;
-			Extra += Request.CrossingCostCm;
+			Extra += Request.CrossingCostCm + (!Request.LandingRunway.IsNone() && OnRunway == Request.LandingRunway ? Request.LandingCrossingCostCm : 0.f);
 		}
 		// Parking places: another stand's lead-in line only when there is no other way (100 times, like the route builder)
 		if (Edge.Kind == ETaxiEdgeKind::LeadIn && !OwnLeadIn.Contains(EdgeIndex))
@@ -340,14 +343,15 @@ namespace ATCTaxiPlanner
 		{
 			return nullptr;
 		}
-		// From where the aircraft stands onto the network and along it. Where its nose points (the end of a pushback): no
-		// point of the network less than 15 m ahead (the network's line can lie a few metres beside it: a point right next
-		// to it turned the route 25-50 degrees in its first metre)
+		// From where the aircraft stands onto the network and along it. Where its nose points (the end of a pushback): its
+		// first point of the network at least 15 m ahead (the network's line can lie a few metres beside it: a point right
+		// next to it turned the route 25-50 degrees in its first metre). Only at the start: later the way may turn back
+		// (08-12-2026: every point behind the nose was left out, and the route cut straight across runway 27)
 		const FVector2D Nose = Spec.FromHeading.GetSafeNormal();
 		TArray<FVector> Points = { Spec.From };
 		for (const FVector& Point : Plan.Points(Graph))
 		{
-			if (!Nose.IsZero() && FVector2D::DotProduct(FVector2D(Point - Spec.From), Nose) < 1500.0)
+			if (!Nose.IsZero() && Points.Num() == 1 && FVector2D::DotProduct(FVector2D(Point - Spec.From), Nose) < 1500.0)
 			{
 				continue;
 			}
