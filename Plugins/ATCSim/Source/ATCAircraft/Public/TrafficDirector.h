@@ -193,6 +193,13 @@ public:
 	int32 MaxInitialAircraft = 40;
 
 	/**
+	 * The runway rotation is planned this far ahead: a departure does not go to a runway where landings the other way start
+	 * within this time, but to another departure runway of the combination (Mixed: 36C instead of 24 just before 06/36L).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0", Units = "Minutes"))
+	float DepartureLookAheadMinutes = 10.f;
+
+	/**
 	 * Schiphol handles up to about 70 an hour on two landing runways; 30 on the one here keeps the game smooth and still
 	 * busy (user 23-11-2026: "keep it at 30").
 	 */
@@ -382,6 +389,9 @@ private:
 	/** When the traffic started: the rotation counts from here. */
 	float RotationStart = 0.f;
 
+	/** The combination of the rotation at this time (INDEX_NONE without the rotation). */
+	int32 RotationAt(float Time) const;
+
 	/** A departure for the other way of this runway that is on its way there, or took off less than 90 s ago (a landing would meet it). */
 	FName DepartsAgainst(const FString& Arrival) const;
 
@@ -414,6 +424,15 @@ private:
 
 	/** The aircraft on a stand that an aircraft of Type would touch somewhere in these poses; nullptr = the way is free. */
 	const AATCAircraft* FindInTheWay(const AActor* Self, const UAircraftTypeData* Type, const TArray<FTransform>& Poses) const;
+
+	/**
+	 * Where the traffic on its way will taxi on the platforms, in order: a departure from its pushback (out once it takes off),
+	 * an arrival from its gate choice (out once it is on the stand).
+	 */
+	TMap<FName, TArray<FTransform>> TaxiWays;
+
+	/** One of TaxiWays that will come the other way over these taxi poses (head on, nobody can pass); None = none. */
+	FName FindOncoming(const AActor* Self, const TArray<FTransform>& Way) const;
 
 	/** A stand of a cargo platform (CargoStands): freighters only. */
 	bool IsCargoGate(int32 Gate) const;

@@ -188,14 +188,9 @@ void ATrafficDirector::UpdateRunwayCombination()
 	}
 	// No weather (user 08-12-2026): the next one every atc.RunwayRotationMinutes, in the order of the list
 	const float RotationMinutes = CVarRunwayRotationMinutes.GetValueOnGameThread();
-	if (Choice == INDEX_NONE && RotationMinutes > 0.f && RunwayCombinations.Num() > 0)
+	if (Choice == INDEX_NONE)
 	{
-		const int32 Step = FMath::Max(FMath::FloorToInt32((Now() - RotationStart) / (RotationMinutes * 60.f)), 0);
-		for (int32 Try = 0; Try < RunwayCombinations.Num() && Choice == INDEX_NONE; ++Try)
-		{
-			const int32 Index = (Step + Try) % RunwayCombinations.Num();
-			Choice = CombinationAvailable.IsValidIndex(Index) && CombinationAvailable[Index] ? Index : INDEX_NONE;
-		}
+		Choice = RotationAt(Now());
 	}
 	if (Choice == INDEX_NONE)
 	{
@@ -248,6 +243,25 @@ void ATrafficDirector::UpdateRunwayCombination()
 	}
 }
 
+int32 ATrafficDirector::RotationAt(float Time) const
+{
+	const float RotationMinutes = CVarRunwayRotationMinutes.GetValueOnGameThread();
+	if (RotationMinutes <= 0.f)
+	{
+		return INDEX_NONE;
+	}
+	const int32 Step = FMath::Max(FMath::FloorToInt32((Time - RotationStart) / (RotationMinutes * 60.f)), 0);
+	for (int32 Try = 0; Try < RunwayCombinations.Num(); ++Try)
+	{
+		const int32 Index = (Step + Try) % RunwayCombinations.Num();
+		if (CombinationAvailable.IsValidIndex(Index) && CombinationAvailable[Index])
+		{
+			return Index;
+		}
+	}
+	return INDEX_NONE;
+}
+
 FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
 {
 	const FTrafficGate& Of = Gates[Gate];
@@ -275,6 +289,22 @@ FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
 		if (!IsSameRunwayOtherWay(Instead, ArrivalRunway) && !IsSameRunwayOtherWay(Instead, Combination->Arrival))
 		{
 			Runways.Insert(Instead, 0);
+		}
+	}
+	// The rotation is planned ahead: not to a runway where landings the other way start before it gets there, another departure
+	// runway of this combination instead (5-14 game minutes from pushback to takeoff; a cargo one for 24 at the end of Mixed kept
+	// the landings of 06/36L away its whole 5 minutes, live run 08-12-2026)
+	const int32 Next = CVarRunways.GetValueOnGameThread().IsEmpty() ? RotationAt(Now() + DepartureLookAheadMinutes * 60.f) : INDEX_NONE;
+	const FRunwayCombination* Soon = RunwayCombinations.IsValidIndex(Next) ? &RunwayCombinations[Next] : nullptr;
+	if (Soon && Soon != Combination && IsSameRunwayOtherWay(Runways[0], Soon->Arrival))
+	{
+		for (const TPair<FString, FString>& Pair : Combination->Departures)
+		{
+			if (!IsSameRunwayOtherWay(Pair.Value, Soon->Arrival) && !IsSameRunwayOtherWay(Pair.Value, ArrivalRunway))
+			{
+				Runways.Insert(Pair.Value, 0);
+				break;
+			}
 		}
 	}
 	for (const TPair<FString, FString>& Pair : Combination->Departures)
@@ -924,6 +954,43 @@ const AATCAircraft* ATrafficDirector::FindInTheWay(const AActor* Self, const UAi
 	return nullptr;
 }
 
+FName ATrafficDirector::FindOncoming(const AActor* Self, const TArray<FTransform>& Way) const
+{
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	for (const TPair<FName, TArray<FTransform>>& Pair : TaxiWays)
+	{
+		const AActor* Other = Traffic ? Traffic->FindAircraft(Pair.Key) : nullptr;
+		const TArray<FTransform>& Its = Pair.Value;
+		if (Other == Self || Its.Num() == 0)
+		{
+			continue;
+		}
+		// Only the part still ahead of it: from the pose nearest to where it is now (at the end: gone from the platform). An
+		// arrival that waits to appear on final has all of it ahead
+		int32 Ahead = 0;
+		for (int32 Index = 1; Other && Index < Its.Num(); ++Index)
+		{
+			if (FVector::DistSquared2D(Its[Index].GetLocation(), Other->GetActorLocation()) < FVector::DistSquared2D(Its[Ahead].GetLocation(), Other->GetActorLocation()))
+			{
+				Ahead = Index;
+			}
+		}
+		// Within 30 m of each other and facing the other way (every 10 m)
+		for (int32 Mine = 0; Mine < Way.Num(); Mine += 5)
+		{
+			for (int32 Index = Ahead; Index < Its.Num() - 1; Index += 5)
+			{
+				if (FVector::DistSquared2D(Way[Mine].GetLocation(), Its[Index].GetLocation()) < FMath::Square(3000.f)
+					&& (Way[Mine].GetRotation().GetForwardVector() | Its[Index].GetRotation().GetForwardVector()) < -0.5f)
+				{
+					return Pair.Key;
+				}
+			}
+		}
+	}
+	return NAME_None;
+}
+
 void ATrafficDirector::ScheduleArrival()
 {
 	if (!bRunning || ArrivalsPerHour <= 0.f)
@@ -960,6 +1027,7 @@ void ATrafficDirector::SpawnArrival()
 		Planned.Reset();
 	};
 	int32 Gate = INDEX_NONE;
+	TArray<FTransform> ArrivalWay;
 	TSet<int32> Blocked;
 	while (Spawner && Traffic && Blocked.Num() < 8 && Gate == INDEX_NONE)
 	{
@@ -1001,9 +1069,17 @@ void ATrafficDirector::SpawnArrival()
 		}
 		Poses.Add(Stand ? Stand->GetParkingTransform() : FTransform::Identity);
 		const AATCAircraft* InTheWay = FindInTheWay(nullptr, Type, Poses);
-		Gate = Stand && !InTheWay ? Candidate : INDEX_NONE;
+		// Nor head on with a departure or another arrival on the platform (06 lands, a departure from S63 for 36L meets the
+		// arrival for S84 on the cargo platform; live run 08-12-2026): its platform part (at least the last 600 m), in order
+		TArray<FTransform> Way;
+		AddPoses(Route, Route->SpeedZones.Num() > 0 ? FMath::Min(Route->SpeedZones[0].StartDistance, FMath::Max(Route->GetLength() - 60000.f, 0.f)) : -60000.f,
+			BIG_NUMBER, Type, false, Way);
+		const FName Oncoming = InTheWay ? NAME_None : FindOncoming(nullptr, Way);
+		Gate = Stand && !InTheWay && Oncoming.IsNone() ? Candidate : INDEX_NONE;
 		UE_LOG(LogATC, Display, TEXT("%s: arrival to %s %s (%d places checked)"), *GetName(), *Gates[Candidate].Stand.ToString(),
-			InTheWay ? *FString::Printf(TEXT("blocked by %s"), *InTheWay->Identity->Callsign.ToString()) : TEXT("free"), Poses.Num());
+			InTheWay ? *FString::Printf(TEXT("blocked by %s"), *InTheWay->Identity->Callsign.ToString())
+			: !Oncoming.IsNone() ? *FString::Printf(TEXT("blocked, %s comes the other way over the platform"), *Oncoming.ToString()) : TEXT("free"), Poses.Num());
+		ArrivalWay = MoveTemp(Way);
 		Blocked.Add(Candidate);
 	}
 	if (Gate == INDEX_NONE)
@@ -1066,6 +1142,7 @@ void ATrafficDirector::SpawnArrival()
 		DropPlanned();
 		return;
 	}
+	TaxiWays.Add(Request.Callsign, MoveTemp(ArrivalWay));
 	// The landing runway (Route.EHAM.G7.Arr36C -> 36C) stays closed for crossings until the rollout is done
 	const FString RouteName = Request.RouteTag.ToString();
 	const int32 Arr = RouteName.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
@@ -1176,8 +1253,13 @@ void ATrafficDirector::Depart(FName Callsign)
 		Taxi = Taxi ? Taxi : Traffic->FindRoute(DepartureRoute);
 		TArray<FTransform> Way;
 		AddPoses(Push, 0.f, BIG_NUMBER, Aircraft->AircraftType, true, Way);
-		AddPoses(Taxi, 0.f, FMath::Max(60000.f, Taxi && Taxi->SpeedZones.Num() > 0 ? Taxi->SpeedZones[0].EndDistance : 0.f), Aircraft->AircraftType, false, Way);
+		TArray<FTransform> TaxiWay;
+		AddPoses(Taxi, 0.f, FMath::Max(60000.f, Taxi && Taxi->SpeedZones.Num() > 0 ? Taxi->SpeedZones[0].EndDistance : 0.f), Aircraft->AircraftType, false, TaxiWay);
+		Way.Append(TaxiWay);
 		const AATCAircraft* InTheWay = Taxi ? FindInTheWay(Aircraft, Aircraft->AircraftType, Way) : nullptr;
+		// Nor head on with a departure that comes the other way over the platform (cargo platform S: S63 pushes east, S74
+		// west, both for 36L at once, and neither can pass; live run 08-12-2026)
+		const FName Oncoming = Taxi && !InTheWay ? FindOncoming(Aircraft, TaxiWay) : NAME_None;
 		if (!Taxi)
 		{
 			UE_LOG(LogATC, Warning, TEXT("%s waits at the gate: no taxi route to %s"), *Callsign.ToString(), *DepartureRoute.ToString());
@@ -1187,7 +1269,15 @@ void ATrafficDirector::Depart(FName Callsign)
 			UE_LOG(LogATC, Display, TEXT("%s: pushback waits, %s stands in the way (%d places checked)"), *Callsign.ToString(),
 				*InTheWay->Identity->Callsign.ToString(), Way.Num());
 		}
-		bPathClear = Taxi && !InTheWay;
+		else if (!Oncoming.IsNone())
+		{
+			UE_LOG(LogATC, Display, TEXT("%s: pushback waits, %s comes the other way over the platform"), *Callsign.ToString(), *Oncoming.ToString());
+		}
+		bPathClear = Taxi && !InTheWay && Oncoming.IsNone();
+		if (bPathClear)
+		{
+			TaxiWays.Add(Callsign, MoveTemp(TaxiWay));
+		}
 	}
 
 	Aircraft->Identity->bRemoveAtRouteEnd = true;
@@ -1219,6 +1309,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 	if (EventTag == TAG_ATC_Event_Taxi_Arrived && Gate && Aircraft && Aircraft->TaxiController->PlannedRoute
 		&& IsArrivalOf(*Gate, Aircraft->TaxiController->PlannedRoute->RouteTag))
 	{
+		TaxiWays.Remove(Callsign);
 		FTimerHandle Handle;
 		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign]() { Depart(Callsign); }),
 			Random.FRandRange(TurnaroundSeconds.X, FMath::Max(TurnaroundSeconds.Y, TurnaroundSeconds.X)), false);
@@ -1240,6 +1331,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 	else if (EventTag == TAG_ATC_Event_Traffic_Takeoff)
 	{
 		DepartingTo.Remove(Callsign);
+		TaxiWays.Remove(Callsign);
 		if (Detail.Contains(TEXT(".Rwy")))
 		{
 			LastTakeoff.Add(Detail.Mid(Detail.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4), { Callsign, Now() });
@@ -1256,6 +1348,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 	{
 		GateOf.Remove(Callsign);
 		DepartingTo.Remove(Callsign);
+		TaxiWays.Remove(Callsign);
 	}
 	// A landing appears on final (it may have waited for its runway exit): its runway stays closed for crossings from now
 	else if (EventTag == TAG_ATC_Event_Traffic_Spawned && bVisibleLandings && Detail.Contains(TEXT(".Arr")))

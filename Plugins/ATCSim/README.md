@@ -221,9 +221,13 @@ zie *Alle standplaatsen* hieronder). Laat een gewone dag zien:
 - **Geen pushback door een geparkeerd vliegtuig.** Voor de pushback kijkt de director langs de pushbackroute en het platformdeel van de
   taxiroute (elke 5 m) of de romp en vleugels een ander vliegtuig raken, ook een geparkeerd vliegtuig. Zo ja, dan wacht hij 30 s. Een
   aankomst gaat ook alleen naar een gate waarvan het laatste stuk vrij is (een A380 op G9 houdt G7 dicht).
+- **Niet kop op kop over het platform.** Een vertrekker wacht ook met zijn pushback als een ander vliegtuig over zijn platformdeel recht
+  op hem af zal komen (binnen 30 m, de andere kant op): een vertrekker die al rijdt of een aankomst die eraan komt. Een aankomst kiest om
+  dezelfde reden een andere gate. Op het vrachtplatform duwt S63 naar het oosten en S74 naar het westen; zonder deze regel liepen twee
+  747's daar vast. Log: `pushback waits, ... comes the other way over the platform`.
 - **Vertrekmanagement**: hoogstens 5 vertrekkers tegelijk op weg naar dezelfde baan (`MaxDeparturesTaxiing`); de volgende blijft nog even
   aan de gate, zoals met de opstarttijden van CDM.
-- In de editor: `Gates`, `TrafficMix`, `ArrivalsPerHour`, `TurnaroundSeconds`, `InitialOccupancy`, `MaxInitialAircraft`, `ParkedModelDepartureSeconds`,
+- In de editor: `Gates`, `TrafficMix`, `ArrivalsPerHour`, `TurnaroundSeconds`, `InitialOccupancy`, `MaxInitialAircraft`, `DepartureLookAheadMinutes`, `ParkedModelDepartureSeconds`,
   `MaxDeparturesTaxiing`, `bAutoClearances`, `bStartOnBeginPlay`.
 - Vloot (`DA_TrafficMix_EHAM`): KLM (787-9, 787-10, 777), KLM Cityhopper (E190), Transavia en TUI (737), easyJet, Vueling en Iberia Express (A320),
   Finnair, Lufthansa, Qatar en Singapore (A350), Delta (A330), Korean, American en Air New Zealand (777), Norwegian (787-8), FedEx (777F),
@@ -249,7 +253,8 @@ zie *Alle standplaatsen* hieronder). Laat een gewone dag zien:
 - Check: `ATC.CheckPlanned landings all` 715 van de 720 landingen gepland (5 banen, alleen Y74 niet), gemiddeld 9,8 ms;
   `ATC.CheckPlanned takeoffs all` 432 van de 432.
 - Live 40 min: 19 landingen en 27 starts, geen botsingen, doorstarts of vastlopers, score 98. De 13 aankomsten gingen naar
-  13 verschillende gates, 11 daarvan nieuw.
+  13 verschillende gates, 11 daarvan nieuw. Met het vooruit plannen en de kop-op-kop-regel: 20 landingen (27: 7, 18R: 8, 06: 3, 18L: 2)
+  en 21 starts (24: 12, 36C: 8, 36L: 1), alle banen gebruikt, geen vastlopers, score 99.
 
 Gemeten in EHAM (26 okt, 40 min speltijd): 10 landingen, 11 doorstarts, 17 pushbacks, 18 starts, 198 radio-uitzendingen, geen overlap
 en geen vastlopers. De meeste doorstarts: aankomsten van 36C en vertrekken naar 36L rijden ten noorden van de terminal over dezelfde
@@ -289,6 +294,10 @@ Nooit een start tegen de landingen in: 06 is 24 andersom (Kaagbaan), 18R is 36L 
 - Is er toch nog een start voor 24 onderweg (een lange taxi vanaf het vrachtplatform uit Mixed), dan blijven de landingen op 18R.
   Wie dan vertrekt, gaat zoals in de vorige combinatie (36C), niet naar 36L tegen de landingen in. Eerst wachtten ze dan de hele 5 minuten
   aan de gate (live 08-12-2026: 80 keer `waits at the gate`, nu 0).
+- **Vooruit plannen** (`DepartureLookAheadMinutes`, 10). Van pushback tot start duurt 5 tot 14 minuten. Een start gaat daarom niet naar een
+  baan waar binnen 10 minuten de landingen de andere kant op beginnen, maar naar een andere startbaan van de combinatie. In Mixed gaan
+  ze vlak voor 06/36L naar 36C in plaats van 24. Zonder dit hield een vrachtvliegtuig voor 24 het hele 06/36L-blok vast: 06 kreeg 0 landingen, nu 3.
+- Een start voor 36L rijdt 10 km (Polderbaan). Komt daarna 18R/24, dan blijven de landingen nog even op 27 tot hij weg is.
 - Een start wacht bij de stopstreep ook op een landing die de andere kant op nog uitrolt (24 wacht op de laatste van 06).
 - `atc.RunwayRotationMinutes 5` (standaard). `0` = weer op de wind kiezen (7 kt rugwind, 20 kt zijwind, `ATC.Wind`).
 - Zelf kiezen: `atc.Runways 18R/36C` (leeg = de rotatie).
