@@ -337,6 +337,117 @@ namespace ATCCommands
 	}
 
 	/**
+	 * ATC.CheckPlanned landings [<runway end> | all] [show <gate>+<gate>]: every gate's landing planned over the network
+	 * (atc.FixedArrivalRoutes 0) on that landing runway (all: 27, 06 and 18C), for a narrow-body at a narrow-body gate and a
+	 * wide-body at a wide-body gate, next to its fixed arrival route: where it has vacated the runway, its length, the runways
+	 * it crosses, its tightest bend; the time it took. show: those gates' routes metre by metre (for a picture).
+	 */
+	void CheckLandings(const TArray<FString>& Args, UWorld* World)
+	{
+		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		ATrafficDirector* Director = nullptr;
+		for (TActorIterator<ATrafficDirector> It(World); It && !Director; ++It)
+		{
+			Director = *It;
+		}
+		if (!Traffic || !Director || !UTaxiGraphData::ForWorld(World))
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.CheckPlanned landings: no traffic, traffic director or taxi network here"));
+			return;
+		}
+		TArray<FString> Ends = { TEXT("27"), TEXT("06"), TEXT("18C") };
+		if (Args.Num() > 1 && Args[1] != TEXT("all") && Args[1] != TEXT("show"))
+		{
+			Ends = { Args[1] };
+		}
+		TArray<FString> Show;
+		const int32 ShowAt = Args.IndexOfByKey(TEXT("show"));
+		if (ShowAt != INDEX_NONE && Args.IsValidIndex(ShowAt + 1))
+		{
+			Args[ShowAt + 1].ParseIntoArray(Show, TEXT("+"));
+		}
+		UAircraftTypeData* Narrow = NewObject<UAircraftTypeData>(GetTransientPackage());
+		UAircraftTypeData* Wide = NewObject<UAircraftTypeData>(GetTransientPackage());
+		Wide->AerodromeCode = EAerodromeCode::E;
+		Wide->WingspanM = 64.8f;
+		Wide->LengthM = 73.9f;
+		auto Crossings = [](const ATaxiRoute* Route)
+		{
+			FString Result;
+			for (const FTaxiStop& Stop : Route->GetAllStops())
+			{
+				Result += Stop.Name.ToString().StartsWith(TEXT("Runway crossing ")) ? Stop.Name.ToString().RightChop(16) + TEXT(" ") : FString();
+			}
+			return Result.IsEmpty() ? FString(TEXT("none")) : Result.TrimEnd();
+		};
+		auto Points = [](const TCHAR* What, const ATaxiRoute* Route)
+		{
+			UE_LOG(LogATC, Display, TEXT("CheckPlanned show: %s"), What);
+			for (float Distance = 0.f; Distance <= Route->GetLength(); Distance += 100.f)
+			{
+				const FVector At = Route->GetLocationAt(Distance);
+				UE_LOG(LogATC, Display, TEXT("CheckPlanned show %.0f m (%.1f %.1f): bend %.0f m"), Distance / 100.f, At.X / 100.f, At.Y / 100.f, TightestBendM(Route->Spline, Distance, Distance));
+			}
+		};
+		int32 Planned = 0, Failed = 0, Tight = 0;
+		double TotalMs = 0.0, MaxMs = 0.0;
+		for (const FString& End : Ends)
+		{
+			for (const FTrafficGate& Gate : Director->Gates)
+			{
+				const FString GateName = Gate.Stand.ToString().RightChop(11);
+				const FGameplayTag RouteTag = ATrafficDirector::ForRunway(Gate.ArrivalRoute, End);
+				if (!RouteTag.IsValid() || (!Show.IsEmpty() && !Show.Contains(GateName)))
+				{
+					continue;
+				}
+				const ATaxiRoute* Fixed = Traffic->FindRoute(RouteTag);
+				const double StartSeconds = FPlatformTime::Seconds();
+				FString What;
+				const TArray<ATaxiRoute*> Routes = Traffic->PlanLandingRoutes(RouteTag, Gate.bWideBody ? Wide : Narrow, Gate.Stand, FName(*End),
+					Director->TouchdownFromEndM.FindRef(End), false, &What);
+				const double Ms = (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
+				TotalMs += Ms;
+				MaxMs = FMath::Max(MaxMs, Ms);
+				const FString FixedText = Fixed ? FString::Printf(TEXT("%.0f m, vacated %.0f m down the runway, tightest bend %.0f m, crosses %s"), Fixed->GetLength() / 100.f,
+					(Fixed->RunwayBeforeStartCm + Fixed->GetRunwayVacatedCm()) / 100.f, TightestBendM(Fixed->Spline, 0.f, Fixed->GetLength()), *Crossings(Fixed)) : FString(TEXT("none"));
+				if (Routes.Num() == 0)
+				{
+					++Failed;
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned LAND %s %s: no route (%s) [fixed: %s]"), *End, *GateName, *What, *FixedText);
+					continue;
+				}
+				++Planned;
+				const ATaxiRoute* Own = Routes[0];
+				float BendAt = 0.f;
+				const float Bend = TightestBendM(Own->Spline, 0.f, Own->GetLength(), &BendAt);
+				Tight += Bend < 20.f ? 1 : 0;
+				const FVector Where = Own->GetLocationAt(BendAt);
+				UE_LOG(LogATC, Display, TEXT("CheckPlanned LAND %s %s (%s): %.0f m, vacated %.0f m down the runway, tightest bend %.0f m at %.0f m (%.0f %.0f), crosses %s [fixed: %s]; %s%s"),
+					*End, *GateName, Gate.bWideBody ? TEXT("wide") : TEXT("narrow"), Own->GetLength() / 100.f, (Own->RunwayBeforeStartCm + Own->GetRunwayVacatedCm()) / 100.f,
+					Bend, BendAt / 100.f, Where.X / 100.f, Where.Y / 100.f, *Crossings(Own), *FixedText, *What, Bend < 20.f ? TEXT(" <-") : TEXT(""));
+				if (!Show.IsEmpty())
+				{
+					for (int32 Index = 0; Index < Routes.Num(); ++Index)
+					{
+						Points(*FString::Printf(TEXT("planned %s %d"), *GateName, Index), Routes[Index]);
+					}
+					if (Fixed)
+					{
+						Points(*FString::Printf(TEXT("fixed %s"), *GateName), Fixed);
+					}
+				}
+				for (ATaxiRoute* Each : Routes)
+				{
+					Each->Destroy();
+				}
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("CheckPlanned landings: %d planned, %d without a way, %d with a bend under 20 m; %.1f ms on average, %.1f ms at most"),
+			Planned, Failed, Tight, Planned + Failed > 0 ? TotalMs / (Planned + Failed) : 0.0, MaxMs);
+	}
+
+	/**
 	 * ATC.CheckPlanned [departures | arrivals]: how smooth the change from one spline onto the next is. Departures: every
 	 * gate's pushback onto the route planned from where it ends (the turn between the nose and the route's start, the
 	 * tightest bend in its first 150 m). Arrivals: every arrival lane's planned way in (the tightest bend within 25 m of
@@ -344,6 +455,11 @@ namespace ATCCommands
 	 */
 	void CheckPlanned(const TArray<FString>& Args, UWorld* World)
 	{
+		if (Args.Num() > 0 && Args[0] == TEXT("landings"))
+		{
+			CheckLandings(Args, World);
+			return;
+		}
 		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
 		const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(World);
 		if (!Traffic || !Graph)
@@ -1307,7 +1423,7 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PlanTaxi));
 	FAutoConsoleCommandWithWorldAndArgs NetworkCheckCommand(TEXT("ATC.NetworkCheck"), TEXT("ATC.NetworkCheck: build the taxi network again and say which routes differ from what the additions during play made"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NetworkCheck));
-	FAutoConsoleCommandWithWorldAndArgs CheckPlannedCommand(TEXT("ATC.CheckPlanned"), TEXT("ATC.CheckPlanned [departures | arrivals]: how smooth the planned routes go on from the pushback and the fixed arrival routes"),
+	FAutoConsoleCommandWithWorldAndArgs CheckPlannedCommand(TEXT("ATC.CheckPlanned"), TEXT("ATC.CheckPlanned [departures | arrivals | landings [27|06|18C|all]] [show ...]: how smooth the planned routes go on from the pushback and the fixed arrival routes; landings: every gate's landing planned over the network next to its fixed route"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CheckPlanned));
 	FAutoConsoleCommandWithWorldAndArgs TowerCommand(TEXT("ATC.Tower"), TEXT("ATC.Tower <Tower.* tag>: go to a tower position"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Tower));

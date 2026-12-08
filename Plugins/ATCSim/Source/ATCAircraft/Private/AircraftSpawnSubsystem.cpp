@@ -304,6 +304,13 @@ AATCAircraft* UAircraftSpawnSubsystem::TrySpawn(const FAircraftSpawnRequest& InR
 				Others.Add(Other);
 			}
 		}
+		for (ATaxiRoute* Other : Request.OtherExitRoutes)
+		{
+			if (IsValid(Other))
+			{
+				Others.Add(Other);
+			}
+		}
 		Aircraft->SetOtherExits(Others);
 		Aircraft->StartLanding(Route, Start, End, Request.InitialSpeedKt, Approach);
 		const ATaxiRoute* Final = Approach ? Approach : Route;
@@ -374,6 +381,22 @@ bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, 
 		if (ATaxiRoute* Other = Traffic ? Traffic->FindRoute(Tag) : nullptr)
 		{
 			Exits.Append(UTaxiNetworkSubsystem::RunwayExitRequests(Other, 0.f, Request.Type));
+		}
+	}
+	for (ATaxiRoute* Other : Request.OtherExitRoutes)
+	{
+		if (IsValid(Other))
+		{
+			Exits.Append(UTaxiNetworkSubsystem::RunwayExitRequests(Other, 0.f, Request.Type));
+		}
+	}
+	// Routes planned for it alone: in the stack until the taxi network knows them (asked now, it would learn them all in this frame)
+	for (const FTaxiClaimRequest& Exit : Exits)
+	{
+		if (Network && Exit.Route && Network->IsPending(Exit.Route))
+		{
+			OutBlocker = nullptr;
+			return true;
 		}
 	}
 	bool bExitFree = !Network || Exits.Num() == 0;
@@ -460,7 +483,27 @@ void UAircraftSpawnSubsystem::ProcessQueue()
 
 bool UAircraftSpawnSubsystem::Despawn(FName Callsign)
 {
-	const int32 Removed = Queue.RemoveAll([Callsign](const FAircraftSpawnRequest& Waiting) { return Waiting.Callsign == Callsign; });
+	int32 Removed = 0;
+	for (int32 Index = Queue.Num() - 1; Index >= 0; --Index)
+	{
+		if (Queue[Index].Callsign == Callsign)
+		{
+			// Routes planned for it alone go with it
+			for (ATaxiRoute* Route : Queue[Index].OtherExitRoutes)
+			{
+				if (IsValid(Route) && Route->bTemporary)
+				{
+					Route->Destroy();
+				}
+			}
+			if (IsValid(Queue[Index].Route) && Queue[Index].Route->bTemporary)
+			{
+				Queue[Index].Route->Destroy();
+			}
+			Queue.RemoveAt(Index);
+			++Removed;
+		}
+	}
 	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	AActor* Aircraft = Traffic ? Traffic->FindAircraft(Callsign) : nullptr;
 	if (!Aircraft)

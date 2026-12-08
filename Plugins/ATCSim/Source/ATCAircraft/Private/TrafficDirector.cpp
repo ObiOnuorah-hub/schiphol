@@ -13,6 +13,8 @@
 #include "Stand.h"
 #include "PushbackControllerComponent.h"
 #include "TaxiControllerComponent.h"
+#include "TaxiGraphData.h"
+#include "TaxiPlanner.h"
 #include "TaxiNetworkSubsystem.h"
 #include "TaxiRoute.h"
 #include "TrafficMixData.h"
@@ -45,6 +47,8 @@ ATrafficDirector::ATrafficDirector()
 	Add(TEXT("West"), TEXT("27"), {});
 	Add(TEXT("North"), TEXT("06"), { { TEXT("24"), TEXT("36L") } });
 	Add(TEXT("South"), TEXT("18C"), { { TEXT("36L"), TEXT("24") } });
+	// The aiming points of the EHAM map (ATC.CheckRoutes, 01-12-2026)
+	TouchdownFromEndM = { { TEXT("27"), 465.f }, { TEXT("18C"), 455.f }, { TEXT("06"), 265.f }, { TEXT("22"), 325.f } };
 }
 
 FGameplayTag ATrafficDirector::ForRunway(const FGameplayTag& Route, const FString& Runway)
@@ -222,9 +226,10 @@ FGameplayTag ATrafficDirector::ArrivalRouteOf(const FGameplayTag& OwnRoute) cons
 	{
 		return OwnRoute;
 	}
+	// Landings over planned routes (atc.FixedArrivalRoutes 0) need no fixed route: a route name (its tag) is enough
 	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	const FGameplayTag Tag = ForRunway(OwnRoute, Combination->Arrival);
-	return Tag.IsValid() && Traffic && Traffic->FindRoute(Tag) ? Tag : FGameplayTag();
+	return Tag.IsValid() && Traffic && (UTrafficSubsystem::UsesPlannedArrivals() || Traffic->FindRoute(Tag)) ? Tag : FGameplayTag();
 }
 
 bool ATrafficDirector::IsArrivalOf(int32 Gate, const FGameplayTag& Route) const
@@ -269,16 +274,19 @@ void ATrafficDirector::StartTraffic()
 	bRunning = true;
 	Traffic->OnAircraftEvent.AddUniqueDynamic(this, &ATrafficDirector::HandleAircraftEvent);
 
-	// The runway combinations whose landing routes are in the map (at least one gate has one)
+	// The runway combinations whose landing routes are in the map (at least one gate has one); landings over planned routes:
+	// whose landing runway is in the taxi network
 	CombinationAvailable.Reset();
 	FString Available;
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
 	for (const FRunwayCombination& Combination : RunwayCombinations)
 	{
 		bool bThere = false;
 		for (const FTrafficGate& Gate : Gates)
 		{
 			const FGameplayTag Tag = ForRunway(Gate.ArrivalRoute, Combination.Arrival);
-			bThere |= Tag.IsValid() && Traffic->FindRoute(Tag) != nullptr;
+			bThere |= Tag.IsValid() && (UTrafficSubsystem::UsesPlannedArrivals() ? Graph && ATCTaxiPlanner::FindRunwayEnd(*Graph, FName(*Combination.Arrival))
+				: Traffic->FindRoute(Tag) != nullptr);
 		}
 		CombinationAvailable.Add(bThere);
 		Available += bThere ? Combination.Name + TEXT(" ") : FString();
@@ -783,7 +791,21 @@ void ATrafficDirector::SpawnArrival()
 	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	UAircraftTypeData* Type = nullptr;
 	TArray<FString> Airlines;
-	// A free gate whose last 600 m (or the whole apron part) does not run through an aircraft standing there
+	// A free gate whose last 600 m (or the whole apron part) does not run through an aircraft standing there. Landings over
+	// planned routes (atc.FixedArrivalRoutes 0): its routes planned now, over its own exit and the others
+	const bool bPlanned = UTrafficSubsystem::UsesPlannedArrivals();
+	TArray<ATaxiRoute*> Planned;
+	auto DropPlanned = [&Planned]()
+	{
+		for (ATaxiRoute* Each : Planned)
+		{
+			if (IsValid(Each))
+			{
+				Each->Destroy();
+			}
+		}
+		Planned.Reset();
+	};
 	int32 Gate = INDEX_NONE;
 	TSet<int32> Blocked;
 	while (Spawner && Traffic && Blocked.Num() < 8 && Gate == INDEX_NONE)
@@ -793,7 +815,25 @@ void ATrafficDirector::SpawnArrival()
 		{
 			break;
 		}
-		const ATaxiRoute* Route = Traffic->FindRoute(ArrivalRouteOf(Gates[Candidate].ArrivalRoute));
+		const FGameplayTag Tag = ArrivalRouteOf(Gates[Candidate].ArrivalRoute);
+		const ATaxiRoute* Route = nullptr;
+		if (bPlanned)
+		{
+			// The 787 leaves the runway at the small ones' exit, an A350 now and then, the other wide-bodies roll on
+			DropPlanned();
+			const bool bEarly = Type && Type->EarlyRunwayExitShare > 0.f && Random.FRand() < Type->EarlyRunwayExitShare;
+			const FString Name = Tag.ToString();
+			const int32 Arr = Name.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+			const FString End = Arr == INDEX_NONE ? FString() : Name.Mid(Arr + 4);
+			FString What = TEXT("no runway in its route name");
+			Planned = End.IsEmpty() ? TArray<ATaxiRoute*>() : Traffic->PlanLandingRoutes(Tag, Type, Gates[Candidate].Stand, FName(*End), TouchdownFromEndM.FindRef(End), bEarly, &What);
+			UE_LOG(LogATC, Display, TEXT("%s: landing to %s planned over the taxi network: %s"), *GetName(), *Gates[Candidate].Stand.ToString(), *What);
+			Route = Planned.Num() > 0 ? Planned[0] : nullptr;
+		}
+		else
+		{
+			Route = Traffic->FindRoute(Tag);
+		}
 		const AStand* Stand = Traffic->FindStand(Gates[Candidate].Stand);
 		if (!Route)
 		{
@@ -815,6 +855,7 @@ void ATrafficDirector::SpawnArrival()
 	}
 	if (Gate == INDEX_NONE)
 	{
+		DropPlanned();
 		UE_LOG(LogATC, Display, TEXT("%s: arrival skipped, no free gate"), *GetName());
 		return;
 	}
@@ -823,15 +864,24 @@ void ATrafficDirector::SpawnArrival()
 	Request.Callsign = Spawner->MakeCallsign(Airlines);
 	Request.AircraftClass = TrafficMix->AircraftClass.LoadSynchronous();
 	Request.RouteTag = ArrivalRouteOf(Gates[Gate].ArrivalRoute);
+	if (bPlanned)
+	{
+		// Its own exit's route, and those over the other exits for when that one is taken
+		Request.Route = Planned[0];
+		for (int32 Index = 1; Index < Planned.Num(); ++Index)
+		{
+			Request.OtherExitRoutes.Add(Planned[Index]);
+		}
+	}
 	// The 787 leaves the runway at the small ones' early exit, an A350 now and then, the other wide-bodies roll on
-	const FGameplayTag EarlyExit = ArrivalRouteOf(Gates[Gate].EarlyExitArrivalRoute);
+	const FGameplayTag EarlyExit = bPlanned ? FGameplayTag() : ArrivalRouteOf(Gates[Gate].EarlyExitArrivalRoute);
 	if (Type && Type->EarlyRunwayExitShare > 0.f && Random.FRand() < Type->EarlyRunwayExitShare && EarlyExit.IsValid() && Traffic->FindRoute(EarlyExit))
 	{
 		Request.RouteTag = EarlyExit;
 	}
 	// Now and then a small one flies the final and sidesteps late to the other runway (Schiphol: 27 -> Oostbaan 22),
 	// when nobody stands in the way of that arrival either
-	if (bVisibleLandings && Gates[Gate].SidestepArrivalRoute.IsValid() && Type && Type->AerodromeCode <= EAerodromeCode::C && Random.FRand() < SidestepShare)
+	if (!bPlanned && bVisibleLandings && Gates[Gate].SidestepArrivalRoute.IsValid() && Type && Type->AerodromeCode <= EAerodromeCode::C && Random.FRand() < SidestepShare)
 	{
 		TArray<FTransform> Poses;
 		AddPoses(Traffic->FindRoute(Gates[Gate].SidestepArrivalRoute), -60000.f, BIG_NUMBER, Type, false, Poses);
@@ -845,7 +895,7 @@ void ATrafficDirector::SpawnArrival()
 	Request.InitialSpeedKt = ArrivalSpeedKt;
 	Request.bLand = bVisibleLandings;
 	// The other exits of its runway to the same gate: when the one it is planned on is taken it rolls on or takes an earlier one
-	if (!Request.ApproachRouteTag.IsValid())
+	if (!bPlanned && !Request.ApproachRouteTag.IsValid())
 	{
 		for (const FGameplayTag& Other : { ArrivalRouteOf(Gates[Gate].ArrivalRoute), EarlyExit, ArrivalRouteOf(Gates[Gate].LateExitArrivalRoute), ArrivalRouteOf(Gates[Gate].EndExitArrivalRoute) })
 		{
@@ -860,6 +910,7 @@ void ATrafficDirector::SpawnArrival()
 	if (Spawner->RequestSpawn(Request).IsNone())
 	{
 		GateOf.Remove(Request.Callsign);
+		DropPlanned();
 		return;
 	}
 	// The landing runway (Route.EHAM.G7.Arr36C -> 36C) stays closed for crossings until the rollout is done

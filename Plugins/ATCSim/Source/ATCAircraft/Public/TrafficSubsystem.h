@@ -95,6 +95,22 @@ public:
 	/** atc.FixedDepartureRoutes 0: the map's fixed departure routes are left out at Play (ATaxiRoute::BeginPlay). */
 	static bool UsesFixedDepartureRoutes();
 
+	/** atc.FixedArrivalRoutes 0: the map's fixed arrival routes are left out at Play (ATaxiRoute::BeginPlay), arrivals land over planned routes. */
+	static bool UsesFixedArrivalRoutes();
+
+	/** Arrivals land over routes planned over the network (PlanLandingRoutes): atc.DynamicRoutes 1 and atc.FixedArrivalRoutes 0 (step 7, part 2). */
+	static bool UsesPlannedArrivals();
+
+	/**
+	 * A landing on runway end End (27) to Stand, planned over the taxi network: first the route over the exit for its type
+	 * (a narrow-body vacates the runway about 57 % down it, a wide-body 70 %; bEarlyExit: like a narrow-body, the 787), then
+	 * the same over the next exit down, over the last one and over an earlier one (the other exits of AATCAircraft::TryOtherExit).
+	 * New temporary routes with tag RouteTag, the caller's to destroy. Empty when there is no way. TouchdownFromEndM: where
+	 * landings touch down there (0: the ICAO aiming point). OutWhat: what was planned, or why nothing.
+	 */
+	TArray<ATaxiRoute*> PlanLandingRoutes(FGameplayTag RouteTag, const UAircraftTypeData* Type, FGameplayTag Stand, FName End, float TouchdownFromEndM, bool bEarlyExit,
+		FString* OutWhat = nullptr);
+
 	/** Cmd.Pushback (parameter: Pushback.*), Cmd.Taxi (parameter: Route.*, empty = assigned), Cmd.HoldPosition, Cmd.Continue. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Traffic")
 	bool SendCommand(FName Callsign, FGameplayTag Command, FGameplayTag Parameter);

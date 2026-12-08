@@ -34,6 +34,21 @@ bool UTrafficSubsystem::UsesFixedDepartureRoutes()
 	return CVarFixedDepartureRoutes.GetValueOnGameThread() != 0;
 }
 
+static TAutoConsoleVariable<int32> CVarFixedArrivalRoutes(TEXT("atc.FixedArrivalRoutes"), 1,
+	TEXT("0: the fixed arrival routes of the map (Route.*.Arr*, with their parallel lanes) are left out when play starts, as when they are gone ")
+	TEXT("from the map: every arrival lands over a route planned over the taxi network, from its runway over an exit of the network to its ")
+	TEXT("stand (atc.DynamicRoutes). Step 7, part 2. Takes effect at the next Play."));
+
+bool UTrafficSubsystem::UsesFixedArrivalRoutes()
+{
+	return CVarFixedArrivalRoutes.GetValueOnGameThread() != 0;
+}
+
+bool UTrafficSubsystem::UsesPlannedArrivals()
+{
+	return UsesDynamicRoutes() && !UsesFixedArrivalRoutes();
+}
+
 bool UTrafficSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
@@ -456,4 +471,157 @@ ATaxiRoute* UTrafficSubsystem::PlanDepartureRoute(ATaxiRoute* Push, FGameplayTag
 	Spec.FromHeading = Heading;
 	Spec.TakeoffEnd = End;
 	return Plan.IsValid() ? ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Plan, Spec) : nullptr;
+}
+
+TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, const UAircraftTypeData* Type, FGameplayTag Stand, FName End, float TouchdownFromEndM,
+	bool bEarlyExit, FString* OutWhat)
+{
+	TArray<ATaxiRoute*> Landing;
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	const AStand* Parking = FindStand(Stand);
+	const FTaxiGraphRunway* Runway = Graph ? ATCTaxiPlanner::FindRunwayEnd(*Graph, End) : nullptr;
+	auto Why = [OutWhat](const FString& What) { if (OutWhat) { *OutWhat = What; } };
+	if (!Graph || !Parking || !Runway)
+	{
+		Why(!Graph ? TEXT("this map has no taxi network") : !Parking ? TEXT("its stand is not in the map") : TEXT("its runway is not in the taxi network"));
+		return Landing;
+	}
+	const double StartSeconds = FPlatformTime::Seconds();
+
+	// To the node of its stand where the main gear parks, nose first
+	const FTransform Park = Parking->GetParkingTransform();
+	FTaxiPlanRequest Request;
+	Request.OwnStand = Stand.GetTagName();
+	Request.WingspanM = Type ? Type->WingspanM : 0.f;
+	int32 Goal = INDEX_NONE;
+	for (int32 Node = 0; Node < Graph->Nodes.Num(); ++Node)
+	{
+		if (Graph->Nodes[Node].Stand == Request.OwnStand
+			&& (Goal == INDEX_NONE || FVector::Dist2D(Graph->Nodes[Node].Location, Park.GetLocation()) < FVector::Dist2D(Graph->Nodes[Goal].Location, Park.GetLocation())))
+		{
+			Goal = Node;
+		}
+	}
+	if (Goal == INDEX_NONE)
+	{
+		Why(TEXT("its stand is not in the taxi network"));
+		return Landing;
+	}
+	Request.GoalNodes = { Goal };
+	Request.GoalHeading = FVector2D(Park.GetRotation().GetForwardVector());
+
+	// The exits it can make: at least 450 m of rollout from the touchdown to where it turns off. Exits within 60 m of each
+	// other are one choice (both sides of the runway, two curves onto one line): the one that leads nearer its stand first
+	const float Touchdown = ATCTaxiPlanner::TouchdownFromEnd(*Graph, End, TouchdownFromEndM * ATCUnits::MetersToCm);
+	TArray<FTaxiRunwayExit> Exits = ATCTaxiPlanner::RunwayExits(*Graph, End);
+	Exits.RemoveAll([Touchdown](const FTaxiRunwayExit& Exit) { return Exit.TurnOffCm < Touchdown + 45000.f; });
+	TArray<TArray<FTaxiRunwayExit>> Choices;
+	for (const FTaxiRunwayExit& Exit : Exits)
+	{
+		if (Choices.Num() == 0 || Exit.VacatedCm > Choices.Last()[0].VacatedCm + 6000.f)
+		{
+			Choices.AddDefaulted();
+		}
+		Choices.Last().Add(Exit);
+	}
+	for (TArray<FTaxiRunwayExit>& Choice : Choices)
+	{
+		auto Away = [Graph, &Park](const FTaxiRunwayExit& Exit) { return FVector::Dist2D(Graph->Nodes[Graph->ToNode(Exit.Edge, Exit.bReverse)].Location, Park.GetLocation()); };
+		Choice.Sort([&Away](const FTaxiRunwayExit& A, const FTaxiRunwayExit& B) { return Away(A) < Away(B); });
+	}
+	int32 Plans = 0;
+	double SearchSeconds = 0.0;
+	auto PlanChoice = [&](int32 Index) -> ATaxiRoute*
+	{
+		for (const FTaxiRunwayExit& Exit : Choices[Index])
+		{
+			++Plans;
+			const double SearchStart = FPlatformTime::Seconds();
+			const FTaxiPlan Plan = ATCTaxiPlanner::PlanArrival(*Graph, Request, End, Exit);
+			SearchSeconds += FPlatformTime::Seconds() - SearchStart;
+			FTaxiRouteSpec Spec;
+			Spec.Tag = RouteTag;
+			Spec.Type = Type;
+			Spec.TouchdownFromEndCm = Touchdown;
+			Spec.To = Park.GetLocation();
+			if (ATaxiRoute* Route = Plan.IsValid() ? ATCTaxiPlanner::SpawnLandingRoute(GetWorld(), *Graph, Plan, End, Spec) : nullptr)
+			{
+				return Route;
+			}
+		}
+		return nullptr;
+	};
+
+	// Its own exit: as the fixed routes were made (ATC.SetupEHAM, user 18-11-2026), the runway vacated about 57 % down it by a
+	// narrow-body, 70 % by a wide-body, within 52 (62) to 78 %; the nearest of those first, then the nearest of the others
+	const double Length = FVector::Dist2D(Runway->A, Runway->B);
+	const bool bWide = Type && Type->AerodromeCode >= EAerodromeCode::E && !bEarlyExit;
+	const double Best = (bWide ? 0.70 : 0.575) * Length;
+	const double From = (bWide ? 0.62 : 0.52) * Length;
+	const double To = Length < 250000.0 ? Length + 15000.0 : FMath::Min(0.78 * Length, Length - 30000.0);
+	TArray<int32> Order;
+	for (int32 Index = 0; Index < Choices.Num(); ++Index)
+	{
+		Order.Add(Index);
+	}
+	auto Score = [&](int32 Index)
+	{
+		const double Vacated = Choices[Index][0].VacatedCm;
+		return FMath::Abs(Vacated - Best) + (Vacated >= From && Vacated <= To ? 0.0 : 1e7);
+	};
+	Order.Sort([&Score](int32 A, int32 B) { return Score(A) < Score(B); });
+	int32 Own = INDEX_NONE;
+	for (const int32 Index : Order)
+	{
+		if (ATaxiRoute* Route = PlanChoice(Index))
+		{
+			Landing.Add(Route);
+			Own = Index;
+			break;
+		}
+	}
+	if (Own == INDEX_NONE)
+	{
+		Why(FString::Printf(TEXT("no way over the taxi network from any of the %d exits of %s to its stand"), Exits.Num(), *End.ToString()));
+		return Landing;
+	}
+	// The others: the next one down the runway, the last one, an earlier one
+	TArray<float> Vacated = { Choices[Own][0].VacatedCm };
+	int32 Later = INDEX_NONE;
+	for (int32 Index = Own + 1; Index < Choices.Num() && Later == INDEX_NONE; ++Index)
+	{
+		if (ATaxiRoute* Route = PlanChoice(Index))
+		{
+			Landing.Add(Route);
+			Vacated.Add(Choices[Index][0].VacatedCm);
+			Later = Index;
+		}
+	}
+	for (int32 Index = Choices.Num() - 1; Index > FMath::Max(Own, Later); --Index)
+	{
+		if (ATaxiRoute* Route = PlanChoice(Index))
+		{
+			Landing.Add(Route);
+			Vacated.Add(Choices[Index][0].VacatedCm);
+			break;
+		}
+	}
+	for (int32 Index = Own - 1; Index >= 0; --Index)
+	{
+		if (ATaxiRoute* Route = PlanChoice(Index))
+		{
+			Landing.Add(Route);
+			Vacated.Add(Choices[Index][0].VacatedCm);
+			break;
+		}
+	}
+	FString Others;
+	for (int32 Index = 1; Index < Vacated.Num(); ++Index)
+	{
+		Others += FString::Printf(TEXT("%s%.0f m"), Others.IsEmpty() ? TEXT("") : TEXT(", "), Vacated[Index] / 100.f);
+	}
+	Why(FString::Printf(TEXT("off %s %.0f m down it (%s, %.0f m to taxi), other exits at %s; %d plans in %.1f ms (%.1f ms searching)"), *End.ToString(), Vacated[0] / 100.f,
+		bWide ? TEXT("wide-body") : TEXT("narrow-body"), Landing[0]->GetLength() / 100.f, Others.IsEmpty() ? TEXT("none") : *Others, Plans,
+		(FPlatformTime::Seconds() - StartSeconds) * 1000.0, SearchSeconds * 1000.0));
+	return Landing;
 }

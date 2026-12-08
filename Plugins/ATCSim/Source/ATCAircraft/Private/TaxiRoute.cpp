@@ -438,7 +438,21 @@ void ATaxiRoute::BuildLights()
 		UE_LOG(LogATC, Warning, TEXT("%s: no taxi light mesh or material; run ATC.CreateTaxiLights."), *GetName());
 		return;
 	}
-	Lights->SetStaticMesh(LightMesh);
+	if (Lights->GetStaticMesh() != LightMesh)
+	{
+		// A static component takes another mesh only while it is not registered: a route spawned during play (a planned one)
+		// and a map route lit on first use got no lights at all ("Calling SetStaticMesh ... but Mobility is Static")
+		const bool bRegistered = Lights->IsRegistered();
+		if (bRegistered)
+		{
+			Lights->UnregisterComponent();
+		}
+		Lights->SetStaticMesh(LightMesh);
+		if (bRegistered)
+		{
+			Lights->RegisterComponent();
+		}
+	}
 	Lights->SetMaterial(0, LightMaterial);
 	Lights->SetNumCustomDataFloats(4);
 
@@ -632,8 +646,9 @@ void ATaxiRoute::SmoothEnds()
 void ATaxiRoute::BeginPlay()
 {
 	Super::BeginPlay();
-	// atc.FixedDepartureRoutes 0: a fixed departure route plays as if it were gone from the map
-	if (!bTemporary && !UTrafficSubsystem::UsesFixedDepartureRoutes() && RouteTag.ToString().Contains(TEXT(".Rwy")))
+	// atc.FixedDepartureRoutes 0 / atc.FixedArrivalRoutes 0: a fixed departure / arrival route plays as if it were gone from the map
+	if (!bTemporary && ((!UTrafficSubsystem::UsesFixedDepartureRoutes() && RouteTag.ToString().Contains(TEXT(".Rwy")))
+		|| (!UTrafficSubsystem::UsesFixedArrivalRoutes() && RouteTag.ToString().Contains(TEXT(".Arr")))))
 	{
 		Destroy();
 		return;

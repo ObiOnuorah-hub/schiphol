@@ -88,6 +88,10 @@ struct ATCAIRCRAFT_API FAircraftSpawnRequest
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
 	TArray<FGameplayTag> OtherExitRouteTags;
 
+	/** The same as routes planned for this landing alone (UTrafficSubsystem::PlanLandingRoutes): they go with the aircraft. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
+	TArray<TObjectPtr<ATaxiRoute>> OtherExitRoutes;
+
 	/** Instead of a route: park on this stand; RouteTag is then the taxi route after pushback. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
 	FGameplayTag StandTag;

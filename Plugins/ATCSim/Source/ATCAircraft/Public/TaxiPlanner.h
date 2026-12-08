@@ -79,6 +79,25 @@ struct ATCAIRCRAFT_API FTaxiRouteSpec
 
 	/** A departure: the runway end it takes off from (for example 24). The route ends lined up on the centre line. */
 	FName TakeoffEnd;
+
+	/** A landing (SpawnLandingRoute): where landings touch down, from the threshold (cm); 0 = the ICAO aiming point. */
+	float TouchdownFromEndCm = 0.f;
+
+	/** Where it ends (the main gear on its stand); zero: where the plan ends. */
+	FVector To = FVector::ZeroVector;
+};
+
+/** A way off a runway for a landing: an exit edge from its centre line, going the landing way. */
+struct ATCAIRCRAFT_API FTaxiRunwayExit
+{
+	int32 Edge = INDEX_NONE;
+	bool bReverse = false;
+
+	/** From the threshold to where the aircraft turns off the centre line (cm). */
+	float TurnOffCm = 0.f;
+
+	/** From the threshold to where it is 90 m from the centre line, clear of the runway (cm). */
+	float VacatedCm = 0.f;
 };
 
 namespace ATCTaxiPlanner
@@ -111,6 +130,30 @@ namespace ATCTaxiPlanner
 	 * OutWhy: why, or what it is made of.
 	 */
 	ATCAIRCRAFT_API ATaxiRoute* SpawnArrivalRoute(UWorld* World, const UTaxiGraphData& Graph, const ATaxiRoute* Fixed, const UAircraftTypeData* Type, FString* OutWhy = nullptr);
+
+	/** Where landings on runway end End touch down, from its threshold (cm): TouchdownFromEndCm, else the ICAO aiming point (400 m, 300 m under 2.4 km). */
+	ATCAIRCRAFT_API float TouchdownFromEnd(const UTaxiGraphData& Graph, FName End, float TouchdownFromEndCm = 0.f);
+
+	/**
+	 * The exits of runway end End for a landing (step 7 part 2): exit edges that leave its centre line the landing way, in
+	 * the order the runway is vacated. An exit edge is a curve of the network from the centre line to the painted exit line
+	 * (where the paint stops at the runway edge), or a hop onto a painted lead-off line that starts on the centre line.
+	 */
+	ATCAIRCRAFT_API TArray<FTaxiRunwayExit> RunwayExits(const UTaxiGraphData& Graph, FName End);
+
+	/**
+	 * A landing on End that leaves it by Exit and taxis to Request's goal (its stand; Request also gives the own stand and
+	 * wingspan). Never back onto its runway, also not across it. Not valid when there is no such way.
+	 */
+	ATCAIRCRAFT_API FTaxiPlan PlanArrival(const UTaxiGraphData& Graph, FTaxiPlanRequest Request, FName End, const FTaxiRunwayExit& Exit);
+
+	/**
+	 * A plan of PlanArrival as a landing route (transient, Spec.Tag): it starts on the centre line 350 m before the turn
+	 * off (where the landing hands over to taxiing, at least 400 m past the touchdown), turns off along an arc of up to 500 m
+	 * radius onto the painted exit line (as a rapid exit is driven; the network's own curve there is tight), then the way
+	 * smoothed like a departure, onto Spec.To. 10 kt on the apron, a stop before every runway it crosses.
+	 */
+	ATCAIRCRAFT_API ATaxiRoute* SpawnLandingRoute(UWorld* World, const UTaxiGraphData& Graph, const FTaxiPlan& Plan, FName End, const FTaxiRouteSpec& Spec);
 
 	/**
 	 * The cheapest route (A*) over the network. A route goes on from an edge to the next only where their directions meet

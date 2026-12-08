@@ -268,6 +268,8 @@ private:
 	void PlanTaxiIn();
 	/** The planned way in it did not take (a go-around, another exit, gone). */
 	void DropPlannedTaxiIn();
+	/** Its other exits that were planned for it alone (atc.FixedArrivalRoutes 0) and that it does not take: gone, except Keep and the one its taxi controller drives. */
+	void DropOtherExits(const ATaxiRoute* Keep);
 	void StartGoAround();
 
 	bool bTakingOff = false;

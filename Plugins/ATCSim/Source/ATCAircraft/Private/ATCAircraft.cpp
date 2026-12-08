@@ -335,6 +335,7 @@ void AATCAircraft::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	LeaveTaxiNetwork();
 	DropPlannedTaxiIn();
+	DropOtherExits(nullptr);
 	// Removed while still parked (a scenario clears the airport): the map's own model stands there again
 	for (const TWeakObjectPtr<AActor>& Model : StoodInFor)
 	{
@@ -1052,6 +1053,12 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 			}
 		}
 		DropPlannedTaxiIn();
+		// A landing route planned for it alone is its taxi controller's from now on; the other exits it did not take go
+		if (Lane->bTemporary)
+		{
+			TaxiController->SetTemporaryRoute(Lane);
+		}
+		DropOtherExits(Lane);
 		// No jump: it keeps its place and heading and joins the line of the exit as it rolls
 		Movement->SetPath(Route->Spline, ETravelDirection::Forward, true, LandingStartCm, false);
 		// Off the runway first: until it is on its stand it goes before ground traffic, or it blocks its runway's exits
@@ -1243,7 +1250,8 @@ bool AATCAircraft::ReserveTaxiIn(ATaxiRoute* Lane, bool bCheckOnly)
 void AATCAircraft::PlanTaxiIn()
 {
 	ATaxiRoute* Lane = ExitLane.Get();
-	if (!UTrafficSubsystem::UsesDynamicRoutes() || !Lane || PlannedTaxiInFor.Get() == Lane)
+	// A landing route planned over the network (atc.FixedArrivalRoutes 0) has its way in already
+	if (!UTrafficSubsystem::UsesDynamicRoutes() || !Lane || Lane->bTemporary || PlannedTaxiInFor.Get() == Lane)
 	{
 		return;
 	}
@@ -1259,6 +1267,19 @@ void AATCAircraft::PlanTaxiIn()
 	PlannedTaxiIn = ATCTaxiPlanner::SpawnArrivalRoute(GetWorld(), *Graph, Lane, AircraftType, &What);
 	UE_LOG(LogATC, Display, TEXT("%s: way in from the exit of %s %s in %.1f ms: %s"), *Identity->Callsign.ToString(), *Lane->RouteTag.ToString(),
 		PlannedTaxiIn.IsValid() ? TEXT("planned over the network") : TEXT("stays the fixed route"), (FPlatformTime::Seconds() - StartSeconds) * 1000.0, *What);
+}
+
+void AATCAircraft::DropOtherExits(const ATaxiRoute* Keep)
+{
+	for (const TWeakObjectPtr<ATaxiRoute>& Weak : OtherExits)
+	{
+		ATaxiRoute* Other = Weak.Get();
+		if (Other && Other->bTemporary && Other != Keep && (!TaxiController || Other != TaxiController->GetTemporaryRoute()))
+		{
+			Other->Destroy();
+		}
+	}
+	OtherExits.Reset();
 }
 
 void AATCAircraft::DropPlannedTaxiIn()

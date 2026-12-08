@@ -123,12 +123,14 @@ namespace ATCTaxiShape
 					int32 NewLow = Num, NewHigh = -1;
 					for (int32 I = Low; I <= High; ++I)
 					{
-						if (Radius(I) >= MinRadiusCm)
+						// The two end points stay where they are; a bend in the kept stretch is left as it is (no passes spent on it)
+						const int32 FirstJ = FMath::Max(2, I - K);
+						const int32 LastJ = FMath::Min(LastFree, I + K);
+						if (FirstJ > LastJ || Radius(I) >= MinRadiusCm)
 						{
 							continue;
 						}
-						// The two end points stay where they are
-						for (int32 J = FMath::Max(2, I - K); J <= FMath::Min(LastFree, I + K); ++J)
+						for (int32 J = FirstJ; J <= LastJ; ++J)
 						{
 							P[J] = FMath::Lerp(P[J], (P[J - 1] + P[J + 1]) * 0.5, 0.5);
 						}

@@ -496,23 +496,29 @@ namespace ATCTaxiPlanner
 			OutAlong = FVector2D::DotProduct(Offset, Direction);
 			return FMath::Abs(FVector2D::CrossProduct(Offset, Direction));
 		};
+		// The route a metre at a time, once for all runways
+		TArray<TPair<float, FVector>> Samples;
+		for (float Distance = FromCm; Distance <= ToCm; Distance += 100.f)
+		{
+			Samples.Add({ Distance, At(Distance) });
+		}
 		for (const FTaxiGraphRunway& Each : Graph.Runways)
 		{
 			const double RunwayLength = FVector::Dist2D(Each.A, Each.B);
-			auto Inside = [&](float Distance)
+			auto Inside = [&](const FVector& Point)
 			{
 				double Along;
-				const double Side = Locate(Each, At(Distance), Along);
+				const double Side = Locate(Each, Point, Along);
 				return Along > 0.0 && Along < RunwayLength && Side < Each.HalfWidthCm + 1000.0;
 			};
 			// Already on a runway where it starts (an arrival on the one it landed on): that is no entry
-			bool bWasInside = FromCm > 0.f && Inside(FromCm);
-			for (float Distance = FromCm; Distance <= ToCm; Distance += 100.f)
+			bool bWasInside = FromCm > 0.f && Inside(At(FromCm));
+			for (const TPair<float, FVector>& Sample : Samples)
 			{
-				const bool bInside = Inside(Distance);
+				const bool bInside = Inside(Sample.Value);
 				if (bInside && !bWasInside)
 				{
-					Entries.Add({ Distance, &Each });
+					Entries.Add({ Sample.Key, &Each });
 				}
 				bWasInside = bInside;
 			}
@@ -924,6 +930,339 @@ namespace ATCTaxiPlanner
 		{
 			*OutWhy = FString::Printf(TEXT("%.0f m of the fixed route to the runway exit, %.0f m planned (fixed %.0f m), %.0f m of the fixed route onto the stand"),
 				HeadEnd / 100.f, (TailNew - HeadEnd) / 100.f, (TailOld - HeadEnd) / 100.f, (Spline->GetSplineLength() - TailNew) / 100.f);
+		}
+		return Route;
+	}
+
+	namespace
+	{
+		/** A runway end seen from its threshold: the landing way along it. */
+		struct FRunwayFrame
+		{
+			const FTaxiGraphRunway* Runway = nullptr;
+			FVector Threshold = FVector::ZeroVector;
+			FVector Far = FVector::ZeroVector;
+			FVector2D Way = FVector2D::ZeroVector;
+			double Length = 0.0;
+
+			FRunwayFrame(const UTaxiGraphData& Graph, FName End)
+			{
+				Runway = FindRunwayEnd(Graph, End, &Way);
+				if (Runway)
+				{
+					Threshold = Runway->EndA == End ? Runway->A : Runway->B;
+					Far = Runway->EndA == End ? Runway->B : Runway->A;
+					Length = FVector::Dist2D(Threshold, Far);
+				}
+			}
+			double Along(const FVector2D& Point) const { return FVector2D::DotProduct(Point - FVector2D(Threshold), Way); }
+			double Side(const FVector2D& Point) const { return FVector2D::CrossProduct(Way, Point - FVector2D(Threshold)); }
+			/** On the centre line (also its height), Along from the threshold. */
+			FVector At(double Along) const { return Length > 0.0 ? FMath::Lerp(Threshold, Far, Along / Length) : Threshold; }
+		};
+
+		/**
+		 * How an exit edge is driven off the centre line. A curve of the network (Connector) meets the painted exit line where
+		 * the paint stops at the runway edge, tight (some 50 m radius, also for a rapid exit at 30 degrees): instead an arc of
+		 * up to 500 m radius from the centre line onto that line, tangent to both, as the fixed routes and real rapid exits do.
+		 */
+		struct FTurnOff
+		{
+			bool bArc = false;
+			/** Where it leaves the centre line, and (with an arc) where the arc ends on the exit line. */
+			FVector2D Start = FVector2D::ZeroVector;
+			FVector2D End = FVector2D::ZeroVector;
+			FVector2D Center = FVector2D::ZeroVector;
+			FVector2D Out = FVector2D::ZeroVector;
+			double Radius = 0.0;
+			double TurnRad = 0.0;
+			double Sign = 1.0;
+			/** From the threshold to Start, and to where it is 90 m from the centre line (cm). */
+			double TurnOffCm = 0.0;
+			double VacatedCm = 0.0;
+
+			/** On the arc, Angle (rad) from its start. */
+			FVector2D ArcPoint(double Angle) const
+			{
+				const FVector2D From = Start - Center;
+				const double C = FMath::Cos(Sign * Angle), S = FMath::Sin(Sign * Angle);
+				return Center + FVector2D(From.X * C - From.Y * S, From.X * S + From.Y * C);
+			}
+		};
+
+		FTurnOff MakeTurnOff(const UTaxiGraphData& Graph, const FRunwayFrame& Frame, int32 Edge, bool bReverse)
+		{
+			FTurnOff Turn;
+			const FVector2D From(Graph.Nodes[Graph.FromNode(Edge, bReverse)].Location);
+			Turn.Start = FVector2D(Frame.Threshold) + Frame.Way * Frame.Along(From);
+			Turn.TurnOffCm = Frame.Along(From);
+			const FVector2D Paint(Graph.Nodes[Graph.ToNode(Edge, bReverse)].Location);
+			const FVector2D Out = Graph.EndTangent(Edge, bReverse).GetSafeNormal();
+			const double Cos = FMath::Clamp(FVector2D::DotProduct(Out, Frame.Way), -1.0, 1.0);
+			const double Cross = FVector2D::CrossProduct(Frame.Way, Out);
+			if (Graph.Edges[Edge].Shape == ETaxiEdgeShape::Connector && !Out.IsZero() && Cos > 0.0 && FMath::Abs(Cross) > 0.05)
+			{
+				// Where the exit line, taken back, meets the centre line; the arc as long as fits (at most 500 m radius)
+				const double Back = -Frame.Side(Paint) / (FVector2D::CrossProduct(Frame.Way, Out));
+				const FVector2D Corner = Paint + Out * Back;
+				const double Room = FVector2D::Distance(Corner, Paint);
+				Turn.TurnRad = FMath::Acos(Cos);
+				const double Half = FMath::Tan(0.5 * Turn.TurnRad);
+				const double Tangent = FMath::Min(Room, 50000.0 * Half);
+				if (Back < 0.0 && Tangent > 1000.0)
+				{
+					Turn.bArc = true;
+					Turn.Out = Out;
+					Turn.Sign = Cross > 0.0 ? 1.0 : -1.0;
+					Turn.Radius = Tangent / Half;
+					Turn.Start = Corner - Frame.Way * Tangent;
+					Turn.End = Corner + Out * Tangent;
+					Turn.Center = Turn.Start + Turn.Sign * FVector2D(-Frame.Way.Y, Frame.Way.X) * Turn.Radius;
+					Turn.TurnOffCm = Frame.Along(Turn.Start);
+				}
+			}
+			// 90 m from the centre line: on the arc, on the exit line after it, else further along the network (the
+			// straightest way on that does not go back onto the runway)
+			if (Turn.bArc)
+			{
+				const double ArcSide = Turn.Radius * (1.0 - FMath::Cos(Turn.TurnRad));
+				Turn.VacatedCm = ArcSide >= 9000.0
+					? Turn.TurnOffCm + Turn.Radius * FMath::Sin(FMath::Acos(1.0 - 9000.0 / Turn.Radius))
+					: Frame.Along(Turn.End) + (9000.0 - ArcSide) / FMath::Max(FMath::Sin(Turn.TurnRad), 0.05) * FMath::Cos(Turn.TurnRad);
+				return Turn;
+			}
+			Turn.VacatedCm = -1.0;
+			int32 At = Edge;
+			bool bAtReverse = bReverse;
+			for (int32 Steps = 0; Steps < 12 && Turn.VacatedCm < 0.0; ++Steps)
+			{
+				const TArray<FVector>& Points = Graph.Edges[At].Points;
+				for (int32 Index = 0; Index < Points.Num() && Turn.VacatedCm < 0.0; ++Index)
+				{
+					const FVector2D Point(Points[bAtReverse ? Points.Num() - 1 - Index : Index]);
+					if (FMath::Abs(Frame.Side(Point)) >= 9000.0)
+					{
+						Turn.VacatedCm = Frame.Along(Point);
+					}
+				}
+				const int32 Node = Graph.ToNode(At, bAtReverse);
+				const FVector2D Arrive = Graph.EndTangent(At, bAtReverse);
+				int32 Next = INDEX_NONE;
+				bool bNextReverse = false;
+				double Best = MinTurnCos;
+				for (const int32 Each : Graph.Nodes[Node].Edges)
+				{
+					for (const bool bEachReverse : { false, true })
+					{
+						const double Straight = FVector2D::DotProduct(Arrive, Graph.StartTangent(Each, bEachReverse));
+						if (Each != At && Graph.FromNode(Each, bEachReverse) == Node && Graph.Edges[Each].Kind != ETaxiEdgeKind::Runway && Straight >= Best)
+						{
+							Best = Straight;
+							Next = Each;
+							bNextReverse = bEachReverse;
+						}
+					}
+				}
+				if (Next == INDEX_NONE)
+				{
+					break;
+				}
+				At = Next;
+				bAtReverse = bNextReverse;
+			}
+			Turn.VacatedCm = Turn.VacatedCm < 0.0 ? Turn.TurnOffCm + 100000.0 : Turn.VacatedCm;
+			return Turn;
+		}
+	}
+
+	float TouchdownFromEnd(const UTaxiGraphData& Graph, FName End, float TouchdownFromEndCm)
+	{
+		if (TouchdownFromEndCm > 0.f)
+		{
+			return TouchdownFromEndCm;
+		}
+		const FRunwayFrame Frame(Graph, End);
+		return Frame.Length >= 240000.0 ? 40000.f : 30000.f;
+	}
+
+	TArray<FTaxiRunwayExit> RunwayExits(const UTaxiGraphData& Graph, FName End)
+	{
+		TArray<FTaxiRunwayExit> Exits;
+		const FRunwayFrame Frame(Graph, End);
+		if (!Frame.Runway)
+		{
+			return Exits;
+		}
+		for (int32 Edge = 0; Edge < Graph.Edges.Num(); ++Edge)
+		{
+			if (Graph.Edges[Edge].Kind != ETaxiEdgeKind::Exit || Graph.Edges[Edge].Runway != Frame.Runway->Ref)
+			{
+				continue;
+			}
+			for (const bool bReverse : { false, true })
+			{
+				// From a node of its centre line, leaving it the landing way (not a line made for landings the other way)
+				const FTaxiGraphNode& From = Graph.Nodes[Graph.FromNode(Edge, bReverse)];
+				const FVector2D To(Graph.Nodes[Graph.ToNode(Edge, bReverse)].Location);
+				if (!From.bOnRunway || From.Runway != Frame.Runway->Ref || FVector2D::DotProduct(Graph.StartTangent(Edge, bReverse), Frame.Way) < 0.5
+					|| Frame.Along(To) < Frame.Along(FVector2D(From.Location)) - 500.0)
+				{
+					continue;
+				}
+				const FTurnOff Turn = MakeTurnOff(Graph, Frame, Edge, bReverse);
+				Exits.Add({ Edge, bReverse, float(Turn.TurnOffCm), float(Turn.VacatedCm) });
+			}
+		}
+		Exits.Sort([](const FTaxiRunwayExit& A, const FTaxiRunwayExit& B) { return A.VacatedCm < B.VacatedCm; });
+		return Exits;
+	}
+
+	FTaxiPlan PlanArrival(const UTaxiGraphData& Graph, FTaxiPlanRequest Request, FName End, const FTaxiRunwayExit& Exit)
+	{
+		const FRunwayFrame Frame(Graph, End);
+		if (!Frame.Runway || !Graph.Edges.IsValidIndex(Exit.Edge) || Request.GoalNodes.IsEmpty())
+		{
+			return FTaxiPlan();
+		}
+		// Its runway: its exits may be used; crossing it (behind the next landing) costs as much as for a departure
+		Request.Runway = Frame.Runway->Ref;
+		Request.LandingRunway = Frame.Runway->Ref;
+		Request.Start.Edge = Exit.Edge;
+		Request.Start.bReverse = Exit.bReverse;
+		Request.Start.DistanceCm = 0.f;
+		const FTaxiPlan Plan = FindRoute(Graph, Request);
+		// Off the runway once, for good
+		bool bOff = false;
+		for (int32 Index = 0; Index < Plan.Edges.Num(); ++Index)
+		{
+			const int32 Edge = Plan.Edges[Index];
+			const bool bOn = Graph.Edges[Edge].Kind == ETaxiEdgeKind::Runway || Graph.RunwayUnder(Edge) == Frame.Runway->Ref;
+			if ((bOff && bOn) || (Index > 0 && Graph.Edges[Edge].Kind == ETaxiEdgeKind::Runway))
+			{
+				return FTaxiPlan();
+			}
+			bOff |= !bOn;
+		}
+		return Plan;
+	}
+
+	ATaxiRoute* SpawnLandingRoute(UWorld* World, const UTaxiGraphData& Graph, const FTaxiPlan& Plan, FName End, const FTaxiRouteSpec& Spec)
+	{
+		const FRunwayFrame Frame(Graph, End);
+		if (!World || !Frame.Runway || !Plan.IsValid())
+		{
+			return nullptr;
+		}
+		const FTurnOff Turn = MakeTurnOff(Graph, Frame, Plan.Edges[0], Plan.Reverse[0]);
+		const float Touchdown = TouchdownFromEnd(Graph, End, Spec.TouchdownFromEndCm);
+
+		// The head, exactly so: the centre line from where taxiing takes over (350 m before the turn off, at least 400 m past
+		// the touchdown), the arc onto the exit line
+		const double StartCm = FMath::Min(FMath::Max(Turn.TurnOffCm - 35000.0, Touchdown + 40000.0), Turn.TurnOffCm - 5000.0);
+		const FVector TurnOffAt = Frame.At(Turn.TurnOffCm);
+		TArray<FVector> Head = { Frame.At(StartCm) };
+		for (double Along = StartCm + 5000.0; Along < Turn.TurnOffCm - 100.0; Along += 5000.0)
+		{
+			Head.Add(Frame.At(Along));
+		}
+		Head.Add(TurnOffAt);
+		TArray<FVector> Rest;
+		FTaxiPlan After = Plan;
+		if (Turn.bArc)
+		{
+			const int32 Steps = FMath::Max(FMath::CeilToInt(Turn.Radius * Turn.TurnRad / 300.0), 2);
+			const FVector Paint = Graph.Nodes[Graph.ToNode(Plan.Edges[0], Plan.Reverse[0])].Location;
+			for (int32 Step = 1; Step <= Steps; ++Step)
+			{
+				const double Share = double(Step) / Steps;
+				Head.Add(FVector(Turn.ArcPoint(Turn.TurnRad * Share), FMath::Lerp(TurnOffAt.Z, Paint.Z, Share)));
+			}
+			// The painted exit line on from where the arc ends (the network's own curve is left out)
+			Rest.Add(Paint);
+			After.Edges.RemoveAt(0);
+			After.Reverse.RemoveAt(0);
+			After.StartCm = 0.f;
+		}
+		for (const FVector& Point : After.Points(Graph))
+		{
+			if (Rest.Num() == 0 || FVector::Dist2D(Point, Rest.Last()) > 100.f)
+			{
+				Rest.Add(Point);
+			}
+		}
+		if (!Spec.To.IsZero() && (Rest.Num() == 0 || FVector::Dist2D(Spec.To, Rest.Last()) > 100.f))
+		{
+			Rest.Add(Spec.To);
+		}
+		// Not back past the end of the head (the arc can end beyond where the painted line starts)
+		const FVector2D HeadEnd(Head.Last());
+		const FVector2D HeadWay = FVector2D(Head.Last() - Head[Head.Num() - 2]).GetSafeNormal();
+		while (Rest.Num() > 1 && FVector2D::DotProduct(FVector2D(Rest[0]) - HeadEnd, HeadWay) < 1000.0)
+		{
+			Rest.RemoveAt(0);
+		}
+		if (Rest.Num() < 1)
+		{
+			return nullptr;
+		}
+
+		// The rest smoothed like a departure; the head is kept as it is (SmoothBends keeps the end of a line: back to front),
+		// all but its last 20 m: where it meets the painted line there is often a small kink, and with both sides of it
+		// fixed that never gets smooth (it took 400,000 passes and 35 ms, a few metres free take a few dozen)
+		double HeadLength = 0.0;
+		for (int32 Index = 1; Index < Head.Num(); ++Index)
+		{
+			HeadLength += FVector::Dist(Head[Index - 1], Head[Index]);
+		}
+		TArray<FVector> Line = Head;
+		Line.Append(ATCTaxiShape::RoundCorners(ATCTaxiShape::Simplify(Rest, 80.f), 3500.f));
+		Algo::Reverse(Line);
+		bool bSmooth = false;
+		TArray<FVector> Shape = ATCTaxiShape::SmoothBends(Line, 2100.f, &bSmooth, float(FMath::Max(HeadLength - 2000.0, 0.0)));
+		Algo::Reverse(Shape);
+		if (Shape.Num() < 2)
+		{
+			return nullptr;
+		}
+
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		Params.bDeferConstruction = true;
+		ATaxiRoute* Route = World->SpawnActor<ATaxiRoute>(ATaxiRoute::StaticClass(), FTransform::Identity, Params);
+		if (!Route)
+		{
+			return nullptr;
+		}
+		Route->RouteTag = Spec.Tag;
+		Route->bTemporary = true;
+		Route->bShowCenterline = false;   // the map has its own paint
+		Route->bDrawDebug = false;
+		Route->RunwayBeforeStartCm = float(StartCm);
+		Route->TouchdownFromEndCm = Touchdown;
+		ATCTaxiShape::SetSplinePoints(Route->Spline, Shape);
+		USplineComponent* Spline = Route->Spline;
+		const float Length = Spline->GetSplineLength();
+
+		// 10 kt on the apron: from where its last stretch of apron and lead-in lines starts
+		int32 Apron = Plan.Edges.Num();
+		while (Apron > 0 && (Graph.Edges[Plan.Edges[Apron - 1]].Kind == ETaxiEdgeKind::Apron || Graph.Edges[Plan.Edges[Apron - 1]].Kind == ETaxiEdgeKind::LeadIn))
+		{
+			--Apron;
+		}
+		if (Apron < Plan.Edges.Num())
+		{
+			FSpeedZone ApronZone;
+			ApronZone.StartDistance = UAircraftMovementComponent::GetDistanceClosestTo(Spline, Graph.Nodes[Graph.FromNode(Plan.Edges[Apron], Plan.Reverse[Apron])].Location);
+			ApronZone.EndDistance = Length;
+			ApronZone.MaxSpeedKt = 10.f;
+			Route->SpeedZones = { ApronZone };
+		}
+		// A stop with clearance before every other runway it crosses (from just past its start: its own is no entry)
+		AddRunwayStops(Route, Graph, Plan.Nodes(Graph), Spec.Type, NAME_None, 100.f, Length);
+		Route->FinishSpawning(FTransform::Identity);
+		if (!bSmooth)
+		{
+			UE_LOG(LogATC, Warning, TEXT("Planned landing route %s: a bend stays tighter than 21 m"), *Spec.Tag.ToString());
 		}
 		return Route;
 	}

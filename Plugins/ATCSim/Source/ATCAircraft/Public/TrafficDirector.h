@@ -273,6 +273,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
 	bool bVisibleLandings = true;
 
+	/**
+	 * Where landings touch down, from the threshold, by runway end (m): on the aiming point markings of the map (measured by
+	 * ATC.CheckRoutes in the paint). For landings over planned routes (atc.FixedArrivalRoutes 0); a runway end that is not
+	 * in here: the ICAO aiming point (400 m, 300 m on a runway under 2.4 km).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
+	TMap<FString, float> TouchdownFromEndM;
+
 	/** A landing keeps its runway closed for crossings this long: final approach and rollout. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "s"))
 	float LandingRunwaySeconds = 120.f;
