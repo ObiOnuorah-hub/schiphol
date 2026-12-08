@@ -355,7 +355,7 @@ namespace ATCCommands
 			UE_LOG(LogATC, Warning, TEXT("ATC.CheckPlanned landings: no traffic, traffic director or taxi network here"));
 			return;
 		}
-		TArray<FString> Ends = { TEXT("27"), TEXT("06"), TEXT("18C") };
+		TArray<FString> Ends = { TEXT("27"), TEXT("06"), TEXT("18C"), TEXT("18R"), TEXT("18L") };
 		if (Args.Num() > 1 && Args[1] != TEXT("all") && Args[1] != TEXT("show"))
 		{
 			Ends = { Args[1] };
@@ -453,11 +453,73 @@ namespace ATCCommands
 	 * tightest bend in its first 150 m). Arrivals: every arrival lane's planned way in (the tightest bend within 25 m of
 	 * where it leaves the fixed route and where it joins it again). The routes are made and removed again.
 	 */
+	/**
+	 * ATC.CheckPlanned takeoffs [<runway> | all]: every gate's departure planned over the network from its pushback to that
+	 * runway (all: 24, 36L and 36C), for its own size of aircraft: length, runways it crosses, the time it took.
+	 */
+	void CheckTakeoffs(const TArray<FString>& Args, UWorld* World)
+	{
+		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		ATrafficDirector* Director = nullptr;
+		for (TActorIterator<ATrafficDirector> It(World); It && !Director; ++It)
+		{
+			Director = *It;
+		}
+		if (!Traffic || !Director || !UTaxiGraphData::ForWorld(World))
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.CheckPlanned takeoffs: no traffic, traffic director or taxi network here"));
+			return;
+		}
+		const TArray<FString> Runways = Args.Num() > 1 && Args[1] != TEXT("all") ? TArray<FString>{ Args[1] } : TArray<FString>{ TEXT("24"), TEXT("36L"), TEXT("36C") };
+		UAircraftTypeData* Narrow = NewObject<UAircraftTypeData>(GetTransientPackage());
+		UAircraftTypeData* Wide = NewObject<UAircraftTypeData>(GetTransientPackage());
+		Wide->AerodromeCode = EAerodromeCode::E;
+		Wide->WingspanM = 64.8f;
+		Wide->LengthM = 73.9f;
+		int32 Planned = 0, Failed = 0;
+		double TotalMs = 0.0, MaxMs = 0.0;
+		for (const FString& Runway : Runways)
+		{
+			for (const FTrafficGate& Gate : Director->Gates)
+			{
+				const FString GateName = Gate.Stand.ToString().RightChop(11);
+				const FGameplayTag RouteTag = ATrafficDirector::ForRunway(Gate.DepartureRoute, Runway);
+				const double StartSeconds = FPlatformTime::Seconds();
+				ATaxiRoute* Route = RouteTag.IsValid() ? Traffic->PlanDepartureRouteFromGate(RouteTag, Gate.bWideBody ? Wide : Narrow) : nullptr;
+				const double Ms = (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
+				TotalMs += Ms;
+				MaxMs = FMath::Max(MaxMs, Ms);
+				if (!Route)
+				{
+					++Failed;
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned TAKEOFF %s %s: no route%s"), *Runway, *GateName, RouteTag.IsValid() ? TEXT("") : TEXT(" (no route tag: ATCSimTags.ini)"));
+					continue;
+				}
+				++Planned;
+				FString Crosses;
+				for (const FTaxiStop& Stop : Route->GetAllStops())
+				{
+					Crosses += Stop.Name.ToString().StartsWith(TEXT("Runway crossing ")) ? Stop.Name.ToString().RightChop(16) + TEXT(" ") : FString();
+				}
+				UE_LOG(LogATC, Display, TEXT("CheckPlanned TAKEOFF %s %s: %.0f m, crosses %s, %.1f ms"), *Runway, *GateName, Route->GetLength() / 100.f,
+					Crosses.IsEmpty() ? TEXT("none") : *Crosses.TrimEnd(), Ms);
+				Route->Destroy();
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.CheckPlanned takeoffs: %d planned, %d without a route; %.1f ms on average, %.1f ms at most"),
+			Planned, Failed, Planned + Failed > 0 ? TotalMs / (Planned + Failed) : 0.0, MaxMs);
+	}
+
 	void CheckPlanned(const TArray<FString>& Args, UWorld* World)
 	{
 		if (Args.Num() > 0 && Args[0] == TEXT("landings"))
 		{
 			CheckLandings(Args, World);
+			return;
+		}
+		if (Args.Num() > 0 && Args[0] == TEXT("takeoffs"))
+		{
+			CheckTakeoffs(Args, World);
 			return;
 		}
 		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
@@ -1152,6 +1214,33 @@ namespace ATCCommands
 		}
 	}
 
+	/** ATC.Routes: how many routes there are, fixed and planned, and planned routes that nobody uses any more (left over). */
+	void Routes(const TArray<FString>& Args, UWorld* World)
+	{
+		const UAircraftSpawnSubsystem* Spawner = World ? World->GetSubsystem<UAircraftSpawnSubsystem>() : nullptr;
+		int32 Fixed = 0, Planned = 0, LeftOver = 0;
+		for (TActorIterator<ATaxiRoute> It(World); It; ++It)
+		{
+			if (!It->bTemporary)
+			{
+				++Fixed;
+				continue;
+			}
+			++Planned;
+			bool bUsed = Spawner && Spawner->UsesRoute(*It);
+			for (TActorIterator<AATCAircraft> Aircraft(World); Aircraft && !bUsed; ++Aircraft)
+			{
+				bUsed = Aircraft->UsesRoute(*It);
+			}
+			if (!bUsed)
+			{
+				++LeftOver;
+				UE_LOG(LogATC, Display, TEXT("ATC.Routes: left over %s (%s)"), *It->RouteTag.ToString(), *It->GetName());
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.Routes: %d routes: %d fixed, %d planned (%d in use, %d left over)"), Fixed + Planned, Fixed, Planned, Planned - LeftOver, LeftOver);
+	}
+
 	/** ATC.Lights [0|1]: taxiway lights of every route off or on; without an argument the state of each route in the log. */
 	void Lights(const TArray<FString>& Args, UWorld* World)
 	{
@@ -1456,6 +1545,8 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Despawn));
 	FAutoConsoleCommandWithWorldAndArgs LightsCommand(TEXT("ATC.Lights"), TEXT("ATC.Lights [0|1]: taxiway lights off or on; without argument their state in the log"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Lights));
+	FAutoConsoleCommandWithWorldAndArgs RoutesCommand(TEXT("ATC.Routes"), TEXT("ATC.Routes: how many routes, fixed and planned, and planned routes nobody uses any more"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Routes));
 	FAutoConsoleCommandWithWorldAndArgs AfterCommand(TEXT("ATC.After"), TEXT("ATC.After <seconds> <command>: run a console command later"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&After));
 	FAutoConsoleCommandWithWorldAndArgs StatusCommand(TEXT("ATC.Status"), TEXT("Log clock, sun, weather and all aircraft"),

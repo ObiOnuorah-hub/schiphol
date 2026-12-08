@@ -566,3 +566,15 @@ TArray<FName> UAircraftSpawnSubsystem::GetQueuedCallsigns() const
 	}
 	return Result;
 }
+
+bool UAircraftSpawnSubsystem::UsesRoute(const ATaxiRoute* Route) const
+{
+	for (const FAircraftSpawnRequest& Request : Queue)
+	{
+		if (Request.Route == Route || Request.OtherExitRoutes.Contains(Route))
+		{
+			return true;
+		}
+	}
+	return false;
+}

@@ -586,25 +586,56 @@ bool FATCLandingTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCRunwayCombinationTest, "ATCSim.Aircraft.RunwayCombination", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FATCRunwayCombinationTest::RunTest(const FString& Parameters)
 {
-	// Schiphol's combinations of the director: West (27; 24, 36L), North (06; 36L), South (18C; 24)
+	// Schiphol's combinations of the director (user 08-12-2026): 27/24, 18R/24, Mixed (18R; 24, 36C), 18R/36C, 06/36L, 18L/24.
+	// They rotate every few minutes; with atc.RunwayRotationMinutes 0 the wind chooses
 	const ATrafficDirector* Defaults = GetDefault<ATrafficDirector>();
 	const TArray<FRunwayCombination>& All = Defaults->RunwayCombinations;
-	const TArray<bool> Available = { true, true, true };
+	const TArray<bool> Available = { true, true, true, true, true, true };
+	TestEqual(TEXT("six combinations"), All.Num(), 6);
+	// In the rotation the landings change at once: no departures of the one before go the other way on the new landing runway
+	for (int32 Index = 0; Index < All.Num(); ++Index)
+	{
+		const FRunwayCombination& Before = All[Index];
+		const FRunwayCombination& Next = All[(Index + 1) % All.Num()];
+		for (const FString& Gate : { FString(TEXT("24")), FString(TEXT("36L")) })
+		{
+			const FString* Swap = Before.Departures.Find(Gate);
+			TestFalse(FString::Printf(TEXT("%s -> %s: no departures from %s left against the landings on %s"), *Before.Name, *Next.Name,
+				Swap ? **Swap : *Gate, *Next.Arrival), ATrafficDirector::IsSameRunwayOtherWay(Swap ? *Swap : Gate, Next.Arrival));
+		}
+	}
+	for (const FRunwayCombination& Combination : All)
+	{
+		for (const TPair<FString, FString>& Pair : Combination.Departures)
+		{
+			TestFalse(FString::Printf(TEXT("%s: no departures from %s against the landings on %s"), *Combination.Name, *Pair.Value, *Combination.Arrival),
+				ATrafficDirector::IsSameRunwayOtherWay(Pair.Value, Combination.Arrival));
+		}
+		for (const FString& Own : { FString(TEXT("24")), FString(TEXT("36L")) })
+		{
+			TestFalse(FString::Printf(TEXT("%s: a gate of %s does not depart against the landings"), *Combination.Name, *Own),
+				!Combination.Departures.Contains(Own) && ATrafficDirector::IsSameRunwayOtherWay(Own, Combination.Arrival));
+		}
+	}
 	const TArray<FString> Own = { TEXT("24"), TEXT("36L") };
 	auto Choose = [&](int32 Current, float Kt, float From, const TArray<bool>& There)
 	{
 		const int32 Index = ATrafficDirector::ChooseRunwayCombination(All, There, Current, Kt, From, Defaults->MaxTailwindKt, Defaults->MaxCrosswindKt, Own);
 		return All.IsValidIndex(Index) ? All[Index].Name : FString(TEXT("none"));
 	};
-	TestEqual(TEXT("calm: the preferred one, West"), Choose(INDEX_NONE, 0.f, 240.f, Available), FString(TEXT("West")));
-	TestEqual(TEXT("west wind 15 kt: West"), Choose(INDEX_NONE, 15.f, 260.f, Available), FString(TEXT("West")));
-	TestEqual(TEXT("north-east wind 15 kt: North"), Choose(INDEX_NONE, 15.f, 40.f, Available), FString(TEXT("North")));
-	TestEqual(TEXT("south wind 15 kt: South"), Choose(INDEX_NONE, 15.f, 180.f, Available), FString(TEXT("South")));
-	TestEqual(TEXT("West stays with a light tailwind (5 kt from the east)"), Choose(0, 5.f, 90.f, Available), FString(TEXT("West")));
-	TestEqual(TEXT("West goes with 15 kt from the north-east"), Choose(0, 15.f, 40.f, Available), FString(TEXT("North")));
-	TestEqual(TEXT("North stays when the wind turns a little (15 kt from 340)"), Choose(1, 15.f, 340.f, Available), FString(TEXT("North")));
-	TestEqual(TEXT("without North routes the best of the others"), Choose(INDEX_NONE, 15.f, 40.f, { true, false, true }), FString(TEXT("West")));
-	TestEqual(TEXT("no routes at all: none"), Choose(INDEX_NONE, 15.f, 40.f, { false, false, false }), FString(TEXT("none")));
+	TestEqual(TEXT("calm: the first one, 27/24"), Choose(INDEX_NONE, 0.f, 240.f, Available), FString(TEXT("27/24")));
+	TestEqual(TEXT("west wind 15 kt: 27/24"), Choose(INDEX_NONE, 15.f, 260.f, Available), FString(TEXT("27/24")));
+	TestEqual(TEXT("north-east wind 15 kt: 06/36L"), Choose(INDEX_NONE, 15.f, 40.f, Available), FString(TEXT("06/36L")));
+	TestEqual(TEXT("south wind 15 kt: 18R/24"), Choose(INDEX_NONE, 15.f, 180.f, Available), FString(TEXT("18R/24")));
+	TestEqual(TEXT("27/24 stays with a light tailwind (5 kt from the east)"), Choose(0, 5.f, 90.f, Available), FString(TEXT("27/24")));
+	TestEqual(TEXT("27/24 goes with 15 kt from the north-east"), Choose(0, 15.f, 40.f, Available), FString(TEXT("06/36L")));
+	TestEqual(TEXT("06/36L stays when the wind turns a little (15 kt from 340)"), Choose(4, 15.f, 340.f, Available), FString(TEXT("06/36L")));
+	TestEqual(TEXT("without 06 the best of the others"), Choose(INDEX_NONE, 15.f, 40.f, { true, true, true, true, false, true }), FString(TEXT("27/24")));
+	TestEqual(TEXT("no routes at all: none"), Choose(INDEX_NONE, 15.f, 40.f, { false, false, false, false, false, false }), FString(TEXT("none")));
+	TestEqual(TEXT("24 the other way is 06"), ATrafficDirector::OtherWay(TEXT("24")), FString(TEXT("06")));
+	TestEqual(TEXT("36L the other way is 18R"), ATrafficDirector::OtherWay(TEXT("36L")), FString(TEXT("18R")));
+	TestEqual(TEXT("18C the other way is 36C"), ATrafficDirector::OtherWay(TEXT("18C")), FString(TEXT("36C")));
+	TestEqual(TEXT("09 the other way is 27"), ATrafficDirector::OtherWay(TEXT("09")), FString(TEXT("27")));
 
 	// Routes by name: the same gate's route for another runway
 	const FGameplayTag Arr27 = FGameplayTag::RequestGameplayTag(TEXT("Route.EHAM.D7.Arr27"), false);

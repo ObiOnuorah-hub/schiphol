@@ -39,6 +39,9 @@ struct ATCAIRCRAFT_API FTaxiPlanRequest
 	/** Keep right on dual taxiways: a metre on the wrong one of a pair counts double. */
 	bool bKeepRight = true;
 
+	/** Leaving the runway (an arrival): after the edge it starts on, no centre line or exit of any runway (no rolling back along it). */
+	bool bLeaveRunway = false;
+
 	/** Extra cost factor per edge (for example a closed taxiway: a large number); empty = none. */
 	const TArray<float>* EdgeCost = nullptr;
 };

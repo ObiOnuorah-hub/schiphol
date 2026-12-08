@@ -75,6 +75,12 @@ public:
 	/** The route made for this aircraft only (SetTemporaryRoute, StartTaxiVia), if it has one. */
 	ATaxiRoute* GetTemporaryRoute() const { return JoinedRoute.Get(); }
 
+	/**
+	 * At the end of its route (on its stand): the route made for this aircraft only goes now, so old routes do not pile up.
+	 * It stays Arrived, without a route, like an aircraft that starts on its stand. A fixed route of the map stays.
+	 */
+	void DropFinishedRoute();
+
 	/** Where this taxi ends on the route (cm). */
 	UFUNCTION(BlueprintPure, Category = "ATC|Taxi")
 	float GetEndDistance() const;

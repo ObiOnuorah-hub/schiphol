@@ -399,6 +399,7 @@ void AATCAircraft::HandleRouteFinished()
 	else
 	{
 		LeaveTaxiNetwork();   // parked on its stand, clear of the taxiways
+		TaxiController->DropFinishedRoute();   // and its planned route goes (user 08-12-2026: no pile of old routes)
 	}
 }
 
@@ -1289,6 +1290,12 @@ void AATCAircraft::DropPlannedTaxiIn()
 		Planned->Destroy();
 	}
 	PlannedTaxiIn = nullptr;
+}
+
+bool AATCAircraft::UsesRoute(const ATaxiRoute* Route) const
+{
+	return Route && (TaxiController->Route == Route || TaxiController->PlannedRoute == Route || TaxiController->GetTemporaryRoute() == Route
+		|| LandingRoute.Get() == Route || ExitLane.Get() == Route || PlannedTaxiIn.Get() == Route || OtherExits.Contains(Route));
 }
 
 void AATCAircraft::StartGoAround()

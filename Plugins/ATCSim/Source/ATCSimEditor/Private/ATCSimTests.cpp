@@ -2117,14 +2117,20 @@ bool FATCPlannedArrivalTest::RunTest(const FString& Parameters)
 	// An aircraft taxies it from the runway exit onto the stand, on the line all the way
 	AATCAircraft* Arrival = ATCTest::StartOnRoute(World, Type, TEXT("ARR1"), Route, HeadCm - 5000.f);
 	Arrival->TaxiController->SetTemporaryRoute(Route);
+	const TWeakObjectPtr<ATaxiRoute> WeakRoute(Route);
 	ATCTest::FWatch Drive;
+	bool bLearned = false;
 	while (Drive.Seconds < 600.f && Arrival->TaxiController->GetState() != ETaxiState::Arrived)
 	{
 		Drive.Step(World, { Arrival });
+		bLearned = bLearned || (WeakRoute.IsValid() && !Network->Fingerprint(WeakRoute.Get()).IsEmpty());
 	}
 	TestTrue(TEXT("on its stand"), Arrival->TaxiController->GetState() == ETaxiState::Arrived);
 	TestTrue(TEXT("on its route all the way (within 1 cm)"), Drive.MaxOffLineCm < 1.f);
-	TestTrue(TEXT("the network learned it"), !Network->Fingerprint(Route).IsEmpty());
+	TestTrue(TEXT("the network learned it"), bLearned);
+	// On its stand its planned route goes (no pile of old routes), the aircraft stays
+	TestFalse(TEXT("its route is gone once it is on its stand"), WeakRoute.IsValid());
+	TestNull(TEXT("and it has no route any more"), Arrival->TaxiController->Route.Get());
 	Arrival->Destroy();
 
 	// A fixed route along the taxiway itself (its corner 30 m round, the network's 50 m): kept

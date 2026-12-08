@@ -172,6 +172,10 @@ namespace ATCTaxiPlanner
 					{
 						continue;
 					}
+					if (Request.bLeaveRunway && (Graph.Edges[Next].Kind == ETaxiEdgeKind::Runway || Graph.Edges[Next].Kind == ETaxiEdgeKind::Exit))
+					{
+						continue;
+					}
 					const FVector2D Leave = Graph.StartTangent(Next, bNextReverse);
 					if (!Arrive.IsZero() && !Leave.IsZero() && FVector2D::DotProduct(Arrive, Leave) < MinTurnCos)
 					{
@@ -1127,23 +1131,40 @@ namespace ATCTaxiPlanner
 		// Its runway: its exits may be used; crossing it (behind the next landing) costs as much as for a departure
 		Request.Runway = Frame.Runway->Ref;
 		Request.LandingRunway = Frame.Runway->Ref;
+		Request.bLeaveRunway = true;
 		Request.Start.Edge = Exit.Edge;
 		Request.Start.bReverse = Exit.bReverse;
 		Request.Start.DistanceCm = 0.f;
 		const FTaxiPlan Plan = FindRoute(Graph, Request);
-		// Off the runway once, for good
-		bool bOff = false;
+		// Off the runway once, for good. Back over it only straight across, over a crossing of the network, behind the next landing
+		// (18L: its one exit the landing way goes east, away from the gates, 08-12-2026). That costs LandingCrossingCostCm, the last choice
+		bool bOff = false, bCrossing = false;
+		float AgainCm = -1.f;   // on it again: how far so far (-1: not)
 		for (int32 Index = 0; Index < Plan.Edges.Num(); ++Index)
 		{
 			const int32 Edge = Plan.Edges[Index];
 			const bool bOn = Graph.Edges[Edge].Kind == ETaxiEdgeKind::Runway || Graph.RunwayUnder(Edge) == Frame.Runway->Ref;
-			if ((bOff && bOn) || (Index > 0 && Graph.Edges[Edge].Kind == ETaxiEdgeKind::Runway))
+			if (Index > 0 && Graph.Edges[Edge].Kind == ETaxiEdgeKind::Runway)
 			{
 				return FTaxiPlan();
 			}
+			if (bOff && bOn)
+			{
+				AgainCm = FMath::Max(AgainCm, 0.f) + Graph.Edges[Edge].LengthCm;
+				bCrossing |= Graph.Edges[Edge].Kind == ETaxiEdgeKind::Crossing;
+			}
+			else if (AgainCm >= 0.f)
+			{
+				if (!bCrossing || AgainCm > 15000.f)
+				{
+					return FTaxiPlan();   // along it (gaps between its exit lines), not across
+				}
+				AgainCm = -1.f;
+				bCrossing = false;
+			}
 			bOff |= !bOn;
 		}
-		return Plan;
+		return AgainCm < 0.f ? Plan : FTaxiPlan();
 	}
 
 	ATaxiRoute* SpawnLandingRoute(UWorld* World, const UTaxiGraphData& Graph, const FTaxiPlan& Plan, FName End, const FTaxiRouteSpec& Spec)

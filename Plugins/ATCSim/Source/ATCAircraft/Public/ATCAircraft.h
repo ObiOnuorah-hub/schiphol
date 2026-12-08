@@ -100,6 +100,9 @@ public:
 	/** Landings: the arrival routes over the other exits of its runway to the same stand, for when its own is taken. */
 	void SetOtherExits(const TArray<ATaxiRoute*>& Routes);
 
+	/** True when it drives, holds or may still take this route (ATC.Routes: planned routes nobody has are left over). */
+	bool UsesRoute(const ATaxiRoute* Route) const;
+
 	/** Missed approach: climbing away because its runway exit was not free. */
 	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
 	bool IsGoingAround() const { return bGoingAround; }

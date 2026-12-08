@@ -57,6 +57,8 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Lights 0` | Taxibaanlampen uit (`1` = aan, zonder getal: stand per route in de log) |
 | `ATC.TrafficDirector start` | Verkeersprogramma van de map: `start`, `stop`, `status`, `auto 0` (klaringen zelf), `rate 50` (aankomsten per uur) |
 | `ATC.Traffic` | Alle vliegtuigen met toestand, route, plek en wie ze ophoudt; en wat nog wacht om te spawnen |
+| `ATC.Routes` | Hoeveel routes er zijn: vast en gepland, en geplande routes die niemand meer gebruikt (die horen er niet te zijn: een geplande route gaat weg als het vliegtuig op zijn gate staat of weg is) |
+| `ATC.Flyby` | Vier F-16's in diamond laag over baan 27, nu meteen. Nummer 3 breekt af, komt op 65 m langs de toren (net boven ooghoogte, cockpit naar de toren), klimt weg en sluit weer aan; de leider wiegt met zijn vleugels, de anderen daarna. Vanzelf 5 minuten na de start op Schiphol (`atc.FlybyMinutes 5`, `0` = niet vanzelf). `atc.FlybyLook 3` = het beeld volgt nummer 3 vanuit de cabine, `-3` = ingezoomd van net buiten het glas (foto's), `0` = uit |
 | `ATC.Spawn Route.EHAM.G4.Rwy24 A320 EZY12AB 900` | Vliegtuig op een route (of `Spawn.EHAM.Rwy36L`): type, callsign, start in m, eindstop; `-` = standaard |
 | `ATC.Despawn EZY12AB` | Vliegtuig weg (`all` = iedereen) |
 | `ATC.Radio 0` | Radioverkeer uit (`1` = aan, zonder getal: de laatste uitzendingen) |
@@ -239,44 +241,43 @@ ze over de lead-in-lijn binnen en zijn alle gates opnieuw gebouwd.
 **Verder richting volledige AI-simulatie:**
 - vluchtschema's (OAG-achtig) in plaats van een gemiddeld aantal per uur;
 - doorstarts die terugkomen in het circuit, en naderingen met radarafstand tussen de vliegtuigen;
-- echte baanwissels (zuid- en noordbedrijf);
 - slot- en de-icing-wachtrijen;
 - multiplayer met instructeur;
 - taxiroutes op aanvraag (A* tijdens het spelen) in plaats van vooraf per gate.
 
-## Banen per windrichting
-Welke banen in gebruik zijn hangt af van de wind (`ATrafficDirector::RunwayCombinations`, zoals bij LVNL):
+## Banen: elke 5 minuten een andere combinatie
+Er is geen weer, dus de director wisselt zelf de banen (08-12-2026): elke 5 minuten de volgende combinatie
+(`ATrafficDirector::RunwayCombinations`, echte Schiphol-combinaties). Zo krijgt elke baan verkeer.
 
-| Combinatie | Wind | Landen | Starten |
-|---|---|---|---|
-| West (voorkeur) | west, zuidwest, weinig wind | 27 | 24 (B, C, H) en 36L (D–G) |
-| Noord | noord, oost | 06 | 36L |
-| Zuid | zuid | 18C | 24 (F7: 36L) |
+| Combinatie | Landen | Starten |
+|---|---|---|
+| 27/24 (begin) | 27 | 24 |
+| 18R/24 | 18R | 24 |
+| Mixed | 18R | 24 en 36C |
+| 18R/36C | 18R | 36C |
+| 06/36L | 06 | 36L |
+| 18L/24 | 18L | 24 |
 
-Vertrekken gaan alleen naar 24 en 36L (30-11-2026: de routes naar 36C en 18L zijn weg, `ATC.RemoveRoutes Rwy36C Rwy18L`).
-Daarvoor in de plaats kreeg elke 24-gate een route naar 36L en elke 36L-gate een naar 24 (`ATC.AddRunwayRoutes Rwy36L:24 Rwy24:36L`).
-Nooit een start tegen de landingen in: 06 en 24 zijn dezelfde baan (Kaagbaan). In Noord wachten P5 en B36 (geen weg naar 36L)
-op hun gate tot de banen weer wisselen.
+De gates starten in de kaart van 24 of 36L. De combinatie zegt waar ze nu heen gaan (bv. 18R/36C: 24 → 36C en 36L → 36C).
+Nooit een start tegen de landingen in: 06 is 24 andersom (Kaagbaan), 18R is 36L andersom (Polderbaan).
 
-- Een combinatie blijft in gebruik zolang geen van zijn banen meer dan 7 kt rugwind of 20 kt zijwind heeft (`MaxTailwindKt`, `MaxCrosswindKt`).
-  Daarna neemt de bruikbare combinatie met de meeste tegenwind het over. Bij windstil blijft het West.
-- De director kijkt bij elke aankomst en elk vertrek. Wie al onderweg is houdt zijn baan; de volgende krijgen de nieuwe. Log: `runways West -> North ...`.
-- De wind komt van het weer (scenario met lichtrig) of van `ATC.Wind`. Zelf kiezen: `atc.Runways North` (leeg = op de wind).
+- De starts wisselen meteen. De landingen pas als er geen start meer de andere kant op gaat op hun nieuwe baan
+  (dat is een vangnet: in deze volgorde wisselen ze steeds meteen, daarom komt 06/36L na 18R/36C, waar niemand van 24 start). Log: `runways 18R/36C -> 06/36L ...` en `landings now on 06`.
+- Een start wacht bij de stopstreep ook op een landing die de andere kant op nog uitrolt (24 wacht op de laatste van 06).
+- `atc.RunwayRotationMinutes 5` (standaard). `0` = weer op de wind kiezen (7 kt rugwind, 20 kt zijwind, `ATC.Wind`).
+- Zelf kiezen: `atc.Runways 18R/36C` (leeg = de rotatie).
 - De routes vindt hij op naam: `Route.EHAM.D7.Arr27` → `Route.EHAM.D7.Arr06`. Een gate zonder route voor de baan krijgt geen aankomst
   (vertrek: zijn eigen baan als hij geen route naar de andere heeft).
 - Een landing begint pas als de baan vrij is: staat er op 150 m voor de drempel nog iets op het stuk baan dat hij gebruikt, dan een doorstart.
   Wie al geland is, wacht nooit op wat een landing in de lucht vooruit gereserveerd heeft, en landingen krijgen hun afrit in de volgorde
   waarin ze landen (30-11-2026: op 06 delen de B-, C- en H-gates één afrit).
 - Op 06 nemen ook de smalle toestellen de verre afrit: de eigen afrit is haaks (bocht van 21 m), daar kropen ze met 3-5 kt over de baan
-  en ging de volgende landing door. De verre afrit en die van 18C hebben bochten van ~40 m. Proefritten van 40 spelminuten:
-
-  | Combinatie | Landingen | Starts | Doorstarts | Botsingen | Vastlopers |
-  |---|---|---|---|---|---|
-  | Noord | 17 | 9 (alle 36L) | 1 | 0 | 0 |
-  | Zuid | 15 | 14 (alle 24) | 1 | 0 | 0 |
-
-  (Na het weghalen van 36C en 18L, 30-11-2026. In Noord wachtten 2 toestellen op P5/B36 aan de gate. Doorstart = afrit nog bezet door
-  een toestel dat binnen taxiet.)
+  en ging de volgende landing door. De verre afrit en die van 18C hebben bochten van ~40 m.
+- 18L heeft in de kaart maar één afrit de landingskant op, en die gaat naar het oosten. Een landing daar taxiet ongeveer 6 km om:
+  over 04/22 en bij de kop van 18L terug over de baan (stopstreep, wacht op een gat tussen de landingen).
+- Een start naar 36L (Polderbaan) taxiet ongeveer 8 km, zo'n 15 minuten. Komt 18R daarna te vroeg terug, dan landen ze nog even op de vorige baan.
+- Proefrit van 40 spelminuten (08-12-2026): landen 27: 7, 18R: 8, 18L: 2, 06: 2; starten 24: 11, 36C: 2 (die naar 36L reed nog);
+  0 doorstarts, 0 botsingen, 0 vastlopers, score 99. Plaatje: `Saved/ATC/banen_rotatie.png`.
 
 ## Hoe de vliegtuigen bewegen
 **Vertrekken** (`FATCFlightPlan`). Elke vlucht heeft een echte bestemming van zijn maatschappij (uit de callsign, dus altijd dezelfde).

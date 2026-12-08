@@ -92,7 +92,7 @@ struct ATCAIRCRAFT_API FRunwayCombination
 {
 	GENERATED_BODY()
 
-	/** For the log and atc.Runways: "West". */
+	/** For the log and atc.Runways: "27/24". */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Runways")
 	FString Name;
 
@@ -148,10 +148,11 @@ public:
 	TObjectPtr<UTrafficMixData> TrafficMix;
 
 	/**
-	 * The runway combinations, the preferred one first (it stays in light wind). The runways change with the wind of the
-	 * weather (user 30-11-2026): a combination stays in use as long as no runway of it has more than MaxTailwindKt tailwind
-	 * or MaxCrosswindKt crosswind, as at Schiphol; then the one with the most headwind takes over. Only combinations whose
-	 * routes are in the map count. atc.Runways <name> chooses one by hand.
+	 * The runway combinations, in the order of the rotation. There is no weather (user 08-12-2026): every
+	 * atc.RunwayRotationMinutes (5) the next one takes over, so every runway gets traffic. With atc.RunwayRotationMinutes 0
+	 * they change with the wind (user 30-11-2026): a combination stays as long as no runway of it has more than MaxTailwindKt
+	 * tailwind or MaxCrosswindKt crosswind, then the one with the most headwind takes over (the first one in light wind).
+	 * Only combinations whose landing runway is in the taxi network count. atc.Runways <name> chooses one by hand.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic|Runways")
 	TArray<FRunwayCombination> RunwayCombinations;
@@ -300,6 +301,12 @@ public:
 	/** The runway combination in use now (nullptr: the map's own routes, no combinations). */
 	const FRunwayCombination* GetRunwayCombination() const;
 
+	/** The runway the landings use now: the combination's, or the one before while departures still go the other way on it. */
+	const FString& GetArrivalRunway() const { return ArrivalRunway; }
+
+	/** The same runway the other way: "24" -> "06", "36L" -> "18R", "18C" -> "36C". */
+	static FString OtherWay(const FString& Runway);
+
 	/**
 	 * Which combination to use for this wind (true direction it comes from). Current stays while it is within the limits;
 	 * else the usable one with the most headwind on its landing runway; none usable: the least tailwind. Available: per
@@ -358,6 +365,24 @@ private:
 
 	/** Per combination: its routes are in the map. */
 	TArray<bool> CombinationAvailable;
+
+	/** The landing runway in use (GetArrivalRunway). */
+	FString ArrivalRunway;
+
+	/** When the traffic started: the rotation counts from here. */
+	float RotationStart = 0.f;
+
+	/** A departure for the other way of this runway that is on its way there, or took off less than 90 s ago (a landing would meet it). */
+	FName DepartsAgainst(const FString& Arrival) const;
+
+	/** The last one DepartsAgainst named in the log (once per aircraft). */
+	FName HeldBy;
+
+	/** Departures on their way (pushed back, or in the queue at the start) -> their runway ("24"); out once they take off. */
+	TMap<FName, FString> DepartingTo;
+
+	/** Runway ("24") -> the last takeoff from it: who, and when it began. */
+	TMap<FString, TPair<FName, float>> LastTakeoff;
 	void Depart(FName Callsign);
 	void TryClear(FName Callsign, FString StopName);
 
@@ -456,6 +481,7 @@ private:
 
 	FTimerHandle ArrivalTimer;
 	FTimerHandle ClearanceTimer;
+	FTimerHandle RunwayTimer;
 	FRandomStream Random = FRandomStream(2026);
 	bool bRunning = false;
 };

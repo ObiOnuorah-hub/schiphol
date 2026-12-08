@@ -244,6 +244,23 @@ void UTaxiControllerComponent::SetTemporaryRoute(ATaxiRoute* Temporary)
 	}
 }
 
+void UTaxiControllerComponent::DropFinishedRoute()
+{
+	ATaxiRoute* Own = JoinedRoute.Get();
+	if (!Own || (Own != Route && Own != PlannedRoute))
+	{
+		return;
+	}
+	if (Movement)
+	{
+		Movement->ClearPath();
+	}
+	Route = nullptr;
+	PlannedRoute = nullptr;
+	JoinedRoute = nullptr;
+	Own->Destroy();
+}
+
 bool UTaxiControllerComponent::StartTaxiVia(const TArray<ATaxiRoute*>& InLegs)
 {
 	ATaxiRoute* Joined = ATaxiRoute::JoinRoutes(this, InLegs);

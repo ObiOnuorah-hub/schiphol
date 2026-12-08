@@ -129,6 +129,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Spawn")
 	TArray<FName> GetQueuedCallsigns() const;
 
+	/** True when an aircraft still in the queue will take this route (ATC.Routes). */
+	bool UsesRoute(const ATaxiRoute* Route) const;
+
 	/** A free callsign: one of the airlines plus a flight number, for example KLM1427. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Spawn")
 	FName MakeCallsign(const TArray<FString>& Airlines);
