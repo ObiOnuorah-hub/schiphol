@@ -73,11 +73,14 @@ public:
 	 */
 	ATaxiRoute* PlanDepartureRoute(AActor* Aircraft, ATaxiRoute* Push, ATaxiRoute* Fixed);
 
+	/** The same for an aircraft of this type from this stand, without logging (ATC.CheckPlanned). */
+	ATaxiRoute* PlanDepartureRoute(ATaxiRoute* Push, ATaxiRoute* Fixed, const UAircraftTypeData* Type, FName OwnStand);
+
 	/** These departures (callsigns), and the next PlanTaxiNext ones, get a planned taxi route at their pushback (ATC.PlanTaxi). */
 	TSet<FName> PlanTaxiFor;
 	int32 PlanTaxiNext = 0;
 
-	/** atc.DynamicRoutes 1: every departure and arrival taxis a route worked out over the taxi network (step 4); the fixed routes are the fallback. */
+	/** atc.DynamicRoutes 1 (default): every departure and arrival taxis a route worked out over the taxi network (step 4); the fixed routes are the fallback. */
 	static bool UsesDynamicRoutes();
 
 	/** Cmd.Pushback (parameter: Pushback.*), Cmd.Taxi (parameter: Route.*, empty = assigned), Cmd.HoldPosition, Cmd.Continue. */

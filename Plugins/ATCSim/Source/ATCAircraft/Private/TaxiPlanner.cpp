@@ -340,18 +340,43 @@ namespace ATCTaxiPlanner
 		{
 			return nullptr;
 		}
-		// From where the aircraft stands onto the network and along it
+		// From where the aircraft stands onto the network and along it. Where its nose points (the end of a pushback): no
+		// point of the network less than 15 m ahead (the network's line can lie a few metres beside it: a point right next
+		// to it turned the route 25-50 degrees in its first metre)
+		const FVector2D Nose = Spec.FromHeading.GetSafeNormal();
 		TArray<FVector> Points = { Spec.From };
 		for (const FVector& Point : Plan.Points(Graph))
 		{
+			if (!Nose.IsZero() && FVector2D::DotProduct(FVector2D(Point - Spec.From), Nose) < 1500.0)
+			{
+				continue;
+			}
 			if (FVector::Dist2D(Point, Points.Last()) > 100.f)
 			{
 				Points.Add(Point);
 			}
 		}
 		// The same smoothing as the fixed routes (ATC.SetupEHAM): no bend tighter than an airliner taxies (21 m), zigzags
-		// over gaps in the paint one smooth line. A departure ends with a straight on the runway centre line that is kept
-		// exactly there: 60 m after 40 m to finish the turn in, else more room for the turn
+		// over gaps in the paint one smooth line. Along the nose it first goes 5 m straight on, a point every metre (put in
+		// after the simplifying, which would take a single point out again and leave one long line at an angle to the
+		// nose): the turn onto the network's line is a bend like every other one. A departure ends with a straight on the
+		// runway centre line that is kept exactly there: 60 m after 40 m to finish the turn in, else more room for the turn
+		auto Shaped = [&Spec, Nose](const TArray<FVector>& Line)
+		{
+			TArray<FVector> Result = ATCTaxiShape::RoundCorners(ATCTaxiShape::Simplify(Line, 80.f), 3500.f);
+			if (!Nose.IsZero())
+			{
+				while (Result.Num() > 1 && FVector2D::DotProduct(FVector2D(Result[0] - Spec.From), Nose) < 600.0)
+				{
+					Result.RemoveAt(0);
+				}
+				for (int32 Metre = 5; Metre >= 0; --Metre)
+				{
+					Result.Insert(Spec.From + FVector(Nose, 0.0) * (Metre * 100.0), 0);
+				}
+			}
+			return Result;
+		};
 		FVector2D Way = FVector2D::ZeroVector;
 		const FTaxiGraphRunway* Runway = Spec.TakeoffEnd.IsNone() ? nullptr : FindRunwayEnd(Graph, Spec.TakeoffEnd, &Way);
 		const FVector Lineup = Graph.Nodes[Graph.ToNode(Plan.Edges.Last(), Plan.Reverse.Last())].Location;
@@ -364,7 +389,7 @@ namespace ATCTaxiPlanner
 				TArray<FVector> Line = Points;
 				Line.Add(Lineup + FVector(Way, 0.0) * Straight.Key);
 				bSmooth = true;
-				Shape = ATCTaxiShape::SmoothBends(ATCTaxiShape::RoundCorners(ATCTaxiShape::Simplify(Line, 80.f), 3500.f), 2100.f, &bSmooth, Straight.Value);
+				Shape = ATCTaxiShape::SmoothBends(Shaped(Line), 2100.f, &bSmooth, Straight.Value);
 				if (bSmooth)
 				{
 					break;
@@ -373,7 +398,7 @@ namespace ATCTaxiPlanner
 		}
 		else
 		{
-			Shape = ATCTaxiShape::SmoothBends(ATCTaxiShape::RoundCorners(ATCTaxiShape::Simplify(Points, 80.f), 3500.f), 2100.f, &bSmooth);
+			Shape = ATCTaxiShape::SmoothBends(Shaped(Points), 2100.f, &bSmooth);
 		}
 		if (Shape.Num() < 2)
 		{
@@ -394,6 +419,12 @@ namespace ATCTaxiPlanner
 		Route->bDrawDebug = false;
 		ATCTaxiShape::SetSplinePoints(Route->Spline, Shape);
 		USplineComponent* Spline = Route->Spline;
+		if (!Nose.IsZero())
+		{
+			// It rolls off exactly the way its nose points
+			const FVector Tangent = FVector(Nose, 0.0) * Spline->GetLeaveTangentAtSplinePoint(0, ESplineCoordinateSpace::World).Size();
+			Spline->SetTangentsAtSplinePoint(0, Tangent, Tangent, ESplineCoordinateSpace::World);
+		}
 		const float Length = Spline->GetSplineLength();
 
 		// 10 kt on the apron: up to where it leaves the lines of the stands and the aprons
@@ -669,30 +700,61 @@ namespace ATCTaxiPlanner
 		{
 			return Fail(FString::Printf(TEXT("the way ends %.0f m from the fixed route"), OffLane(Points.Last()) / 100.0));
 		}
-		const float JoinCm = AlongLane(Points[LastOff + 1]) + 2000.f;
-		if (JoinCm > LaneLength - 3000.f || JoinCm < HeadCm + 5000.f)
+		const float FirstJoinCm = AlongLane(Points[LastOff + 1]) + 2000.f;
+		if (FirstJoinCm > LaneLength - 3000.f || FirstJoinCm < HeadCm + 5000.f)
 		{
-			return Fail(FString::Printf(TEXT("the way joins the fixed route only %.0f m before its end"), (LaneLength - JoinCm) / 100.f));
+			return Fail(FString::Printf(TEXT("the way joins the fixed route only %.0f m before its end"), (LaneLength - FirstJoinCm) / 100.f));
 		}
 
 		// The middle: the way smoothed like the fixed routes (no bend under 21 m), from the head's end to the tail's start.
-		// Where it gets onto the network a point behind or right next to the head's end would make a kink: left out
-		const FVector Join = Lane->GetLocationAtDistanceAlongSpline(JoinCm, Space);
-		TArray<FVector> Middle = { From };
-		for (int32 Index = 0; Index <= LastOff; ++Index)
-		{
-			if (Middle.Num() == 1 && FVector2D::DotProduct(FVector2D(Points[Index] - From), Ahead) < 500.0)
-			{
-				continue;
-			}
-			if (FVector::Dist2D(Points[Index], Middle.Last()) > 100.f)
-			{
-				Middle.Add(Points[Index]);
-			}
-		}
-		Middle.Add(Join);
+		// It first follows the fixed route on for 10 m and at its end it follows the fixed route for the last 10 m: the
+		// change from the one line onto the other is then a bend like every other one, not a kink at the seam (the
+		// network's line can lie a metre or two beside the fixed route). Points of the network next to the fixed route
+		// there, behind the head's end or less than 15 m past it are left out. When a bend stays tighter, it joins the
+		// fixed route further on (20 m at a time, up to 60 m), for more room
+		const float AfterHeadCm = HeadCm + 1000.f;
+		float JoinCm = FirstJoinCm;
+		FVector Join = FVector::ZeroVector;
+		TArray<FVector> Shape;
 		bool bSmooth = false;
-		TArray<FVector> Shape = ATCTaxiShape::SmoothBends(ATCTaxiShape::RoundCorners(ATCTaxiShape::Simplify(Middle, 80.f), 3500.f), 2100.f, &bSmooth);
+		for (float Extra = 0.f; Extra <= 6000.f && FirstJoinCm + Extra <= LaneLength - 3000.f && !bSmooth; Extra += 2000.f)
+		{
+			JoinCm = FirstJoinCm + Extra;
+			Join = Lane->GetLocationAtDistanceAlongSpline(JoinCm, Space);
+			const float BeforeJoinCm = JoinCm - 1000.f;
+			TArray<FVector> Middle = { Lane->GetLocationAtDistanceAlongSpline(AfterHeadCm, Space) };
+			for (int32 Index = 0; Index <= LastOff; ++Index)
+			{
+				float Along = 0.f;
+				const float Off = Closest(Points[Index], &Along);
+				if ((Middle.Num() == 1 && FVector2D::DotProduct(FVector2D(Points[Index] - From), Ahead) < 1500.0)
+					|| (Off < 300.f && (Along < AfterHeadCm + 1000.f || Along > BeforeJoinCm - 1000.f)))
+				{
+					continue;
+				}
+				if (FVector::Dist2D(Points[Index], Middle.Last()) > 100.f)
+				{
+					Middle.Add(Points[Index]);
+				}
+			}
+			Middle.Add(Lane->GetLocationAtDistanceAlongSpline(BeforeJoinCm, Space));
+			// The 10 m along the fixed route at both ends a point every metre, put in after the simplifying (which would take
+			// a single point there out again and leave one long line at an angle to the fixed route's direction). Only the last 3 m stay
+			// exactly on it: the rest may give way to round off the turn onto it
+			TArray<FVector> Line;
+			for (float Distance = HeadCm; Distance < AfterHeadCm; Distance += 100.f)
+			{
+				Line.Add(Lane->GetLocationAtDistanceAlongSpline(Distance, Space));
+			}
+			Line.Append(ATCTaxiShape::RoundCorners(ATCTaxiShape::Simplify(Middle, 80.f), 3500.f));
+			Line.Pop();
+			for (float Distance = BeforeJoinCm; Distance < JoinCm - 50.f; Distance += 100.f)
+			{
+				Line.Add(Lane->GetLocationAtDistanceAlongSpline(Distance, Space));
+			}
+			Line.Add(Join);
+			Shape = ATCTaxiShape::SmoothBends(Line, 2100.f, &bSmooth, 300.f);
+		}
 		if (Shape.Num() < 2)
 		{
 			return Fail(TEXT("no smooth line"));
@@ -700,8 +762,8 @@ namespace ATCTaxiPlanner
 
 		// Head, middle and tail as one line. The head and tail keep their points and tangents; where they are cut off, the
 		// cubic of that segment is cut in two with its tangents scaled to the part that is kept, so the line stays exactly
-		// the same. The middle's tangents along the bisector of the corner, no longer than the shorter segment (and 50 m),
-		// as ATCTaxiShape::SetSplinePoints
+		// the same. The middle's tangents from the point before to the point after, no longer than the shorter segment
+		// (and 50 m), as ATCTaxiShape::SetSplinePoints
 		struct FPoint
 		{
 			FVector Location;
@@ -755,7 +817,7 @@ namespace ATCTaxiPlanner
 		{
 			const FVector In = All[Index].Location - All[Index - 1].Location;
 			const FVector Out = All[Index + 1].Location - All[Index].Location;
-			const FVector Direction = (In.GetSafeNormal() + Out.GetSafeNormal()).GetSafeNormal();
+			const FVector Direction = (In + Out).GetSafeNormal();
 			All[Index].Arrive = All[Index].Leave = Direction * FMath::Min3(In.Size(), Out.Size(), 5000.0);
 		}
 		// Where the middle meets the head and the tail: their direction, the tangent no longer than the new segment (a long

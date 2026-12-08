@@ -66,10 +66,13 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Status` | Klok, zon, weer en alle vliegtuigen in de log |
 | `ATC.Scenario Showcase` | Start een scenario uit `/Game/Scenarios` |
 | `ATC.Shot naam` | Screenshot naar `Saved/Screenshots/ATC` (`ATC.Shot naam ui`: met de widgets) |
+| `ATC.TopView follow EZY1630 170` | Recht van boven meekijken met een vliegtuig, 170 m hoog; zijn route als witte band (`ATC.TopView x y hoogte` = vaste plek in m, `off` = terug) |
+| `ATC.Film naam 60 0.125` | 60 s lang elke 0,125 s speltijd een screenshot in `Saved/Screenshots/ATC/naam` (een vaste tijdstap, dus een gelijkmatige video), daarna met ffmpeg een mp4 maken |
 | `ATC.After 30 ATC.Weather Mist` | Commando later uitvoeren (demo's, tests) |
 | `ATC.PlanTaxi KLM1023` | Dit vertrek (of `next [aantal]`: de volgende) krijgt bij de pushback een route die het spel zelf uitrekent over `DA_TaxiGraph_EHAM`, in plaats van de vaste. Die route is tijdelijk: weg als het vliegtuig weg is. `off` = weer de vaste. Stap 3 van `Docs/Plan_Knooppuntennetwerk.md` |
-| `atc.DynamicRoutes 1` | Alle vertrekken en aankomsten rijden over routes die het spel zelf uitrekent: vertrek van de pushback naar de baan, aankomst van de afrit naar de gate (uitrol, afrit en de laatste 30 m blijven van de vaste route). Lukt dat niet, dan de vaste route (`0` = altijd de vaste, standaard). Het netwerk leert een nieuwe route in stukjes van hoogstens `atc.NetworkAddMs` (1,5) ms per frame. Stap 4 |
+| `atc.DynamicRoutes 1` | Standaard aan. Alle vertrekken en aankomsten rijden over routes die het spel zelf uitrekent, elk vliegtuig zijn eigen tijdelijke spline over het netwerk: vertrek van de pushback naar de baan, aankomst van de afrit naar de gate (uitrol, afrit en de laatste 30 m blijven van de vaste route). Landen en opstijgen blijven hetzelfde. Lukt het niet, dan de vaste route (`0` = altijd de vaste routes). Het netwerk leert een nieuwe route in stukjes van hoogstens `atc.NetworkAddMs` (1,5) ms per frame. Stap 4 |
 | `ATC.NetworkCheck` | Bouwt het taxinetwerk opnieuw (een paar seconden) en zegt welke routes anders zijn dan wat de toevoegingen tijdens het spel maakten, met de eerste regel die verschilt. Voor het controleren van stap 3. Daarna horen de tijdelijke routes bij de volledige build: weghalen bouwt dan alles opnieuw (6 s) |
+| `ATC.CheckPlanned` | Maakt voor elke gate en afrit de geplande route en zegt hoe soepel de overgang is: van pushback naar taxiroute, en bij aankomst van de vaste route naar de geplande en terug (`departures` of `arrivals` = alleen die, `show tag+tag` = die routes meter voor meter) |
 | `ATC.Network` | Het taxinetwerk in de log: alle reserveringen, wie op wie wacht, en wat de botsingscontrole zag (`plot` = plaatje in `Saved/ATC`, `plot KLM1023 500` = 500 m rond dat vliegtuig) |
 | `ATC.Claims 1` | De gereserveerde stukken taxibaan boven de taxibanen tekenen (één kleur per vliegtuig, rood = wacht erop) |
 

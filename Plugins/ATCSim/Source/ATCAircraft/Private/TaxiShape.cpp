@@ -215,7 +215,10 @@ namespace ATCTaxiShape
 		{
 			Spline->AddSplinePoint(Point, ESplineCoordinateSpace::World, false);
 		}
-		// Tangents along the bisector of the corner, no longer than the shorter of the two segments (and 50 m).
+		// Tangents along the line from the point before to the point after (the longer segment counts the most), no
+		// longer than the shorter of the two segments (and 50 m). Where a straight meets the short steps of a curve the
+		// tangent stays the straight's: the straight stays straight and the curve takes the turn. Along the bisector the
+		// last metre of the straight turned half a step at once (a bend of 5 to 15 m there).
 		// Automatic (CurveClamped) tangents take half the distance between the neighbours: after a 300 m straight that
 		// is a 150 m tangent on a 3 m arc step, and the spline loops there. A tangent as long as an 800 m straight, a
 		// degree off its direction, bows that straight 10 m out to the side
@@ -223,7 +226,7 @@ namespace ATCTaxiShape
 		{
 			const FVector In = Index > 0 ? Clean[Index] - Clean[Index - 1] : FVector::ZeroVector;
 			const FVector Out = Index < Clean.Num() - 1 ? Clean[Index + 1] - Clean[Index] : FVector::ZeroVector;
-			const FVector Direction = (In.GetSafeNormal() + Out.GetSafeNormal()).GetSafeNormal();
+			const FVector Direction = (In + Out).GetSafeNormal();
 			const double Length = FMath::Min3(Index > 0 ? In.Size() : Out.Size(), Index < Clean.Num() - 1 ? Out.Size() : In.Size(), 5000.0);
 			Spline->SetTangentsAtSplinePoint(Index, Direction * Length, Direction * Length, ESplineCoordinateSpace::World, false);
 		}

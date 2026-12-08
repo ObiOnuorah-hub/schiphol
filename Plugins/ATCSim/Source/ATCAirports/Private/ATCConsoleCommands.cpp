@@ -23,10 +23,17 @@
 #include "GMICameraSubsystem.h"
 #include "PTZControllerComponent.h"
 #include "ScenarioData.h"
+#include "TaxiControllerComponent.h"
 #include "TaxiNetworkSubsystem.h"
+#include "TaxiPlanner.h"
 #include "TaxiRoute.h"
 #include "TimeOfDaySubsystem.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SplineComponent.h"
+#include "Containers/Ticker.h"
+#include "DrawDebugHelpers.h"
 #include "TrafficSubsystem.h"
 #include "WeatherSubsystem.h"
 #include "Camera/PlayerCameraManager.h"
@@ -40,6 +47,8 @@
 #include "GameplayTagsManager.h"
 #include "HAL/IConsoleManager.h"
 #include "InputKeyEventArgs.h"
+#include "GameFramework/WorldSettings.h"
+#include "Misc/App.h"
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
 
@@ -301,6 +310,172 @@ namespace ATCCommands
 		}
 		UE_LOG(LogATC, Display, TEXT("ATC.PlanTaxi: the next %d departures%s%s get a planned taxi route at their pushback"), Traffic->PlanTaxiNext,
 			Names.Num() > 0 ? TEXT(" and ") : TEXT(""), *FString::Join(Names, TEXT(" ")));
+	}
+
+	/** The tightest bend (m) of a spline between FromCm and ToCm, from three points a metre apart every half metre; OutAtCm: where. */
+	float TightestBendM(const USplineComponent* Spline, float FromCm, float ToCm, float* OutAtCm = nullptr)
+	{
+		auto At = [Spline](float Distance) { return FVector2D(Spline->GetLocationAtDistanceAlongSpline(Distance, ESplineCoordinateSpace::World)); };
+		const float Length = Spline->GetSplineLength();
+		float Tightest = 1e6f;
+		for (float Distance = FMath::Max(FromCm, 100.f); Distance <= FMath::Min(ToCm, Length - 100.f); Distance += 50.f)
+		{
+			const FVector2D In = At(Distance) - At(Distance - 100.f);
+			const FVector2D Out = At(Distance + 100.f) - At(Distance);
+			const double Turn = FMath::Abs(FMath::Atan2(FVector2D::CrossProduct(In, Out), FVector2D::DotProduct(In, Out)));
+			const float Radius = Turn > 1e-6 ? float(0.5 * (In.Size() + Out.Size()) / 100.0 / Turn) : 1e6f;
+			if (Radius < Tightest)
+			{
+				Tightest = Radius;
+				if (OutAtCm)
+				{
+					*OutAtCm = Distance;
+				}
+			}
+		}
+		return Tightest;
+	}
+
+	/**
+	 * ATC.CheckPlanned [departures | arrivals]: how smooth the change from one spline onto the next is. Departures: every
+	 * gate's pushback onto the route planned from where it ends (the turn between the nose and the route's start, the
+	 * tightest bend in its first 150 m). Arrivals: every arrival lane's planned way in (the tightest bend within 25 m of
+	 * where it leaves the fixed route and where it joins it again). The routes are made and removed again.
+	 */
+	void CheckPlanned(const TArray<FString>& Args, UWorld* World)
+	{
+		UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(World);
+		if (!Traffic || !Graph)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.CheckPlanned: no traffic or no taxi network here"));
+			return;
+		}
+		const bool bDepartures = Args.Num() == 0 || Args[0] != TEXT("arrivals");
+		const bool bArrivals = Args.Num() == 0 || Args[0] != TEXT("departures");
+		// show <route tag>[+<route tag>...]: those routes (not a comma: -ExecCmds splits there), with their bends metre by metre around the changes and their spline points there
+		TArray<FString> Show;
+		if (Args.Num() > 1 && Args[0] == TEXT("show"))
+		{
+			Args[1].ParseIntoArray(Show, TEXT("+"));
+		}
+		auto Profile = [](const USplineComponent* Spline, float FromCm, float ToCm)
+		{
+			for (float Distance = FMath::Max(FromCm, 0.f); Distance <= FMath::Min(ToCm, Spline->GetSplineLength()); Distance += 100.f)
+			{
+				const FVector At = Spline->GetLocationAtDistanceAlongSpline(Distance, ESplineCoordinateSpace::World);
+				UE_LOG(LogATC, Display, TEXT("CheckPlanned show %.0f m (%.1f %.1f): bend %.0f m"), Distance / 100.f, At.X / 100.f, At.Y / 100.f, TightestBendM(Spline, Distance, Distance));
+			}
+			for (int32 Point = 0; Point < Spline->GetNumberOfSplinePoints(); ++Point)
+			{
+				const float Distance = Spline->GetDistanceAlongSplineAtSplinePoint(Point);
+				if (Distance >= FromCm && Distance <= ToCm)
+				{
+					const FVector Arrive = Spline->GetArriveTangentAtSplinePoint(Point, ESplineCoordinateSpace::World);
+					const FVector Leave = Spline->GetLeaveTangentAtSplinePoint(Point, ESplineCoordinateSpace::World);
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned show point %d at %.1f m: arrive %.1f m %.1f deg, leave %.1f m %.1f deg"), Point, Distance / 100.f,
+						Arrive.Size() / 100.f, FMath::RadiansToDegrees(FMath::Atan2(Arrive.Y, Arrive.X)), Leave.Size() / 100.f, FMath::RadiansToDegrees(FMath::Atan2(Leave.Y, Leave.X)));
+				}
+			}
+		};
+		TArray<ATaxiRoute*> Routes = Traffic->GetAllRoutes();
+		Routes.RemoveAll([&Show](const ATaxiRoute* Route) { return !Route || Route->bTemporary || (!Show.IsEmpty() && !Show.Contains(Route->RouteTag.ToString())); });
+		Routes.Sort([](const ATaxiRoute& A, const ATaxiRoute& B) { return A.RouteTag.ToString() < B.RouteTag.ToString(); });
+		int32 Checked = 0, Turned = 0, Tight = 0, Failed = 0;
+		for (ATaxiRoute* Fixed : Routes)
+		{
+			const FString Name = Fixed->RouteTag.ToString();
+			TArray<FString> Parts;
+			Name.ParseIntoArray(Parts, TEXT("."));
+			if (Parts.Num() < 4)
+			{
+				continue;
+			}
+			const FName Stand(*FString::Printf(TEXT("Stand.%s.%s"), *Parts[1], *Parts[2]));
+			if (bDepartures && Parts.Num() == 4 && Parts[3].StartsWith(TEXT("Rwy")))
+			{
+				ATaxiRoute* Push = Traffic->FindRoute(Tag(FString::Printf(TEXT("Route.%s.%s.Pushback"), *Parts[1], *Parts[2])));
+				ATaxiRoute* Planned = Push ? Traffic->PlanDepartureRoute(Push, Fixed, nullptr, Stand) : nullptr;
+				if (!Planned)
+				{
+					++Failed;
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned DEP %s: no planned route"), *Name);
+					continue;
+				}
+				// The nose at the end of the pushback (its last 2 m: a clamped end has no direction) against the route's first 2 m
+				const FVector2D Nose = -FVector2D(Push->GetLocationAt(Push->GetLength()) - Push->GetLocationAt(Push->GetLength() - 200.f)).GetSafeNormal();
+				const FVector2D Start = FVector2D(Planned->GetLocationAt(200.f) - Planned->GetLocationAt(0.f)).GetSafeNormal();
+				const float TurnDeg = FMath::RadiansToDegrees(FMath::Abs(FMath::Atan2(FVector2D::CrossProduct(Nose, Start), FVector2D::DotProduct(Nose, Start))));
+				const float Gap = FVector::Dist2D(Planned->GetLocationAt(0.f), Push->GetLocationAt(Push->GetLength()));
+				float AtCm = 0.f;
+				const float BendM = TightestBendM(Planned->Spline, 0.f, 15000.f, &AtCm);
+				float WholeAtCm = 0.f;
+				const float WholeM = TightestBendM(Planned->Spline, 0.f, Planned->GetLength(), &WholeAtCm);
+				// The fixed route starts where the pushback ends too: the same for it
+				const float FixedM = TightestBendM(Fixed->Spline, 0.f, 15000.f);
+				const float FixedWholeM = TightestBendM(Fixed->Spline, 0.f, Fixed->GetLength());
+				++Checked;
+				Turned += TurnDeg > 5.f ? 1 : 0;
+				Tight += BendM < 20.f ? 1 : 0;
+				const FVector Where = Planned->GetLocationAt(AtCm), WholeWhere = Planned->GetLocationAt(WholeAtCm);
+				UE_LOG(LogATC, Display, TEXT("CheckPlanned DEP %s: turn at the start %.1f deg, gap %.1f m, tightest bend in the first 150 m %.0f m at %.0f m (%.0f %.0f) [fixed %.0f m], whole route %.0f m at %.0f m of %.0f m (%.0f %.0f) [fixed %.0f m]%s"),
+					*Name, TurnDeg, Gap / 100.f, BendM, AtCm / 100.f, Where.X / 100.f, Where.Y / 100.f, FixedM, WholeM, WholeAtCm / 100.f, Planned->GetLength() / 100.f,
+					WholeWhere.X / 100.f, WholeWhere.Y / 100.f, FixedWholeM, TurnDeg > 5.f || BendM < 20.f ? TEXT(" <-") : TEXT(""));
+				if (!Show.IsEmpty())
+				{
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned show: the planned route"));
+					Profile(Planned->Spline, 0.f, 20000.f);
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned show: the pushback"));
+					Profile(Push->Spline, 0.f, Push->GetLength());
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned show: the fixed route"));
+					Profile(Fixed->Spline, 0.f, 20000.f);
+				}
+				Planned->Destroy();
+			}
+			else if (bArrivals && Parts.Last().StartsWith(TEXT("Arr")))
+			{
+				FString Why;
+				ATaxiRoute* Planned = ATCTaxiPlanner::SpawnArrivalRoute(World, *Graph, Fixed, nullptr, &Why);
+				if (!Planned)
+				{
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned ARR %s: stays the fixed route (%s)"), *Name, *Why);
+					continue;
+				}
+				// "<head> m of the fixed route to the runway exit, <middle> m planned ..."
+				TArray<FString> Words;
+				Why.ParseIntoArrayWS(Words);
+				const float LeaveCm = Words.Num() > 0 ? FCString::Atof(*Words[0]) * 100.f : 0.f;
+				const int32 Planned1 = Why.Find(TEXT("route to the runway exit, "));
+				const float MiddleCm = Planned1 != INDEX_NONE ? FCString::Atof(*Why.Mid(Planned1 + 26)) * 100.f : 0.f;
+				float LeaveAt = 0.f, JoinAt = 0.f;
+				const float LeaveM = TightestBendM(Planned->Spline, LeaveCm - 2500.f, LeaveCm + 2500.f, &LeaveAt);
+				const float JoinM = TightestBendM(Planned->Spline, LeaveCm + MiddleCm - 2500.f, LeaveCm + MiddleCm + 2500.f, &JoinAt);
+				const float MiddleM = TightestBendM(Planned->Spline, LeaveCm, LeaveCm + MiddleCm);
+				++Checked;
+				Tight += FMath::Min(LeaveM, JoinM) < 20.f ? 1 : 0;
+				const FVector L = Planned->GetLocationAt(LeaveAt), J = Planned->GetLocationAt(JoinAt);
+				// The fixed route at the same places
+				auto FixedNear = [Fixed](const FVector& Point)
+				{
+					const float Along = UAircraftMovementComponent::GetDistanceClosestTo(Fixed->Spline, Point);
+					return TightestBendM(Fixed->Spline, Along - 2500.f, Along + 2500.f);
+				};
+				UE_LOG(LogATC, Display, TEXT("CheckPlanned ARR %s: leaves the fixed route at %.0f m, tightest bend there %.0f m (%.0f %.0f) [fixed %.0f m]; joins it again at %.0f m, tightest bend there %.0f m (%.0f %.0f) [fixed %.0f m]; planned part %.0f m%s"),
+					*Name, LeaveCm / 100.f, LeaveM, L.X / 100.f, L.Y / 100.f, FixedNear(L), (LeaveCm + MiddleCm) / 100.f, JoinM, J.X / 100.f, J.Y / 100.f, FixedNear(J), MiddleM,
+					FMath::Min(LeaveM, JoinM) < 20.f ? TEXT(" <-") : TEXT(""));
+				if (!Show.IsEmpty())
+				{
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned show: the planned route"));
+					Profile(Planned->Spline, LeaveCm - 6000.f, LeaveCm + MiddleCm + 6000.f);
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned show: the fixed route"));
+					Profile(Fixed->Spline, UAircraftMovementComponent::GetDistanceClosestTo(Fixed->Spline, L) - 6000.f,
+						UAircraftMovementComponent::GetDistanceClosestTo(Fixed->Spline, J) + 6000.f);
+				}
+				Planned->Destroy();
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("CheckPlanned: %d checked, %d turn more than 5 deg at the start, %d with a bend under 20 m at a change of spline, %d without a planned route"),
+			Checked, Turned, Tight, Failed);
 	}
 
 	/**
@@ -942,6 +1117,94 @@ namespace ATCCommands
 		UE_LOG(LogATC, Display, TEXT("ATC.Claims: %s"), Network->bDrawClaims ? TEXT("shown") : TEXT("hidden"));
 	}
 
+	/** ATC.TopView <x m> <y m> <height m> | off: looks straight down from there (north-west up, as the plots); off = back to the pawn. */
+	void TopView(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		if (!Player)
+		{
+			return;
+		}
+		ACameraActor* Camera = nullptr;
+		for (TActorIterator<ACameraActor> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(TEXT("ATC.TopView")))
+			{
+				Camera = *It;
+			}
+		}
+		const bool bFollow = Args.Num() > 0 && Args[0] == TEXT("follow");
+		if (Args.Num() < 3 && !bFollow)
+		{
+			Player->SetViewTargetWithBlend(Player->GetPawn());
+			UE_LOG(LogATC, Display, TEXT("ATC.TopView: off"));
+			return;
+		}
+		if (!Camera)
+		{
+			FActorSpawnParameters Params;
+			Params.ObjectFlags |= RF_Transient;
+			Camera = World->SpawnActor<ACameraActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+			Camera->Tags.Add(TEXT("ATC.TopView"));
+			Camera->GetCameraComponent()->bConstrainAspectRatio = false;
+			Camera->GetRootComponent()->SetUsingAbsoluteRotation(true);
+		}
+		Camera->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		// Screen up = -Y, screen right = +X: as the pictures of the taxi network
+		const FRotator Down(-89.9f, -90.f, 0.f);
+		if (bFollow)
+		{
+			// Above an aircraft: by callsign, or "planned": the first one taxiing over a planned route
+			const FString Who = Args.Num() > 1 ? Args[1] : TEXT("planned");
+			const float HeightM = Args.Num() > 2 ? FCString::Atof(*Args[2]) : 300.f;
+			AActor* Target = nullptr;
+			if (Who == TEXT("planned"))
+			{
+				for (TActorIterator<AATCAircraft> It(World); It && !Target; ++It)
+				{
+					const UTaxiControllerComponent* Taxi = It->TaxiController;
+					if (Taxi && Taxi->GetTemporaryRoute() && Taxi->GetState() == ETaxiState::Taxiing)
+					{
+						Target = *It;
+					}
+				}
+			}
+			else if (const UTrafficSubsystem* Traffic = World->GetSubsystem<UTrafficSubsystem>())
+			{
+				Target = Traffic->FindAircraft(FName(*Who));
+			}
+			if (!Target)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.TopView: no aircraft %s"), *Who);
+				return;
+			}
+			Camera->AttachToActor(Target, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+			Camera->SetActorRelativeLocation(FVector(0.f, 0.f, HeightM * ATCUnits::MetersToCm));
+			Camera->SetActorRotation(Down);
+			Player->SetViewTargetWithBlend(Camera);
+			// Its own route as a wide white band under the coloured taxi lines: a line leaving the band = it steers onto the next one
+			const AATCAircraft* Aircraft = Cast<AATCAircraft>(Target);
+			const ATaxiRoute* Route = Aircraft && Aircraft->TaxiController ? Aircraft->TaxiController->GetTemporaryRoute() : nullptr;
+			if (Route && Route->Spline)
+			{
+				const USplineComponent* Spline = Route->Spline;
+				const FVector Lift(0.f, 0.f, 25.f);
+				for (float Along = 0.f; Along < Spline->GetSplineLength(); Along += 200.f)
+				{
+					const float To = FMath::Min(Along + 200.f, Spline->GetSplineLength());
+					DrawDebugLine(World, Spline->GetLocationAtDistanceAlongSpline(Along, ESplineCoordinateSpace::World) + Lift,
+						Spline->GetLocationAtDistanceAlongSpline(To, ESplineCoordinateSpace::World) + Lift, FColor::White, true, -1.f, 0, 300.f);
+				}
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.TopView: following %s from %.0f m up%s"), *Target->GetName(), HeightM, Route ? TEXT(", its route in white") : TEXT(""));
+			return;
+		}
+		const FVector Where(FCString::Atof(*Args[0]), FCString::Atof(*Args[1]), FCString::Atof(*Args[2]));
+		Camera->SetActorLocationAndRotation(Where * ATCUnits::MetersToCm, Down);
+		Player->SetViewTargetWithBlend(Camera);
+		UE_LOG(LogATC, Display, TEXT("ATC.TopView: %.0f %.0f m, %.0f m up"), Where.X, Where.Y, Where.Z);
+	}
+
 	/**
 	 * ATC.Network: the taxi network, every reservation, who waits for whom, and what the collision monitor saw.
 	 * ATC.Network plot [callsign] [half size m]: also a picture around that aircraft (or the tower) in Saved/ATC.
@@ -979,6 +1242,40 @@ namespace ATCCommands
 		UE_LOG(LogATC, Display, TEXT("ATC.Shot: %s"), *File);
 	}
 
+	/** ATC.Film <name> <seconds> [every s]: a screenshot every that many game seconds (0.1) into Saved/Screenshots/ATC/<name>/f_00001.png ..., for a video. */
+	void Film(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World || Args.Num() < 2)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.Film <name> <seconds> [every s]"));
+			return;
+		}
+		const FString Folder = FPaths::ProjectSavedDir() / TEXT("Screenshots/ATC") / Args[0];
+		const double End = World->GetTimeSeconds() + FCString::Atof(*Args[1]);
+		const float Every = Args.Num() > 2 ? FMath::Max(FCString::Atof(*Args[2]), 0.01f) : 0.1f;
+		// Every frame the same step of game time and a screenshot of each: an even video, however slow the screenshots are
+		const bool bWasFixed = FApp::UseFixedTimeStep();
+		const double OldStep = FApp::GetFixedDeltaTime();
+		FApp::SetUseFixedTimeStep(true);
+		FApp::SetFixedDeltaTime(Every / FMath::Max(World->GetWorldSettings()->GetEffectiveTimeDilation(), 0.01f));
+		const TSharedRef<int32> Frames = MakeShared<int32>(0);
+		const TWeakObjectPtr<UWorld> WeakWorld(World);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWorld, Folder, End, Frames, bWasFixed, OldStep](float)
+		{
+			const UWorld* Target = WeakWorld.Get();
+			if (!Target || Target->GetTimeSeconds() > End)
+			{
+				FApp::SetUseFixedTimeStep(bWasFixed);
+				FApp::SetFixedDeltaTime(OldStep);
+				UE_LOG(LogATC, Display, TEXT("ATC.Film: %d frames in %s"), *Frames, *Folder);
+				return false;
+			}
+			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("%s/f_%05d.png"), *Folder, ++*Frames), false, false);
+			return true;
+		}));
+		UE_LOG(LogATC, Display, TEXT("ATC.Film: %s for %s s, a frame every %.2f s"), *Folder, *Args[1], Every);
+	}
+
 	FAutoConsoleCommandWithWorldAndArgs ScenarioCommand(TEXT("ATC.Scenario"), TEXT("ATC.Scenario <Name>: start a scenario from /Game/Scenarios"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Scenario));
 	FAutoConsoleCommandWithWorldAndArgs WeatherCommand(TEXT("ATC.Weather"), TEXT("ATC.Weather <Clear|Overcast|Rain|Mist|Snow> [seconds] [precipitation rate 0..1]"),
@@ -999,6 +1296,8 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PlanTaxi));
 	FAutoConsoleCommandWithWorldAndArgs NetworkCheckCommand(TEXT("ATC.NetworkCheck"), TEXT("ATC.NetworkCheck: build the taxi network again and say which routes differ from what the additions during play made"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NetworkCheck));
+	FAutoConsoleCommandWithWorldAndArgs CheckPlannedCommand(TEXT("ATC.CheckPlanned"), TEXT("ATC.CheckPlanned [departures | arrivals]: how smooth the planned routes go on from the pushback and the fixed arrival routes"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CheckPlanned));
 	FAutoConsoleCommandWithWorldAndArgs TowerCommand(TEXT("ATC.Tower"), TEXT("ATC.Tower <Tower.* tag>: go to a tower position"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Tower));
 	FAutoConsoleCommandWithWorldAndArgs KeyCommand(TEXT("ATC.Key"), TEXT("ATC.Key <key> [seconds]: hold a key as if pressed on the keyboard (Right, PageUp, Tab, Two, L ...)"),
@@ -1036,8 +1335,12 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Status));
 	FAutoConsoleCommandWithWorldAndArgs ShotCommand(TEXT("ATC.Shot"), TEXT("ATC.Shot <name> [ui]: screenshot to Saved/Screenshots/ATC (ui: with the widgets)"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Shot));
+	FAutoConsoleCommandWithWorldAndArgs FilmCommand(TEXT("ATC.Film"), TEXT("ATC.Film <name> <seconds> [every s]: screenshots every 0.1 game seconds into Saved/Screenshots/ATC/<name>, for a video"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Film));
 	FAutoConsoleCommandWithWorldAndArgs ClaimsCommand(TEXT("ATC.Claims"), TEXT("ATC.Claims [0|1]: show the reserved taxiway stretches (one colour per aircraft, red = waiting)"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Claims));
+	FAutoConsoleCommandWithWorldAndArgs TopViewCommand(TEXT("ATC.TopView"), TEXT("ATC.TopView <x m> <y m> <height m> | off: look straight down from there (for screenshots)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TopView));
 	FAutoConsoleCommandWithWorldAndArgs NetworkCommand(TEXT("ATC.Network"),
 		TEXT("ATC.Network [plot [callsign] [half size m]]: log the taxi network, every reservation and queue, and the collision monitor; plot = picture in Saved/ATC"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NetworkStatus));

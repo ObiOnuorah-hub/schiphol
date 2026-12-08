@@ -70,6 +70,9 @@ struct ATCAIRCRAFT_API FTaxiRouteSpec
 	/** Where the aircraft stands (main gear): the route starts exactly there, for example at the end of its pushback. */
 	FVector From = FVector::ZeroVector;
 
+	/** The way its nose points there: the route starts straight along it. Zero: any way. */
+	FVector2D FromHeading = FVector2D::ZeroVector;
+
 	/** A departure: the runway end it takes off from (for example 24). The route ends lined up on the centre line. */
 	FName TakeoffEnd;
 };

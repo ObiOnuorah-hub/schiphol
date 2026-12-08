@@ -15,8 +15,9 @@
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
 
-static TAutoConsoleVariable<int32> CVarDynamicRoutes(TEXT("atc.DynamicRoutes"), 0,
-	TEXT("1: taxi routes worked out over the taxi network: departures from their pushback to the runway, arrivals from their runway exit to their stand. ")
+static TAutoConsoleVariable<int32> CVarDynamicRoutes(TEXT("atc.DynamicRoutes"), 1,
+	TEXT("1 (default): taxi routes worked out over the taxi network, one temporary spline per aircraft: departures from their pushback to the runway, ")
+	TEXT("arrivals from their runway exit to their stand. ")
 	TEXT("The fixed routes stay as the fallback (no way found, or no taxi network). 0: the fixed routes (ATC.PlanTaxi for single departures)."));
 
 bool UTrafficSubsystem::UsesDynamicRoutes()
@@ -387,6 +388,37 @@ ATaxiRoute* UTrafficSubsystem::PlanDepartureRoute(AActor* InAircraft, ATaxiRoute
 	}
 	const double StartSeconds = FPlatformTime::Seconds();
 	const FName End(*Tag.Mid(RunwayAt + 4));
+	const UTaxiControllerComponent* Taxi = InAircraft->FindComponentByClass<UTaxiControllerComponent>();
+	const UAircraftTypeData* Type = Taxi ? Taxi->AircraftType.Get() : nullptr;
+	const UAircraftIdentityComponent* Identity = InAircraft->FindComponentByClass<UAircraftIdentityComponent>();
+	ATaxiRoute* Route = PlanDepartureRoute(Push, Fixed, Type, Identity && Identity->Stand ? Identity->Stand->StandTag.GetTagName() : NAME_None);
+	if (!Route)
+	{
+		UE_LOG(LogATC, Warning, TEXT("%s: no way over the taxi network from its pushback to %s, it takes the fixed route"), *Callsign.ToString(), *End.ToString());
+		return nullptr;
+	}
+	FString Stops;
+	for (const FTaxiStop& Stop : Route->GetAllStops())
+	{
+		Stops += FString::Printf(TEXT("%s%s at %.0f m"), Stops.IsEmpty() ? TEXT("") : TEXT(", "), *Stop.Name.ToString(), Stop.Distance / 100.f);
+	}
+	const FVector2D Heading = -FVector2D(Push->GetDirectionAt(Push->GetLength())).GetSafeNormal();
+	UE_LOG(LogATC, Display, TEXT("%s: taxi route planned over the network to %s: %.0f m (fixed %.0f m), made in %.1f ms; heading %s the fixed route's; %s"),
+		*Callsign.ToString(), *End.ToString(), Route->GetLength() / 100.f, Fixed->GetLength() / 100.f, (FPlatformTime::Seconds() - StartSeconds) * 1000.0,
+		FVector2D::DotProduct(Heading, FVector2D(Fixed->GetDirectionAt(0.f)).GetSafeNormal()) > 0.9 ? TEXT("as") : TEXT("NOT as"), Stops.IsEmpty() ? TEXT("no stops") : *Stops);
+	return Route;
+}
+
+ATaxiRoute* UTrafficSubsystem::PlanDepartureRoute(ATaxiRoute* Push, ATaxiRoute* Fixed, const UAircraftTypeData* Type, FName OwnStand)
+{
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	const FString Tag = Fixed ? Fixed->RouteTag.ToString() : FString();
+	const int32 RunwayAt = Tag.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	if (!Graph || !Push || RunwayAt == INDEX_NONE)
+	{
+		return nullptr;
+	}
+	const FName End(*Tag.Mid(RunwayAt + 4));
 	FVector2D Way;
 	const FTaxiGraphRunway* Runway = ATCTaxiPlanner::FindRunwayEnd(*Graph, End, &Way);
 	// Lined up where the fixed route lines up: its first point on the runway centre line going the takeoff way
@@ -401,34 +433,18 @@ ATaxiRoute* UTrafficSubsystem::PlanDepartureRoute(AActor* InAircraft, ATaxiRoute
 			LineupNear = Point;
 		}
 	}
-	const UTaxiControllerComponent* Taxi = InAircraft->FindComponentByClass<UTaxiControllerComponent>();
-	const UAircraftTypeData* Type = Taxi ? Taxi->AircraftType.Get() : nullptr;
-	const UAircraftIdentityComponent* Identity = InAircraft->FindComponentByClass<UAircraftIdentityComponent>();
 	FTaxiPlanRequest Request;
-	Request.OwnStand = Identity && Identity->Stand ? Identity->Stand->StandTag.GetTagName() : NAME_None;
+	Request.OwnStand = OwnStand;
 	Request.WingspanM = Type ? Type->WingspanM : 0.f;
-	// Where the pushback ends; the nose points against the way the tug pushed it
+	// Where the pushback ends; the nose points against the way the tug pushed it (over its last 2 m: a clamped end has no direction)
 	const FVector From = Push->GetLocationAt(Push->GetLength());
-	const FVector2D Heading = -FVector2D(Push->GetDirectionAt(Push->GetLength())).GetSafeNormal();
+	const FVector2D Heading = -FVector2D(From - Push->GetLocationAt(Push->GetLength() - 200.f)).GetSafeNormal();
 	const FTaxiPlan Plan = ATCTaxiPlanner::PlanDeparture(*Graph, Request, From, Heading, End, LineupNear);
 	FTaxiRouteSpec Spec;
 	Spec.Tag = Fixed->RouteTag;
 	Spec.Type = Type;
 	Spec.From = From;
+	Spec.FromHeading = Heading;
 	Spec.TakeoffEnd = End;
-	ATaxiRoute* Route = Plan.IsValid() ? ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Plan, Spec) : nullptr;
-	if (!Route)
-	{
-		UE_LOG(LogATC, Warning, TEXT("%s: no way over the taxi network from its pushback to %s, it takes the fixed route"), *Callsign.ToString(), *End.ToString());
-		return nullptr;
-	}
-	FString Stops;
-	for (const FTaxiStop& Stop : Route->GetAllStops())
-	{
-		Stops += FString::Printf(TEXT("%s%s at %.0f m"), Stops.IsEmpty() ? TEXT("") : TEXT(", "), *Stop.Name.ToString(), Stop.Distance / 100.f);
-	}
-	UE_LOG(LogATC, Display, TEXT("%s: taxi route planned over the network to %s: %.0f m (fixed %.0f m), %d stretches, made in %.1f ms; heading %s the fixed route's; %s"),
-		*Callsign.ToString(), *End.ToString(), Route->GetLength() / 100.f, Fixed->GetLength() / 100.f, Plan.Edges.Num(), (FPlatformTime::Seconds() - StartSeconds) * 1000.0,
-		FVector2D::DotProduct(Heading, FVector2D(Fixed->GetDirectionAt(0.f)).GetSafeNormal()) > 0.9 ? TEXT("as") : TEXT("NOT as"), Stops.IsEmpty() ? TEXT("no stops") : *Stops);
-	return Route;
+	return Plan.IsValid() ? ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Plan, Spec) : nullptr;
 }
