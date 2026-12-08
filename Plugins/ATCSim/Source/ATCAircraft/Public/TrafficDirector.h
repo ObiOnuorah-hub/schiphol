@@ -186,6 +186,13 @@ public:
 	float InitialOccupancy = 0.6f;
 
 	/**
+	 * At most this many aircraft at the gates when the traffic starts, the parked models that come to life included. Each one
+	 * ticks: with every stand of Schiphol a gate (183), InitialOccupancy alone would give about 110 (user 08-12-2026: max 40).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0"))
+	int32 MaxInitialAircraft = 40;
+
+	/**
 	 * Schiphol handles up to about 70 an hour on two landing runways; 30 on the one here keeps the game smooth and still
 	 * busy (user 23-11-2026: "keep it at 30").
 	 */
@@ -369,6 +376,9 @@ private:
 	/** The landing runway in use (GetArrivalRunway). */
 	FString ArrivalRunway;
 
+	/** The last combination with those landings: its departures go on while the landings wait to change (DepartureRouteOf). */
+	int32 LandingCombination = INDEX_NONE;
+
 	/** When the traffic started: the rotation counts from here. */
 	float RotationStart = 0.f;
 
@@ -407,6 +417,15 @@ private:
 
 	/** A stand of a cargo platform (CargoStands): freighters only. */
 	bool IsCargoGate(int32 Gate) const;
+
+	/**
+	 * Another gate whose stand overlaps this one's (closer than 30 m, Schiphol's MARS stands: one wide-body or two
+	 * narrow-bodies on the same place) has an aircraft or one on its way to it: this one is not used meanwhile.
+	 */
+	bool IsSharedStandTaken(int32 Gate);
+
+	/** Per gate the gates whose stands overlap its own (IsSharedStandTaken); made when it is first needed. */
+	TArray<TArray<int32>> SharedStands;
 
 	/** Hour of the day at Schiphol (UTC + 1), 13 when nobody set the clock. */
 	float LocalHour() const;

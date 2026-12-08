@@ -523,8 +523,54 @@ TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, 
 		Why(TEXT("its stand is not in the taxi network"));
 		return Landing;
 	}
+	// Nose first along its lead-in line; a stand whose lead-in line is not in the network (its node on the taxilane where
+	// that line starts, ATC.AddAllStands) any way, the last piece straight onto the stand
+	bool bLeadIn = Graph->Nodes[Goal].Edges.ContainsByPredicate([Graph](int32 Edge) { return Graph->Edges[Edge].Kind == ETaxiEdgeKind::LeadIn; });
+	// A lead-in line that is an island (the bake did not join it to its taxilane, S74 for example): a node of the network
+	// behind the stand in its line instead (15 to 120 m behind the main gear, within 15 m of that line; the nearest), not on
+	// a runway or another stand's line: the last piece straight in along it
+	TSet<int32> Island = { Goal };
+	TArray<int32> Open = { Goal };
+	while (Open.Num() > 0 && Island.Num() <= 12)
+	{
+		const int32 Node = Open.Pop();
+		for (const int32 Edge : Graph->Nodes[Node].Edges)
+		{
+			const int32 Other = Graph->Edges[Edge].A == Node ? Graph->Edges[Edge].B : Graph->Edges[Edge].A;
+			if (!Island.Contains(Other))
+			{
+				Island.Add(Other);
+				Open.Add(Other);
+			}
+		}
+	}
+	if (Island.Num() <= 12)
+	{
+		const FVector2D Forward(Park.GetRotation().GetForwardVector());
+		int32 Nearest = INDEX_NONE;
+		double NearestBehind = 0.0;
+		for (int32 Node = 0; Node < Graph->Nodes.Num(); ++Node)
+		{
+			const FVector2D ToNode = FVector2D(Graph->Nodes[Node].Location - Park.GetLocation());
+			const double Behind = -FVector2D::DotProduct(ToNode, Forward);
+			const double Beside = FMath::Abs(FVector2D::CrossProduct(Forward, ToNode));
+			if (!Island.Contains(Node) && !Graph->Nodes[Node].bOnRunway && Graph->Nodes[Node].Stand.IsNone() && Behind > 1500.0 && Behind < 12000.0 && Beside < 1500.0
+				&& (Nearest == INDEX_NONE || Behind < NearestBehind))
+			{
+				Nearest = Node;
+				NearestBehind = Behind;
+			}
+		}
+		if (Nearest == INDEX_NONE)
+		{
+			Why(TEXT("its stand's lead-in line is not joined to the taxi network"));
+			return Landing;
+		}
+		Goal = Nearest;
+		bLeadIn = false;
+	}
 	Request.GoalNodes = { Goal };
-	Request.GoalHeading = FVector2D(Park.GetRotation().GetForwardVector());
+	Request.GoalHeading = bLeadIn ? FVector2D(Park.GetRotation().GetForwardVector()) : FVector2D::ZeroVector;
 
 	// The exits it can make: at least 450 m of rollout from the touchdown to where it turns off. Exits within 60 m of each
 	// other are one choice (both sides of the runway, two curves onto one line): the one that leads nearer its stand first

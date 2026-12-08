@@ -237,6 +237,11 @@ void ATrafficDirector::UpdateRunwayCombination()
 			ArrivalRunway = Wanted;
 		}
 	}
+	// The last combination with these landings (Mixed -> 18R/36C keeps 18R: then 18R/36C)
+	if (Wanted == ArrivalRunway)
+	{
+		LandingCombination = RunwayCombination;
+	}
 	if (Traffic)
 	{
 		Traffic->LandingRunwayEnd = ArrivalRunway.IsEmpty() ? NAME_None : FName(*ArrivalRunway);
@@ -260,6 +265,18 @@ FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
 	TArray<FString> Runways;
 	const FString* Swap = Combination->Departures.Find(Own);
 	Runways.Add(Swap ? *Swap : Own);
+	// While the landings still wait to change (a departure goes against their new runway) it departs as in the combination of
+	// those landings, not against them (18R/36C -> 06/36L with one for 24 still out: 36C, not 36L, live run 08-12-2026)
+	const FRunwayCombination* Landing = RunwayCombinations.IsValidIndex(LandingCombination) ? &RunwayCombinations[LandingCombination] : nullptr;
+	if (Landing && Landing != Combination && IsSameRunwayOtherWay(Runways[0], ArrivalRunway))
+	{
+		const FString* Before = Landing->Departures.Find(Own);
+		const FString Instead = Before ? *Before : Own;
+		if (!IsSameRunwayOtherWay(Instead, ArrivalRunway) && !IsSameRunwayOtherWay(Instead, Combination->Arrival))
+		{
+			Runways.Insert(Instead, 0);
+		}
+	}
 	for (const TPair<FString, FString>& Pair : Combination->Departures)
 	{
 		Runways.AddUnique(Pair.Value);
@@ -385,14 +402,30 @@ void ATrafficDirector::StartTraffic()
 
 	// A normal day is already going: part of the gates have an aircraft in its turnaround, ready at different times.
 	// A gate with a parked model of the map has one (ParkedModelShare of them): it takes the model's place and leaves
-	// later in the day. The other models are taken away, so fewer aircraft run and their gates are free for arrivals
+	// later in the day. The other models are taken away, so fewer aircraft run and their gates are free for arrivals.
+	// At most MaxInitialAircraft in all: the gates with a model first (every other one, in their order), then the others in
+	// a random order so they stand all over the airport
 	int32 Parked = 0, StandIns = 0, ModelGates = 0;
 	EmptiedGates.Reset();
+	TArray<int32> Order, Others;
 	for (int32 Index = 0; Index < Gates.Num(); ++Index)
+	{
+		if (Gates[Index].ParkedModels.Num() > 0)
+		{
+			Order.Add(Index);
+		}
+		else
+		{
+			Others.Insert(Index, Random.RandRange(0, Others.Num()));
+		}
+	}
+	Order.Append(Others);
+	for (const int32 Index : Order)
 	{
 		const AStand* Stand = Traffic->FindStand(Gates[Index].Stand);
 		UAircraftTypeData* ModelType = Gates[Index].ParkedModels.Num() > 0 ? Gates[Index].ParkedType.LoadSynchronous() : nullptr;
-		if (!Stand || Stand->GetOccupant() || (!ModelType && Random.FRand() > InitialOccupancy))
+		const bool bFull = Parked >= MaxInitialAircraft;
+		if (!Stand || Stand->GetOccupant() || (!ModelType && (bFull || IsSharedStandTaken(Index) || Random.FRand() > InitialOccupancy)))
 		{
 			continue;
 		}
@@ -401,7 +434,7 @@ void ATrafficDirector::StartTraffic()
 			// Evenly spread: model gate k comes to life when the share's count goes up there (0.5: the 1st, 3rd, 5th ...)
 			const bool bComesToLife = FMath::CeilToInt((ModelGates + 1) * ParkedModelShare) > FMath::CeilToInt(ModelGates * ParkedModelShare);
 			++ModelGates;
-			if (!bComesToLife)
+			if (!bComesToLife || bFull || IsSharedStandTaken(Index))
 			{
 				for (AActor* Model : Gates[Index].ParkedModels)
 				{
@@ -773,6 +806,7 @@ int32 ATrafficDirector::PickFreeGate(bool bNeedArrivalRoute, const TSet<int32>& 
 		{
 			bTaken |= Pair.Value == Index;
 		}
+		bTaken = bTaken || IsSharedStandTaken(Index);
 		if (!bTaken)
 		{
 			Free.Add(Index);
@@ -785,6 +819,51 @@ int32 ATrafficDirector::PickFreeGate(bool bNeedArrivalRoute, const TSet<int32>& 
 		Free = Cargo.Num() > 0 ? Cargo : Free;
 	}
 	return Free.Num() > 0 ? Free[Random.RandHelper(Free.Num())] : INDEX_NONE;
+}
+
+bool ATrafficDirector::IsSharedStandTaken(int32 Gate)
+{
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	if (!Traffic || !Gates.IsValidIndex(Gate))
+	{
+		return false;
+	}
+	if (SharedStands.Num() != Gates.Num())
+	{
+		SharedStands.Reset();
+		SharedStands.SetNum(Gates.Num());
+		TArray<FVector> Spots;
+		for (const FTrafficGate& Each : Gates)
+		{
+			const AStand* Stand = Traffic->FindStand(Each.Stand);
+			Spots.Add(Stand ? Stand->GetParkingTransform().GetLocation() : FVector(BIG_NUMBER));
+		}
+		for (int32 A = 0; A < Gates.Num(); ++A)
+		{
+			for (int32 B = A + 1; B < Gates.Num(); ++B)
+			{
+				if (FVector::Dist2D(Spots[A], Spots[B]) < 3000.0)
+				{
+					SharedStands[A].Add(B);
+					SharedStands[B].Add(A);
+				}
+			}
+		}
+	}
+	for (const int32 Other : SharedStands[Gate])
+	{
+		const AStand* Stand = Traffic->FindStand(Gates[Other].Stand);
+		bool bTaken = Stand && Stand->GetOccupant();
+		for (const TPair<FName, int32>& Pair : GateOf)
+		{
+			bTaken |= Pair.Value == Other;
+		}
+		if (bTaken)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void ATrafficDirector::AddPoses(const ATaxiRoute* Route, float FromCm, float ToCm, const UAircraftTypeData* Type, bool bTailFirst, TArray<FTransform>& OutPoses)

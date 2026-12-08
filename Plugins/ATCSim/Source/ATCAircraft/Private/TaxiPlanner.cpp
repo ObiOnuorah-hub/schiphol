@@ -274,6 +274,42 @@ namespace ATCTaxiPlanner
 	 */
 	void AddRunwayStops(ATaxiRoute* Route, const UTaxiGraphData& Graph, const TArray<int32>& Nodes, const UAircraftTypeData* Type, FName TakeoffEnd, float FromCm, float ToCm);
 
+	/**
+	 * The end of a way onto a stand: To, where the main gear parks. The node of a stand made from the map's data (ATC.AddAllStands)
+	 * lies at the nose, a wheelbase ahead of To: where the way passes To (within 8 m, in its last 80 m) it ends there, not on
+	 * to the node and back. The network's line can lie a metre or two beside To: the way moves over to it over its last 40 m
+	 * (a step sideways at the very end is a kink).
+	 */
+	void EndAt(TArray<FVector>& Points, const FVector& To)
+	{
+		double Back = 0.0;
+		for (int32 Index = Points.Num() - 1; Index >= 1 && Back < 8000.0; --Index)
+		{
+			const FVector2D Closest = FMath::ClosestPointOnSegment2D(FVector2D(To), FVector2D(Points[Index - 1]), FVector2D(Points[Index]));
+			if (FVector2D::Distance(Closest, FVector2D(To)) < 800.0 && FVector2D::Distance(Closest, FVector2D(Points[Index])) > 100.0)
+			{
+				const FVector2D Offset = FVector2D(To) - Closest;
+				Points.SetNum(Index);
+				double Along = FVector2D::Distance(Closest, FVector2D(Points.Last()));
+				for (int32 Shift = Points.Num() - 1; Shift >= 0 && Along < 4000.0; --Shift)
+				{
+					const double Weight = 1.0 - Along / 4000.0;
+					if (Shift > 0)
+					{
+						Along += FVector::Dist2D(Points[Shift - 1], Points[Shift]);
+					}
+					Points[Shift] += FVector(Offset * Weight, 0.0);
+				}
+				break;
+			}
+			Back += FVector::Dist2D(Points[Index - 1], Points[Index]);
+		}
+		if (Points.Num() == 0 || FVector::Dist2D(To, Points.Last()) > 100.0)
+		{
+			Points.Add(To);
+		}
+	}
+
 	const FTaxiGraphRunway* FindRunwayEnd(const UTaxiGraphData& Graph, FName End, FVector2D* OutWay)
 	{
 		const FTaxiGraphRunway* Runway = Graph.Runways.FindByPredicate([End](const FTaxiGraphRunway& Each) { return Each.EndA == End || Each.EndB == End; });
@@ -1211,9 +1247,9 @@ namespace ATCTaxiPlanner
 				Rest.Add(Point);
 			}
 		}
-		if (!Spec.To.IsZero() && (Rest.Num() == 0 || FVector::Dist2D(Spec.To, Rest.Last()) > 100.f))
+		if (!Spec.To.IsZero())
 		{
-			Rest.Add(Spec.To);
+			EndAt(Rest, Spec.To);
 		}
 		// Not back past the end of the head (the arc can end beyond where the painted line starts)
 		const FVector2D HeadEnd(Head.Last());

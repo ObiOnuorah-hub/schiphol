@@ -97,6 +97,7 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.CheckRoutes` | Controleert of de taxiroutes van EHAM op het asfalt liggen (log + `Saved/ATC/route_check.png`), waarschuwt als een aankomstroute dwars op zijn stand eindigt, en zet bij elke aankomstroute hoeveel baan erachter ligt (voor de landing) |
 | `ATC.AddParallelRoutes` | Geeft elke EHAM-vertrek- en aankomstroute een parallelle variant over de andere taxibaan, waar die er is (`Alternatives`; plaatje `Saved/ATC/parallel_routes.png`). Opnieuw draaien vervangt ze. Kopie van de map in `Saved/Backup_before_ParallelRoutes` |
 | `ATC.AddParkedGates` | De vliegtuigen die in de EHAM-map geparkeerd staan (statische en skeletal modellen uit `Datasmith/Vliegtuigen`) doen mee in het verkeer: elk krijgt een gate op zijn stand, of houdt de verkeersgate waar hij al op staat. Nieuwe tags gaan eerst in `ATCSimTags.ini`: dan de editor opnieuw starten en nog een keer draaien. Daarna `ATC.CheckRoutes` en `ATC.AddParallelRoutes`. `list` = alleen laten zien. Kopie van de map in `Saved/Backup_before_ParkedGates` |
+| `ATC.AddAllStands [list] [stand...]` | Elke standplaats van het taxinetwerk die nog geen gate is wordt er een (08-12-2026): stand + pushback, de taxiroutes worden live gepland. Een geparkeerd model op de stand hoort bij die gate. Groot (wide-body): vracht en waar de volgende stand 55 m of verder weg is. Vertrek per pier (B, C, H: 24; D t/m G: 36L; de rest de kortste). Alleen een gate als het spel vanaf het eind van de pushback echt een route kan plannen. Nieuwe tags eerst in `ATCSimTags.ini`: editor opnieuw starten en nog een keer draaien. Een tweede run vervangt de eerste. `list` = alleen laten zien. Kopie van de map in `Saved/Backup_before_AllStands` |
 | `ATC.AddEndExits [list]` | Elke gate een aankomst op 27 over de laatste afrit aan het einde van de baan (`Route.EHAM.<gate>.End.Arr27`): daar rolt een landing naartoe als zijn andere afritten bezet zijn. Daarna `ATC.CheckRoutes`. Kopie in `Saved/Backup_before_EndExits` |
 | `ATC.ReplaceMapModels <map> <mesh> <verf> [list]` | Zet ons model op de plek van de geparkeerde modellen uit die Datasmith-map die geen gate zijn (bijv. de kapotte KLM 100 jaar 787-10: `787-10_KLM /Game/Aircraft/Fleet/Bodies/SM_Body_B789 /Game/Aircraft/Fleet/Liveries/MI_b789_K100`) |
 | `ATC.BakeTaxiGraph [list]` | Leest het knooppuntennet (`Data/TaxiGraph/EHAM.txt`, gemaakt door `node Tools/Lines/bake.js`) in als `/Game/Airports/EHAM/Data/DA_TaxiGraph_EHAM` (`UTaxiGraphData`), met de hoogte van de grond. Plaatje in `Saved/ATC/taxigraph_asset.png`. Stap 1 van `Docs/Plan_Knooppuntennetwerk.md` |
@@ -202,8 +203,8 @@ Scenario's: `Spawns` (tijd, spawnpunt of route, aantal, interval) en `bStartTraf
   Beide staan in de log en in `ATC.Network`.
 - In de status staat bijvoorbeeld "Taxiing 0 kt, behind KLM1201". Event: `Event.Taxi.Traffic`.
 
-**Traffic director** (`ATrafficDirector`, in EHAM: `TrafficDirector_EHAM` met 71 gates: 26 van `ATC.SetupEHAM` en 45 van de geparkeerde
-modellen, zie hieronder). Laat een gewone dag zien:
+**Traffic director** (`ATrafficDirector`, in EHAM: `TrafficDirector_EHAM` met 144 gates: 33 van eerder en 111 van `ATC.AddAllStands`,
+zie *Alle standplaatsen* hieronder). Laat een gewone dag zien:
 1. Aankomsten vliegen de eindnadering (6 km, 3° glijpad), flaren, zetten ongeveer 450 m achter de baandrempel neer en remmen af tot 40 kt
    op 36C of 36R. Daarna nemen ze de afrit en taxiën ze naar een vrije gate, het laatste stuk over de lead-in-lijn: neus naar de terminal.
    Kruisend verkeer wacht zolang de landingsbaan bezet is (`bVisibleLandings`, `LandingRunwaySeconds`).
@@ -222,11 +223,33 @@ modellen, zie hieronder). Laat een gewone dag zien:
   aankomst gaat ook alleen naar een gate waarvan het laatste stuk vrij is (een A380 op G9 houdt G7 dicht).
 - **Vertrekmanagement**: hoogstens 5 vertrekkers tegelijk op weg naar dezelfde baan (`MaxDeparturesTaxiing`); de volgende blijft nog even
   aan de gate, zoals met de opstarttijden van CDM.
-- In de editor: `Gates`, `TrafficMix`, `ArrivalsPerHour`, `TurnaroundSeconds`, `InitialOccupancy`, `ParkedModelDepartureSeconds`,
+- In de editor: `Gates`, `TrafficMix`, `ArrivalsPerHour`, `TurnaroundSeconds`, `InitialOccupancy`, `MaxInitialAircraft`, `ParkedModelDepartureSeconds`,
   `MaxDeparturesTaxiing`, `bAutoClearances`, `bStartOnBeginPlay`.
 - Vloot (`DA_TrafficMix_EHAM`): KLM (787-9, 787-10, 777), KLM Cityhopper (E190), Transavia en TUI (737), easyJet, Vueling en Iberia Express (A320),
   Finnair, Lufthansa, Qatar en Singapore (A350), Delta (A330), Korean, American en Air New Zealand (777), Norwegian (787-8), FedEx (777F),
   China Airlines Cargo en NCA (747), Emirates (A380). Maatschappijen zonder stemfragment worden in de radio gespeld (Quebec Tango Romeo ...).
+
+**Alle standplaatsen** (08-12-2026, `ATC.AddAllStands`). Het taxinetwerk heeft 166 standplaatsen. Eerst hadden er 33 een gate, nu 144.
+- 111 nieuw: 34 groot, 19 vracht (R en S), 20 met een geparkeerd model erop. Plaatje: `Saved/ATC/alle_standplaatsen_klaar.png`.
+- **Diepte.** Een stand moet minstens 55 m diep zijn (neus tot einde van de stand), anders staat de staart op de taxibaan erachter
+  (live: een B789 op P10 werd geraakt). Groot (wide-body) pas vanaf 100 m.
+- 22 krijgen geen gate: te ondiep (C14 G71 J82 P10 P12 P15 P16), hun pushback komt niet op het netwerk uit of hun kaartdata klopt
+  niet met de lijn op de grond (B32 C11 D2 D4 D7 E3 G9 H2 M5 P13 P14 PA PB PC PD).
+- Y74 krijgt geen landingen: zijn lijntje ligt los van het netwerk en er is geen taxibaan recht achter de stand.
+  Hij krijgt wel een vliegtuig bij de start, dat gewoon vertrekt.
+- **Overlappende standplaatsen** (minder dan 30 m uit elkaar, zoals de MARS-standen A33/A34/A43): zolang er op de ene een vliegtuig staat
+  of naartoe rijdt, wordt de andere niet gebruikt.
+- **Bij de start hoogstens 40 vliegtuigen aan de gates** (`MaxInitialAircraft`): eerst de gates met een geparkeerd model (om en om),
+  daarna de rest in willekeurige volgorde. Zo staan ze over het hele veld verspreid. 60 % van 144 zou ongeveer 86 vliegtuigen zijn die
+  allemaal meerekenen.
+- **Route tot op de stand.** Bij de nieuwe standplaatsen ligt het punt van de stand in het netwerk bij de neus. De route stopt waar het
+  hoofdlandingsgestel moet staan, schuift over de laatste 40 m rustig naar de stand als de lijn een meter ernaast ligt, en rijdt niet
+  door en terug. Heeft de stand geen eigen lijn in het netwerk (pier A, Y), dan mag de landing van beide kanten komen en rijdt hij het
+  laatste stuk recht de stand op. Ligt het lijntje los (S74 t/m S82, B17, B27), dan rijdt hij naar een taxibaan recht achter de stand.
+- Check: `ATC.CheckPlanned landings all` 715 van de 720 landingen gepland (5 banen, alleen Y74 niet), gemiddeld 9,8 ms;
+  `ATC.CheckPlanned takeoffs all` 432 van de 432.
+- Live 40 min: 19 landingen en 27 starts, geen botsingen, doorstarts of vastlopers, score 98. De 13 aankomsten gingen naar
+  13 verschillende gates, 11 daarvan nieuw.
 
 Gemeten in EHAM (26 okt, 40 min speltijd): 10 landingen, 11 doorstarts, 17 pushbacks, 18 starts, 198 radio-uitzendingen, geen overlap
 en geen vastlopers. De meeste doorstarts: aankomsten van 36C en vertrekken naar 36L rijden ten noorden van de terminal over dezelfde
@@ -263,6 +286,9 @@ Nooit een start tegen de landingen in: 06 is 24 andersom (Kaagbaan), 18R is 36L 
 
 - De starts wisselen meteen. De landingen pas als er geen start meer de andere kant op gaat op hun nieuwe baan
   (dat is een vangnet: in deze volgorde wisselen ze steeds meteen, daarom komt 06/36L na 18R/36C, waar niemand van 24 start). Log: `runways 18R/36C -> 06/36L ...` en `landings now on 06`.
+- Is er toch nog een start voor 24 onderweg (een lange taxi vanaf het vrachtplatform uit Mixed), dan blijven de landingen op 18R.
+  Wie dan vertrekt, gaat zoals in de vorige combinatie (36C), niet naar 36L tegen de landingen in. Eerst wachtten ze dan de hele 5 minuten
+  aan de gate (live 08-12-2026: 80 keer `waits at the gate`, nu 0).
 - Een start wacht bij de stopstreep ook op een landing die de andere kant op nog uitrolt (24 wacht op de laatste van 06).
 - `atc.RunwayRotationMinutes 5` (standaard). `0` = weer op de wind kiezen (7 kt rugwind, 20 kt zijwind, `ATC.Wind`).
 - Zelf kiezen: `atc.Runways 18R/36C` (leeg = de rotatie).

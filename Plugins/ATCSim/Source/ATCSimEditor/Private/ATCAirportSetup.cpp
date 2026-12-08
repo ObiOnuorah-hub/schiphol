@@ -26,6 +26,8 @@
 #include "Stand.h"
 #include "TaxiRoute.h"
 #include "TaxiShape.h"
+#include "TaxiGraphData.h"
+#include "TaxiPlanner.h"
 #include "Algo/Find.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/SkinnedMeshComponent.h"
@@ -4709,6 +4711,396 @@ namespace ATCSetup
 	FAutoConsoleCommand AddParkedGatesCommand(TEXT("ATC.AddParkedGates"),
 		TEXT("ATC.AddParkedGates [list]: the aircraft parked in the EHAM map join the traffic (a gate each, replaced by traffic at the start); saves the map"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&AddParkedGates));
+
+	/** Actor tag of what ATC.AddAllStands placed: a run again replaces it. */
+	const FName AllStandsTag(TEXT("ATCAllStands"));
+
+	/**
+	 * ATC.AddAllStands [list] [stand...]: every stand of the taxi network (DA_TaxiGraph_EHAM) that is no traffic gate yet
+	 * becomes one (user 08-12-2026: all stands of Schiphol get traffic, not only the 33 gates). Its stand and pushback like
+	 * the other gates; the taxi routes are planned live over the network, so there are no fixed ones. A parked model of the
+	 * map on it becomes the gate's model. Wide-bodies on the cargo stands and where the next stand is 55 m away or more, the
+	 * rest narrow-bodies. Departures by pier like ATC.AddParkedGates (B, C, H: 24; D to G: 36L; the others the shortest).
+	 * New gameplay tags go into Config/Tags/ATCSimTags.ini first: then restart the editor and run it again. Saves the map
+	 * (copy first in Saved/Backup_before_AllStands). "list" only logs what it would do; stand names: only those.
+	 */
+	void AddAllStands(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
+		if (!World || World->GetOutermost()->GetName() != MapPackage)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.AddAllStands: open %s first"), *MapPackage);
+			return;
+		}
+		const bool bListOnly = Args.Contains(TEXT("list"));
+		const TArray<FString> Only = Args.FilterByPredicate([](const FString& Arg) { return Arg != TEXT("list"); });
+		ATCMapSurvey::LoadWholeWorld(World);
+		ATrafficDirector* Director = nullptr;
+		for (TActorIterator<ATrafficDirector> It(World); It; ++It)
+		{
+			Director = *It;
+		}
+		FSite Site;
+		const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(World);
+		if (!Director || !Graph || !MakeEHAMSite(World, Site))
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.AddAllStands: no traffic director or taxi network in the map"));
+			return;
+		}
+		const FString Prefix = TEXT("Stand.EHAM.");
+		auto LengthOf = [](const TArray<FVector>& Points)
+		{
+			double Length = 0.0;
+			for (int32 Index = 1; Index < Points.Num(); ++Index)
+			{
+				Length += FVector::Dist2D(Points[Index - 1], Points[Index]);
+			}
+			return Length;
+		};
+
+		// The gates of an earlier run go; the traffic gates stay, with their models
+		TSet<FName> OldStands;
+		for (TActorIterator<AStand> It(World); It; ++It)
+		{
+			if (It->Tags.Contains(AllStandsTag))
+			{
+				OldStands.Add(It->StandTag.GetTagName());
+			}
+		}
+		TSet<FString> GateStands;
+		TSet<const AActor*> GateModels;
+		for (const FTrafficGate& Gate : Director->Gates)
+		{
+			if (!OldStands.Contains(Gate.Stand.GetTagName()))
+			{
+				GateStands.Add(Gate.Stand.ToString().RightChop(Prefix.Len()));
+				for (const AActor* Model : Gate.ParkedModels)
+				{
+					GateModels.Add(Model);
+				}
+			}
+		}
+
+		// Every stand node of the network by name (a traffic gate has a second one at the OSM spot), and the new ones
+		TArray<TPair<FString, FVector>> Nodes;
+		for (const FTaxiGraphNode& Node : Graph->Nodes)
+		{
+			const FString Name = Node.Stand.ToString();
+			if (!Node.Stand.IsNone() && Name.StartsWith(Prefix))
+			{
+				Nodes.Emplace(Name.RightChop(Prefix.Len()), Node.Location);
+			}
+		}
+		TMap<FString, FVector> New;
+		for (const TPair<FString, FVector>& Each : Nodes)
+		{
+			if (!GateStands.Contains(Each.Key) && !New.Contains(Each.Key) && (Only.IsEmpty() || Only.Contains(Each.Key)))
+			{
+				New.Add(Each.Key, Each.Value);
+			}
+		}
+		New.KeySort(TLess<FString>());
+
+		// OSM refs by the network's names (letters and digits only: G1A;G1F is G1AG1F)
+		auto Clean = [](const FString& Ref)
+		{
+			FString Out;
+			for (const TCHAR Char : Ref)
+			{
+				if (FChar::IsAlnum(Char))
+				{
+					Out.AppendChar(Char);
+				}
+			}
+			return Out;
+		};
+		TMap<FString, FString> RefOf;
+		for (const ATCOsm::FElement* Element : Site.Osm.WithTag(TEXT("aeroway"), TEXT("parking_position")))
+		{
+			const FString Ref = Element->Tag(TEXT("ref"));
+			if (!Ref.IsEmpty())
+			{
+				RefOf.Add(Clean(Ref), Ref);
+			}
+		}
+
+		// The map's parked models that are no gate's model yet: the model of the nearest stand within 60 m when that one is new
+		TMap<FString, TArray<TObjectPtr<AActor>>> ModelsOf;
+		TMap<FString, const FParkedModelKind*> KindOf;
+		int32 ModelsLeft = 0;
+		for (const FParkedModel& Parked : FindParkedModels(World))
+		{
+			if (GateModels.Contains(Parked.Actor))
+			{
+				continue;
+			}
+			FString Nearest;
+			double Best = 6000.0;
+			for (const TPair<FString, FVector>& Each : Nodes)
+			{
+				const double Distance = FVector::Dist2D(Each.Value, Parked.Center);
+				if (Distance < Best)
+				{
+					Best = Distance;
+					Nearest = Each.Key;
+				}
+			}
+			const FParkedModelKind* Kind = Algo::FindByPredicate(ParkedModelKinds, [&Parked](const FParkedModelKind& Entry) { return Parked.Model == Entry.Model; });
+			if (!Kind || !New.Contains(Nearest))
+			{
+				UE_LOG(LogATC, Display, TEXT("ATC.AddAllStands: parked model %s (%s) at X=%.0f Y=%.0f m stays as it is: %s"), *Parked.Actor->GetActorLabel(), *Parked.Model,
+					Parked.Center.X / 100.0, Parked.Center.Y / 100.0, !Kind ? TEXT("no aircraft type for it")
+					: Nearest.IsEmpty() ? TEXT("no stand within 60 m") : *FString::Printf(TEXT("beside traffic gate %s"), *Nearest));
+				++ModelsLeft;
+				continue;
+			}
+			ModelsOf.FindOrAdd(Nearest).Add(Parked.Actor);
+			if (!KindOf.Contains(Nearest))
+			{
+				KindOf.Add(Nearest, Kind);   // a second one is a copy on top of it, hidden with it
+			}
+		}
+
+		// The planned departure starts where the pushback ends, nose against the push: there has to be a way over the network
+		// from there to its runway, as the game plans it (a pushback onto paint that the network does not have is no use: M5, PA)
+		auto DepartsFromPushEnd = [Graph, &Prefix](const FDeparture& D, const FString& Name)
+		{
+			if (D.Push.Num() < 2)
+			{
+				return false;
+			}
+			FTaxiPlanRequest Request;
+			Request.OwnStand = FName(*(Prefix + Name));
+			Request.WingspanM = D.Type ? D.Type->WingspanM : 0.f;
+			const FVector2D Heading = -FVector2D(D.Push.Last() - D.Push[D.Push.Num() - 2]).GetSafeNormal();
+			return ATCTaxiPlanner::PlanDeparture(*Graph, Request, D.Push.Last(), Heading, FName(*D.Runway)).IsValid();
+		};
+		UAircraftTypeData* const A320 = LoadType(TEXT("A320"));
+		UAircraftTypeData* const B789 = LoadType(TEXT("B789"));
+		struct FNewGate
+		{
+			FString Name;
+			FDeparture Gate;
+			bool bWide = false;
+			TArray<TObjectPtr<AActor>> Models;
+			UAircraftTypeData* ModelType = nullptr;
+			FString Airline;
+		};
+		TArray<FNewGate> Plans;
+		TArray<FString> MissingTags, NotBuilt;
+		int32 Wide = 0, Cargo = 0, WithModel = 0;
+		for (const TPair<FString, FVector>& Stand : New)
+		{
+			const FString& Name = Stand.Key;
+			const FString* Ref = RefOf.Find(Name);
+			if (!Ref)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.AddAllStands: %s: not in the OSM data, no gate"), *Name);
+				NotBuilt.Add(Name);
+				continue;
+			}
+			// The way it stands: by the map's data, unless the network's lead-in line comes onto the stand more than 25 degrees
+			// another way (E3: the data says south, its painted line and parked model point south-east): then by that line, and
+			// when there is no pushback that way no gate (the data is not to be trusted there)
+			FString StandRef = *Ref;
+			FStandSpot Spot;
+			if (!FindStand(Site, *Ref, Spot))
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.AddAllStands: %s (OSM %s): no lead-in line found, no gate"), *Name, **Ref);
+				NotBuilt.Add(Name);
+				continue;
+			}
+			// Its depth: from where the lead-in line leaves the taxilane to the nose stop. A parked aircraft's tail stands its
+			// length less than that behind the taxilane (P10: a 787 on 53 m stood on it and an A330 taxiing by hit it,
+			// 08-12-2026): under 55 m no gate, wide-bodies only from 100 m
+			const double Depth = FVector::Dist2D(Spot.NoseStop, Spot.TailEnd);
+			if (Depth < 5500.0)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.AddAllStands: %s (OSM %s): only %.0f m deep, a parked tail would stand on the taxilane behind it, no gate"), *Name, **Ref, Depth / 100.0);
+				NotBuilt.Add(Name);
+				continue;
+			}
+			const int32 StandNode = Graph->FindStand(FName(*(Prefix + Name)));
+			if (StandNode != INDEX_NONE)
+			{
+				const FVector2D DataWay = FVector2D(Spot.Direction).GetSafeNormal();
+				FVector2D LineWay = FVector2D::ZeroVector;
+				for (const int32 EdgeIndex : Graph->Nodes[StandNode].Edges)
+				{
+					const FTaxiGraphEdge& Edge = Graph->Edges[EdgeIndex];
+					if (Edge.Kind != ETaxiEdgeKind::LeadIn || Edge.Points.Num() < 2 || Edge.LengthCm < 500.f)
+					{
+						continue;
+					}
+					// Onto the node: from a point at least 5 m before it
+					TArray<FVector> Points = Edge.Points;
+					if (Edge.A == StandNode)
+					{
+						Algo::Reverse(Points);
+					}
+					int32 From = Points.Num() - 2;
+					while (From > 0 && FVector::Dist2D(Points[From], Points.Last()) < 500.0)
+					{
+						--From;
+					}
+					// The line one way or the other (the node can be at either end of it): the way nearest to the data's
+					const FVector2D Into = FVector2D(Points.Last() - Points[From]).GetSafeNormal();
+					for (const FVector2D& Way : { Into, -Into })
+					{
+						if (LineWay.IsZero() || FVector2D::DotProduct(Way, DataWay) > FVector2D::DotProduct(LineWay, DataWay))
+						{
+							LineWay = Way;
+						}
+					}
+				}
+				if (!LineWay.IsZero() && FVector2D::DotProduct(LineWay, DataWay) < FMath::Cos(FMath::DegreesToRadians(25.f)))
+				{
+					const FVector Nose = Graph->Nodes[StandNode].Location;
+					StandRef = FString::Printf(TEXT("#%.0f,%.0f,%.1f"), Nose.X, Nose.Y, FMath::RadiansToDegrees(FMath::Atan2(LineWay.Y, LineWay.X)));
+					UE_LOG(LogATC, Display, TEXT("ATC.AddAllStands: %s: its data points %.0f degrees off the lead-in line of the network, placed along that line (%s)"), *Name,
+						FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector2D::DotProduct(LineWay, DataWay), -1.0, 1.0))), *StandRef);
+				}
+			}
+
+			// Room: the next stand of another name; one within 30 m overlaps this one (the director uses one of them at a time)
+			double Room = TNumericLimits<double>::Max();
+			for (const TPair<FString, FVector>& Other : Nodes)
+			{
+				const double Distance = FVector::Dist2D(Other.Value, Stand.Value);
+				if (Other.Key != Name && Distance >= 3000.0)
+				{
+					Room = FMath::Min(Room, Distance);
+				}
+			}
+			const bool bCargo = Director->CargoStands.ContainsByPredicate([&Name, &Prefix](const FString& Start) { return (Prefix + Name).StartsWith(Start); });
+			FNewGate Plan;
+			Plan.Name = Name;
+			Plan.Models = ModelsOf.FindRef(Name);
+			const FParkedModelKind* Kind = KindOf.FindRef(Name);
+			Plan.ModelType = Kind ? LoadType(Kind->ICAO) : nullptr;
+			Plan.Airline = Kind ? Kind->Airline : TEXT("");
+			Plan.bWide = (Plan.ModelType ? Plan.ModelType->AerodromeCode >= EAerodromeCode::E : bCargo || Room >= 5500.0) && Depth >= 10000.0;
+			UAircraftTypeData* Type = Plan.ModelType ? Plan.ModelType : Plan.bWide ? B789 : A320;
+
+			// Departures by pier like the traffic gates, the other runway only when there is no way; other stands the shortest
+			const FString Pier = Name.Left(1);
+			const FString Preferred = Pier == TEXT("B") || Pier == TEXT("C") || Pier == TEXT("H") ? TEXT("24")
+				: Pier == TEXT("D") || Pier == TEXT("E") || Pier == TEXT("F") || Pier == TEXT("G") ? TEXT("36L") : TEXT("");
+			double Best = 0.0;
+			for (const TCHAR* Runway : { TEXT("36L"), TEXT("24") })
+			{
+				FDeparture D = MakeGate(Name, Runway, TEXT("27"), Type);
+				D.StandRef = StandRef;
+				const double Score = BuildDeparture(Site, D) && DepartsFromPushEnd(D, Name) ? LengthOf(D.Taxi) * (Preferred.IsEmpty() || Preferred == Runway ? 1.0 : 1000.0) : 0.0;
+				if (Score > 0.0 && (Best == 0.0 || Score < Best))
+				{
+					Best = Score;
+					Plan.Gate = D;
+				}
+			}
+			if (Best == 0.0 || Plan.Gate.Push.Num() < 2)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.AddAllStands: %s (OSM %s): no pushback with a way over the taxi network to 24 or 36L, no gate"), *Name, **Ref);
+				NotBuilt.Add(Name);
+				continue;
+			}
+			for (const TCHAR* Ending : { TEXT("Pushback"), TEXT("Rwy24"), TEXT("Rwy36C"), TEXT("Rwy36L"), TEXT("Arr27"), TEXT("Arr06"), TEXT("Arr18C"), TEXT("Arr18R"), TEXT("Arr18L") })
+			{
+				MissingTags.Add(FString::Printf(TEXT("Route.EHAM.%s.%s"), *Name, Ending));
+			}
+			MissingTags.Add(Prefix + Name);
+			UE_LOG(LogATC, Display, TEXT("ATC.AddAllStands: %s (OSM %s): %s%s gate, %.0f m deep, room %.0f m, departs %s, push back facing %s%s"), *Name, **Ref,
+				Plan.bWide ? TEXT("wide-body") : TEXT("narrow-body"), bCargo ? TEXT(" cargo") : TEXT(""), Depth / 100.0, FMath::Min(Room, 99999.0) / 100.0, *Plan.Gate.Runway,
+				*Plan.Gate.Face, Plan.ModelType ? *FString::Printf(TEXT(", parked model %s %s (%d)"), *Plan.ModelType->ICAOType.ToString(), *Plan.Airline, Plan.Models.Num()) : TEXT(""));
+			Wide += Plan.bWide ? 1 : 0;
+			Cargo += bCargo ? 1 : 0;
+			WithModel += Plan.ModelType ? 1 : 0;
+			Plans.Add(Plan);
+		}
+		MissingTags.RemoveAll([](const FString& Name) { return UGameplayTagsManager::Get().RequestGameplayTag(FName(*Name), false).IsValid(); });
+		UE_LOG(LogATC, Display, TEXT("ATC.AddAllStands: %d new gates (%d wide-body, %d cargo, %d with a parked model), %d stands without a gate%s%s; %d parked models stay as they are; %d tags missing"),
+			Plans.Num(), Wide, Cargo, WithModel, NotBuilt.Num(), NotBuilt.Num() > 0 ? TEXT(": ") : TEXT(""), *FString::Join(NotBuilt, TEXT(" ")), ModelsLeft, MissingTags.Num());
+		if (bListOnly)
+		{
+			return;
+		}
+		if (MissingTags.Num() > 0)
+		{
+			const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ATCSim"));
+			const FString Ini = Plugin.IsValid() ? Plugin->GetBaseDir() / TEXT("Config") / TEXT("Tags") / TEXT("ATCSimTags.ini") : FString();
+			FString Lines;
+			for (const FString& Name : MissingTags)
+			{
+				Lines += FString::Printf(TEXT("GameplayTagList=(Tag=\"%s\",DevComment=\"Schiphol stand made a gate by ATC.AddAllStands\")\n"), *Name);
+			}
+			FFileHelper::SaveStringToFile(Lines, *Ini, FFileHelper::EEncodingOptions::ForceAnsi, &IFileManager::Get(), FILEWRITE_Append);
+			UE_LOG(LogATC, Display, TEXT("ATC.AddAllStands: %d new tags in %s; restart the editor and run ATC.AddAllStands again (map not changed)"), MissingTags.Num(), *Ini);
+			return;
+		}
+
+		const FString MapFile = FPackageName::LongPackageNameToFilename(MapPackage, FPackageName::GetMapPackageExtension());
+		const FString Backup = FPaths::ProjectSavedDir() / TEXT("Backup_before_AllStands") / FPaths::GetCleanFilename(MapFile);
+		if (!FPaths::FileExists(Backup))
+		{
+			IFileManager::Get().Copy(*Backup, *MapFile);
+			UE_LOG(LogATC, Display, TEXT("ATC.AddAllStands: map backup %s"), *Backup);
+		}
+
+		// An earlier run: its stands, pushbacks and gates go
+		TArray<AActor*> Old;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->Tags.Contains(AllStandsTag))
+			{
+				Old.Add(*It);
+			}
+		}
+		for (AActor* Actor : Old)
+		{
+			World->EditorDestroyActor(Actor, true);
+		}
+		Director->Modify();
+		Director->Gates.RemoveAll([&OldStands](const FTrafficGate& Gate) { return OldStands.Contains(Gate.Stand.GetTagName()); });
+
+		UBlueprint* StandBlueprint = LoadObject<UBlueprint>(nullptr, TEXT("/ATCSim/Blueprints/BP_Stand.BP_Stand"));
+		UClass* StandClass = StandBlueprint && StandBlueprint->GeneratedClass ? StandBlueprint->GeneratedClass.Get() : AStand::StaticClass();
+		for (FNewGate& Plan : Plans)
+		{
+			FDeparture& D = Plan.Gate;
+			D.PushRoute = SpawnRoute(World, D.PushRouteTag, D.Push);
+			D.PushRoute->bShowLights = false;
+			D.PushRoute->Tags.Add(AllStandsTag);
+			D.PushRoute->RerunConstructionScripts();
+			D.Stand = World->SpawnActor<AStand>(StandClass, D.Parking);
+			D.Stand->StandTag = Tag(D.StandTag);
+			FPushbackOption Option;
+			Option.OptionTag = Tag(FName(FString(TEXT("Pushback.Face")) + D.Face));
+			Option.Route = D.PushRoute;
+			Option.Phraseology = FText::FromString(FString::Printf(TEXT("push back approved, face %s"), *D.Face.ToLower()));
+			D.Stand->PushbackOptions = { Option };
+			D.Stand->SetActorLabel(FString(TEXT("Stand_")) + Plan.Name);
+			D.Stand->SetFolderPath(TEXT("ATC"));
+			D.Stand->Tags.Add(SetupTag);
+			D.Stand->Tags.Add(AllStandsTag);
+
+			FTrafficGate& Gate = Director->Gates.AddDefaulted_GetRef();
+			Gate.Stand = D.Stand->StandTag;
+			Gate.PushbackOption = Option.OptionTag;
+			Gate.DepartureRoute = Tag(D.TaxiRouteTag);
+			Gate.ArrivalRoute = Tag(D.ArrivalRouteTag);
+			Gate.bWideBody = Plan.bWide;
+			Gate.ParkedModels = Plan.Models;
+			Gate.ParkedType = Plan.ModelType;
+			Gate.ParkedAirline = Plan.Airline;
+		}
+		UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
+		UE_LOG(LogATC, Display, TEXT("ATC.AddAllStands: %d new gates placed, director has %d gates, map saved"), Plans.Num(), Director->Gates.Num());
+	}
+
+	FAutoConsoleCommand AddAllStandsCommand(TEXT("ATC.AddAllStands"),
+		TEXT("ATC.AddAllStands [list] [stand...]: every stand of the taxi network becomes a traffic gate (stand + pushback, routes planned live); saves the map"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&AddAllStands));
 
 	/** ATC.SetupEHAM: the gates of EHAMGates with pushback, departure and arrival routes over the painted lines, traffic and scenarios. */
 	void SetupEHAM(const TArray<FString>& Args)
