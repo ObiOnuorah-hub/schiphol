@@ -244,8 +244,13 @@ zie *Alle standplaatsen* hieronder). Laat een gewone dag zien:
 - **Overlappende standplaatsen** (minder dan 30 m uit elkaar, zoals de MARS-standen A33/A34/A43): zolang er op de ene een vliegtuig staat
   of naartoe rijdt, wordt de andere niet gebruikt.
 - **Bij de start hoogstens 40 vliegtuigen aan de gates** (`MaxInitialAircraft`): eerst de gates met een geparkeerd model (om en om),
-  daarna de rest in willekeurige volgorde. Zo staan ze over het hele veld verspreid. 60 % van 144 zou ongeveer 86 vliegtuigen zijn die
-  allemaal meerekenen.
+  daarna de rest naar verhouding over de pieren (de k-de gate van een pier met n gates op plek (k + 0,5) / n, binnen de pier willekeurig).
+  Zo staan ze over het hele veld verspreid. 60 % van 144 zou ongeveer 86 vliegtuigen zijn die allemaal meerekenen.
+- **Balans** (deel 3, 08-12-2026). Een aankomst gaat naar de vrije gate die het minst gebruikt is (`GateUses`: bij de start en per aankomst).
+  Zijn er meer, dan die op de rustigste pier (het kleinste deel van zijn gates bezet), en dan willekeurig. Komt er iemand tegemoet over
+  dat platform, dan probeert hij een andere pier. Live 40 min: 60 gates gebruikt en geen enkele twee keer (was 57, waarvan 3 dubbel);
+  pier G kreeg 4 vliegtuigen (was 0). Live 80 min: 81 gates, geen enkele twee keer, 40 landingen en 58 starts, geen botsingen,
+  doorstarts of vastlopers, score 98. Plaatje: `Saved/ATC/gates_gebalanceerd.png`.
 - **Route tot op de stand.** Bij de nieuwe standplaatsen ligt het punt van de stand in het netwerk bij de neus. De route stopt waar het
   hoofdlandingsgestel moet staan, schuift over de laatste 40 m rustig naar de stand als de lijn een meter ernaast ligt, en rijdt niet
   door en terug. Heeft de stand geen eigen lijn in het netwerk (pier A, Y), dan mag de landing van beide kanten komen en rijdt hij het

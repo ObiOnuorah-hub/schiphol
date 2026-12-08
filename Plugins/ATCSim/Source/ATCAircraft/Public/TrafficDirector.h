@@ -446,6 +446,12 @@ private:
 	/** Per gate the gates whose stands overlap its own (IsSharedStandTaken); made when it is first needed. */
 	TArray<TArray<int32>> SharedStands;
 
+	/** Per gate how often it got an aircraft (at the start or an arrival): PickFreeGate takes the least used first. */
+	TArray<int32> GateUses;
+
+	/** The pier of a gate: the letters of its stand name ("D" for Stand.EHAM.D7). */
+	FString PierOf(int32 Gate) const;
+
 	/** Hour of the day at Schiphol (UTC + 1), 13 when nobody set the clock. */
 	float LocalHour() const;
 

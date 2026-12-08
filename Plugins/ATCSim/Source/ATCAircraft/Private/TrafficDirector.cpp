@@ -433,13 +433,18 @@ void ATrafficDirector::StartTraffic()
 	// A normal day is already going: part of the gates have an aircraft in its turnaround, ready at different times.
 	// A gate with a parked model of the map has one (ParkedModelShare of them): it takes the model's place and leaves
 	// later in the day. The other models are taken away, so fewer aircraft run and their gates are free for arrivals.
-	// At most MaxInitialAircraft in all: the gates with a model first (every other one, in their order), then the others in
-	// a random order so they stand all over the airport
+	// At most MaxInitialAircraft in all: the gates with a model first (every other one, in their order), then the others
+	// spread over the piers in proportion (user 08-12-2026: balanced): the k-th of a pier of n gates at (k + 0.5) / n, in a
+	// random order within the pier
 	int32 Parked = 0, StandIns = 0, ModelGates = 0;
 	EmptiedGates.Reset();
+	GateUses.Init(0, Gates.Num());
 	TArray<int32> Order, Others;
+	TMap<FString, int32> PierSize, PierCount;
+	TMap<int32, float> Turn;
 	for (int32 Index = 0; Index < Gates.Num(); ++Index)
 	{
+		++PierSize.FindOrAdd(PierOf(Index));
 		if (Gates[Index].ParkedModels.Num() > 0)
 		{
 			Order.Add(Index);
@@ -449,6 +454,11 @@ void ATrafficDirector::StartTraffic()
 			Others.Insert(Index, Random.RandRange(0, Others.Num()));
 		}
 	}
+	for (const int32 Index : Others)
+	{
+		Turn.Add(Index, (PierCount.FindOrAdd(PierOf(Index))++ + 0.5f) / PierSize[PierOf(Index)]);
+	}
+	Others.StableSort([&Turn](int32 A, int32 B) { return Turn[A] < Turn[B]; });
 	Order.Append(Others);
 	for (const int32 Index : Order)
 	{
@@ -502,6 +512,7 @@ void ATrafficDirector::StartTraffic()
 			ParkedModelStandIns.Remove(Request.Callsign);
 			continue;
 		}
+		++GateUses[Index];
 		const FName Callsign = Request.Callsign;
 		const FVector2D Wait = ModelType ? ParkedModelDepartureSeconds : FVector2D(10.f, TurnaroundSeconds.Y);
 		FTimerHandle Handle;
@@ -828,15 +839,20 @@ int32 ATrafficDirector::PickFreeGate(bool bNeedArrivalRoute, const TSet<int32>& 
 {
 	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	TArray<int32> Free;
+	TMap<FString, FIntPoint> Piers;   // pier -> its gates, the ones with an aircraft
 	for (int32 Index = 0; Index < Gates.Num(); ++Index)
 	{
 		const AStand* Stand = Traffic ? Traffic->FindStand(Gates[Index].Stand) : nullptr;
-		bool bTaken = !Stand || Stand->GetOccupant() || (bNeedArrivalRoute && !Gates[Index].ArrivalRoute.IsValid()) || Skip.Contains(Index);
+		bool bOccupied = Stand && Stand->GetOccupant();
 		for (const TPair<FName, int32>& Pair : GateOf)
 		{
-			bTaken |= Pair.Value == Index;
+			bOccupied |= Pair.Value == Index;
 		}
-		bTaken = bTaken || IsSharedStandTaken(Index);
+		FIntPoint& Pier = Piers.FindOrAdd(PierOf(Index));
+		++Pier.X;
+		Pier.Y += bOccupied ? 1 : 0;
+		const bool bTaken = !Stand || bOccupied || (bNeedArrivalRoute && !Gates[Index].ArrivalRoute.IsValid()) || Skip.Contains(Index)
+			|| IsSharedStandTaken(Index);
 		if (!bTaken)
 		{
 			Free.Add(Index);
@@ -848,7 +864,32 @@ int32 ATrafficDirector::PickFreeGate(bool bNeedArrivalRoute, const TSet<int32>& 
 		const TArray<int32> Cargo = Free.FilterByPredicate([this](int32 Index) { return IsCargoGate(Index); });
 		Free = Cargo.Num() > 0 ? Cargo : Free;
 	}
+	// Balanced over the airport (user 08-12-2026): the least used free gates first, of those the ones on the quietest pier
+	// (the smallest share of its gates with an aircraft), then by chance
+	auto Score = [this, &Piers](int32 Index)
+	{
+		const FIntPoint& Pier = Piers.FindChecked(PierOf(Index));
+		return (GateUses.IsValidIndex(Index) ? GateUses[Index] : 0) + float(Pier.Y) / FMath::Max(Pier.X, 1);
+	};
+	float Best = BIG_NUMBER;
+	for (const int32 Index : Free)
+	{
+		Best = FMath::Min(Best, Score(Index));
+	}
+	Free = Free.FilterByPredicate([&Score, Best](int32 Index) { return Score(Index) < Best + 0.001f; });
 	return Free.Num() > 0 ? Free[Random.RandHelper(Free.Num())] : INDEX_NONE;
+}
+
+FString ATrafficDirector::PierOf(int32 Gate) const
+{
+	const FString Tag = Gates[Gate].Stand.ToString();
+	const FString Name = Tag.Mid(Tag.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1);
+	int32 Letters = 0;
+	while (Letters < Name.Len() && FChar::IsAlpha(Name[Letters]))
+	{
+		++Letters;
+	}
+	return Name.Left(Letters);
 }
 
 bool ATrafficDirector::IsSharedStandTaken(int32 Gate)
@@ -1029,7 +1070,7 @@ void ATrafficDirector::SpawnArrival()
 	int32 Gate = INDEX_NONE;
 	TArray<FTransform> ArrivalWay;
 	TSet<int32> Blocked;
-	while (Spawner && Traffic && Blocked.Num() < 8 && Gate == INDEX_NONE)
+	for (int32 Try = 0; Spawner && Traffic && Try < 8 && Gate == INDEX_NONE; ++Try)
 	{
 		const int32 Candidate = PickFreeGate(true, Blocked);
 		if (Candidate == INDEX_NONE || !PickType(Candidate, Type, Airlines))
@@ -1081,6 +1122,15 @@ void ATrafficDirector::SpawnArrival()
 			: !Oncoming.IsNone() ? *FString::Printf(TEXT("blocked, %s comes the other way over the platform"), *Oncoming.ToString()) : TEXT("free"), Poses.Num());
 		ArrivalWay = MoveTemp(Way);
 		Blocked.Add(Candidate);
+		// Someone comes the other way over that platform: its other gates would meet it too (the balance takes the quietest
+		// pier first, 3 tries on pier A were all blocked by the same departure; live run 08-12-2026)
+		for (int32 Index = 0; !Oncoming.IsNone() && Index < Gates.Num(); ++Index)
+		{
+			if (PierOf(Index) == PierOf(Candidate))
+			{
+				Blocked.Add(Index);
+			}
+		}
 	}
 	if (Gate == INDEX_NONE)
 	{
@@ -1143,6 +1193,10 @@ void ATrafficDirector::SpawnArrival()
 		return;
 	}
 	TaxiWays.Add(Request.Callsign, MoveTemp(ArrivalWay));
+	if (GateUses.IsValidIndex(Gate))
+	{
+		++GateUses[Gate];
+	}
 	// The landing runway (Route.EHAM.G7.Arr36C -> 36C) stays closed for crossings until the rollout is done
 	const FString RouteName = Request.RouteTag.ToString();
 	const int32 Arr = RouteName.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
