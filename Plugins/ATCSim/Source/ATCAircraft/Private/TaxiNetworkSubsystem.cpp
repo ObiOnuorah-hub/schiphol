@@ -271,6 +271,10 @@ void UTaxiNetworkSubsystem::Build()
 		TWeakObjectPtr<ATaxiRoute> Route;
 		float FromCm = 0.f;
 		float ToCm = 0.f;
+		/** The two-way stretches it reserved ahead, as route and distance: a build must not give them away (09-12-2026: after
+		 * eight builds in a row, a departure's reservation was gone, an arrival took the stretch from the other end and the
+		 * two stood nose to nose for 50 minutes) */
+		TArray<TPair<TWeakObjectPtr<ATaxiRoute>, float>, TInlineAllocator<2>> ReservedAt;
 	};
 	TArray<FKept> Kept;
 	for (const TPair<TObjectKey<AActor>, FClaim>& Pair : Claims)
@@ -281,6 +285,13 @@ void UTaxiNetworkSubsystem::Build()
 			Entry.Route = Tracks[Pair.Value.Track].Route;
 			Entry.FromCm = SampleCm(Pair.Value.First);
 			Entry.ToCm = SampleCm(Pair.Value.Last);
+		}
+		for (const FClaim::FReserved& Ahead : Pair.Value.Reserved)
+		{
+			if (Tracks.IsValidIndex(Ahead.Track) && Tracks[Ahead.Track].Route.IsValid())
+			{
+				Entry.ReservedAt.Add({ Tracks[Ahead.Track].Route, SampleCm(Ahead.From) });
+			}
 		}
 	}
 	Samples.Reset();
@@ -514,6 +525,30 @@ void UTaxiNetworkSubsystem::Build()
 			Hold(Entry.Key, Tracks[Restored.Track].First + Local);
 		}
 		LockUnder(Restored, Restored.First, Restored.Last);
+		// Its reservations ahead again, on the stretches of the new build at the same place (a few samples on: a stretch may
+		// begin a little later now)
+		for (const TPair<TWeakObjectPtr<ATaxiRoute>, float>& At : Entry.ReservedAt)
+		{
+			const int32 TrackIndex = FindTrack(At.Key.Get());
+			if (TrackIndex == INDEX_NONE)
+			{
+				continue;
+			}
+			const FTrack& Track = Tracks[TrackIndex];
+			const int32 From = LocalSample(Track, At.Value);
+			for (int32 Local = From; Local < FMath::Min(From + 8, Track.Num); ++Local)
+			{
+				const int32 TwoWay = Track.TwoWay[Local];
+				if (TwoWay != INDEX_NONE)
+				{
+					if (!Restored.Reserved.ContainsByPredicate([TrackIndex, TwoWay](const FClaim::FReserved& Held) { return Held.Track == TrackIndex && Held.TwoWay == TwoWay; }))
+					{
+						Restored.Reserved.Add({ TrackIndex, TwoWay, Local });
+					}
+					break;
+				}
+			}
+		}
 	}
 
 	for (int32 TrackIndex = 0; CVarLogTwoWay.GetValueOnGameThread() && TrackIndex < Tracks.Num(); ++TrackIndex)

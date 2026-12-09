@@ -288,10 +288,8 @@ void URadioSubsystem::AppendWind(TArray<FName>& Tokens, FString& Text) const
 
 void URadioSubsystem::SayPushbackApproval(const AATCAircraft* Aircraft, FName Callsign)
 {
-	const AStand* Stand = Aircraft->Identity->Stand;
-	FString Direction = Stand && Stand->PushbackOptions.Num() > 0 ? Stand->PushbackOptions[0].OptionTag.ToString() : FString();
-	Direction.RemoveFromStart(TEXT("Pushback.Face"));
-	const FString DirectionText = Direction.ToLower();
+	// The way the planner pushes it (nose towards its runway), else the stand's own pushback
+	const FString DirectionText = Aircraft->PushbackController->GetFace().ToLower();
 	if (DirectionText.IsEmpty())
 	{
 		return;

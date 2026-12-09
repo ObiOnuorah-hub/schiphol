@@ -418,6 +418,15 @@ private:
 	UFUNCTION()
 	void HandleSpawned(AATCAircraft* Aircraft, FName Callsign);
 
+	/**
+	 * Step C: a departure's whole way (pushback, taxi, holding point, line-up) is planned as soon as it stands at its gate:
+	 * PrePlan holds them, PrePlanNext plans one every quarter second (no hitch with 40 parked at the start). Depart plans
+	 * again only when the runway changed by then; after the pushback never.
+	 */
+	void PrePlanNext();
+	TArray<FName> PrePlan;
+	FTimerHandle PrePlanTimer;
+
 	/** A free gate (no aircraft, nothing on the way to it), optionally one that has an arrival route. INDEX_NONE = all taken. */
 	int32 PickFreeGate(bool bNeedArrivalRoute, const TSet<int32>& Skip = TSet<int32>());
 

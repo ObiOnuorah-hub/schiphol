@@ -17,6 +17,24 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnAircraftEvent, AActor*, Aircraf
  * bundles every aircraft event into one OnAircraftEvent, so UI and scenario listen in one place.
  * Actors register themselves in BeginPlay: nobody searches the level.
  */
+/** A departure planned from its stand (step C): the pushback it takes and its taxi route from where that ends. */
+struct ATCAIRCRAFT_API FPlannedDeparture
+{
+	/** The stand's own pushback, or one the planner made (bOwnPush: new and temporary, the caller's). */
+	ATaxiRoute* Push = nullptr;
+	bool bOwnPush = false;
+
+	/** New temporary taxi route with the departure's tag, the caller's. Null: no way. */
+	ATaxiRoute* Taxi = nullptr;
+
+	/** Where the nose points after the planner's pushback: North, East, South or West (empty for the stand's own). */
+	FString Face;
+
+	/** Taxi length (m) after the pushback taken, and after the stand's own (-1: no way from there). */
+	float TaxiM = 0.f;
+	float FixedTaxiM = -1.f;
+};
+
 UCLASS()
 class ATCAIRCRAFT_API UTrafficSubsystem : public UWorldSubsystem
 {
@@ -84,6 +102,17 @@ public:
 	 * new one (PlanDepartureRoute) that it keeps from now on, also while it still waits at its gate. Null: no way.
 	 */
 	ATaxiRoute* PrepareDepartureRoute(AActor* Aircraft, ATaxiRoute* Push, FGameplayTag RouteTag);
+
+	/**
+	 * Step C (09-12-2026): a departure from Stand to RouteTag's runway with the pushback that suits it. The stand's own (Fixed)
+	 * or one the planner makes (ATCTaxiPlanner::Pushbacks: the nose either way along the taxilane behind the stand), whichever
+	 * leaves the cheapest taxi route; the planner's only when that is at least 100 m cheaper. atc.PlannedPushbacks 0: always
+	 * the stand's own.
+	 */
+	FPlannedDeparture PlanDepartureFromStand(const AStand* Stand, ATaxiRoute* Fixed, FGameplayTag RouteTag, const UAircraftTypeData* Type);
+
+	/** atc.PlannedPushbacks 1 (default): PlanDepartureFromStand may push a departure the other way than its stand's own pushback. */
+	static bool UsesPlannedPushbacks();
 
 	/** These departures (callsigns), and the next PlanTaxiNext ones, get a planned taxi route at their pushback (ATC.PlanTaxi). */
 	TSet<FName> PlanTaxiFor;

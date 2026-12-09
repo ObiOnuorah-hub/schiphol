@@ -77,7 +77,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `atc.FixedArrivalRoutes 0` | Standaard (sinds stap 7, deel 3). Vaste aankomstroutes (`Route.*.Arr*`) worden bij Play weggelaten en staan ook niet meer in de EHAM-map: elke landing krijgt een route die het spel zelf uitrekent. Uitrol op de middellijn, de afrit komt uit de afritten van het netwerk (kleine toestellen rond 57 % van de baan, grote rond 70 %), daarna plant het vliegtuig zelf naar zijn gate. Er worden ook routes over de volgende, de laatste en een eerdere afrit gepland, voor als de eigen afrit bezet is. Beide bij opstarten op 1 (oude map): `-ini:Engine:[ConsoleVariables]:atc.FixedDepartureRoutes=1,[ConsoleVariables]:atc.FixedArrivalRoutes=1` (één `-ini:`, een tweede wordt niet gelezen). Stap 7, deel 2 |
 | `ATC.RemoveFixedRoutes [list]` | Editor, met EHAM open: haalt alle vaste vertrek- en aankomstroutes (en hun Alt-, Late-, Early- en End-banen) uit de map en slaat hem op; de pushbacks blijven. Spawnpunten op zo'n route houden de routenaam (`RouteTag`). Andere verwijzingen worden in de log genoemd. `list` = alleen zeggen wat het zou doen. Gedaan op 8-12-2026: 283 routes weg, 33 pushbacks over, back-up in `Saved/Backup_before_Step7Phase3/EHAM.umap`. Stap 7, deel 3 |
 | `ATC.NetworkCheck` | Bouwt het taxinetwerk opnieuw (een paar seconden) en zegt welke routes anders zijn dan wat de toevoegingen tijdens het spel maakten, met de eerste regel die verschilt. Voor het controleren van stap 3. Daarna horen de tijdelijke routes bij de volledige build: weghalen bouwt dan alles opnieuw (6 s) |
-| `ATC.CheckPlanned` | Maakt voor elke gate en afrit de geplande route en zegt hoe soepel de overgang is: van pushback naar taxiroute, en bij aankomst van de vaste route naar de geplande en terug (`departures` of `arrivals` = alleen die, `show tag+tag` = die routes meter voor meter). `landings 27` (of `06`, `18C`, `all`) = elke gate de geplande landing naast de vaste: afrit, lengte, krapste bocht, kruisingen, tijd (`show G7+D43` = die routes meter voor meter, `points` = elke route als punten om 10 m). `takeoffs points` = elke start, met de laatste 800 m als punten om 5 m |
+| `ATC.CheckPlanned` | Maakt voor elke gate en afrit de geplande route en zegt hoe soepel de overgang is: van pushback naar taxiroute, en bij aankomst van de vaste route naar de geplande en terug (`departures` of `arrivals` = alleen die, `show tag+tag` = die routes meter voor meter). `landings 27` (of `06`, `18C`, `all`) = elke gate de geplande landing naast de vaste: afrit, lengte, krapste bocht, kruisingen, tijd (`show G7+D43` = die routes meter voor meter, `points` = elke route als punten om 10 m). `takeoffs` = elke start vanaf de standplaats, met welke pushback (vast of gepland, met richting); `points` erbij = de laatste 800 m als punten om 5 m en de geplande pushbacks |
 | `ATC.Network` | Het taxinetwerk in de log: alle reserveringen, wie op wie wacht, en wat de botsingscontrole zag (`plot` = plaatje in `Saved/ATC`, `plot KLM1023 500` = 500 m rond dat vliegtuig) |
 | `ATC.Claims 1` | De gereserveerde stukken taxibaan boven de taxibanen tekenen (één kleur per vliegtuig, rood = wacht erop) |
 
@@ -351,6 +351,19 @@ tot 15 m naast de lijn. Nu lijnt 24 op bij de drempel via S7E (soms tot 300 m me
 **Lege platforms.** Een platform zonder standplaatsen (de de-icing platforms ten zuiden van 36C) kost 4 keer de lengte (`atc.EmptyApronFactor`).
 Zo rijden ze over de buitenste taxibaan eromheen, niet schuin over het platform. Een lijn telt als "leeg platform" als hij binnen 30 m ligt
 van een platformlijn die meer dan 120 m van elke standplaats ligt (`UTaxiGraphData::OnEmptyApron`).
+
+**Hele route vanaf de gate (stap C).** Zodra een vertrek bij de gate staat (bij de start, of als een aankomst geparkeerd is), plant de director
+zijn hele weg: pushback, taxi, stopstreep en opstellen (`PrePlan`, één per kwart seconde). Bij `Depart` wordt alleen opnieuw gepland
+als de baan intussen gewisseld is; na de pushback nooit meer. De pushback kiest de planner zelf (`PlanDepartureFromStand`): de vaste pushback
+van de standplaats, of een eigen (`ATCTaxiPlanner::Pushbacks`): recht achteruit tot de taxibaan erachter, één bocht van 6-20 m en dan over
+de lijn tot het toestel recht staat, met de neus links of rechts. De eigen wint alleen als de route minstens 100 m goedkoper is.
+De radio zegt de richting ("push back approved, face east"). Voorbeeld: S90 naar 24 nu 1,3 km in plaats van 3,0 km, zonder baan 24 over te steken.
+Check: 52 van de 432 starts duwen nu de andere kant op, samen 23 km minder taxiën. `atc.PlannedPushbacks 0` = altijd de vaste.
+
+**Twee fixes uit de testruns van 09-12-2026.** Als het taxinetwerk opnieuw wordt opgebouwd, houdt elk toestel nu zijn gereserveerde
+tweerichtingsstukken vooruit. Eerst vergat het die: na acht builds achter elkaar stonden een vertrek en een aankomst 50 minuten neus aan neus.
+En een oversteek over een baan wacht nu tot een landing op die baan echt van de baan af is. Eerst gold alleen 120 s vanaf het verschijnen
+op final, en kreeg een oversteek van 06/24 groen terwijl de landing op 06 nog met 28 kt uitrolde.
 
 **Piloten** (`FATCPilot`): 30% rustig, 48% gewoon, 22% vlot. Scheelt iets in taxisnelheid, rotatie, line-up, bank en landing.
 

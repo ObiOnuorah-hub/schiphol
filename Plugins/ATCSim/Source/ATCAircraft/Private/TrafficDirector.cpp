@@ -424,6 +424,7 @@ void ATrafficDirector::StartTraffic()
 	}
 	bRunning = true;
 	Traffic->OnAircraftEvent.AddUniqueDynamic(this, &ATrafficDirector::HandleAircraftEvent);
+	GetWorldTimerManager().SetTimer(PrePlanTimer, this, &ATrafficDirector::PrePlanNext, 0.25f, true);
 
 	// The runway combinations whose landing routes are in the map (at least one gate has one); landings over planned routes:
 	// whose landing runway is in the taxi network
@@ -1269,6 +1270,29 @@ void ATrafficDirector::HandleSpawned(AATCAircraft* Aircraft, FName Callsign)
 	{
 		Aircraft->StandInFor(Gates[*Gate].ParkedModels);
 	}
+	// Parked at its gate from the start: its way out is planned right away (step C)
+	if (FVector::Dist2D(Aircraft->GetActorLocation(), Stand->GetParkingTransform().GetLocation()) < 1000.0)
+	{
+		PrePlan.AddUnique(Callsign);
+	}
+}
+
+void ATrafficDirector::PrePlanNext()
+{
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	while (bRunning && Traffic && PrePlan.Num() > 0 && UTrafficSubsystem::UsesDynamicRoutes())
+	{
+		const FName Callsign = PrePlan[0];
+		PrePlan.RemoveAt(0);
+		AATCAircraft* Aircraft = Cast<AATCAircraft>(Traffic->FindAircraft(Callsign));
+		const int32* Gate = GateOf.Find(Callsign);
+		if (!Aircraft || !Gate || !Aircraft->Identity->Stand || Aircraft->PushbackController->GetState() != EPushbackState::Parked)
+		{
+			continue;   // gone, or on its way already: the next one
+		}
+		Traffic->PrepareDepartureRoute(Aircraft, Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption), DepartureRouteOf(*Gate));
+		return;
+	}
 }
 
 void ATrafficDirector::Depart(FName Callsign)
@@ -1293,9 +1317,19 @@ void ATrafficDirector::Depart(FName Callsign)
 			Random.FRandRange(float(DoorsClosedSeconds.X), FMath::Max(float(DoorsClosedSeconds.Y), float(DoorsClosedSeconds.X))), false);
 		return;
 	}
+	UpdateRunwayCombination();
+	const FGameplayTag DepartureRoute = DepartureRouteOf(*Gate);
+	// Its way from the stand, planned once and kept while it waits (again only when its runway changed before the pushback).
+	// With it the pushback that suits that runway: the stand's own or one the planner made (step C)
+	ATaxiRoute* Push = Aircraft->Identity->Stand ? Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption) : nullptr;
+	if (UTrafficSubsystem::UsesDynamicRoutes())
+	{
+		Traffic->PrepareDepartureRoute(Aircraft, Push, DepartureRoute);
+		Push = Aircraft->PushbackController->GetPlannedPushback() ? Aircraft->PushbackController->GetPlannedPushback() : Push;
+	}
+
 	// No pushback into passing traffic: anything moving within 40 m of the pushback path waits the approval
 	bool bPathClear = true;
-	ATaxiRoute* Push = Aircraft->Identity->Stand ? Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption) : nullptr;
 	for (AActor* OtherActor : Traffic->GetAllAircraft())
 	{
 		const AATCAircraft* Other = Cast<AATCAircraft>(OtherActor);
@@ -1311,9 +1345,6 @@ void ATrafficDirector::Depart(FName Callsign)
 			bPathClear = FMath::PointDistToSegment(Push->Spline->GetLocationAtDistanceAlongSpline(Distance, ESplineCoordinateSpace::World), Tail, Nose) > HalfSpan + 4000.f;
 		}
 	}
-	UpdateRunwayCombination();
-	const FGameplayTag DepartureRoute = DepartureRouteOf(*Gate);
-
 	// Departure management: only a few departures on their way to one runway at a time, the next one waits at its gate
 	const FString RouteName = DepartureRoute.ToString();
 	const FString Runway = TEXT(".Rwy") + RouteName.Mid(RouteName.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4);
@@ -1414,6 +1445,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 		FTimerHandle Handle;
 		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign]() { Depart(Callsign); }),
 			Random.FRandRange(TurnaroundSeconds.X, FMath::Max(TurnaroundSeconds.Y, TurnaroundSeconds.X)), false);
+		PrePlan.AddUnique(Callsign);   // its way out planned right away (step C)
 	}
 	// Pushed back and on its own: the gate is free for the next arrival
 	else if (EventTag == TAG_ATC_Event_Pushback_Completed && Gate)
@@ -1487,6 +1519,29 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 		if (const FLastDeparture* Last = bDeparture ? LastDepartures.Find(Runway) : nullptr)
 		{
 			FreeAt = FMath::Max(FreeAt, Last->Time + WakeDepartureSeconds(Last->Wake, Wake, DepartureIntervalSeconds));
+		}
+	}
+	// Nor while a landing on it is still rolling out, until it has left the runway: the closure from its spawn (LandingRunwaySeconds)
+	// can end before that (09-12-2026: a crossing of 06/24 got its clearance 0.4 s before the landing on 06 handed over at
+	// 28 kt, and the two met on the runway)
+	if (!bDeparture && Traffic)
+	{
+		for (AActor* OtherActor : Traffic->GetAllAircraft())
+		{
+			const AATCAircraft* Other = Cast<AATCAircraft>(OtherActor);
+			if (!Other || Other == Aircraft || Other->IsGoingAround())
+			{
+				continue;
+			}
+			const ATaxiRoute* Arrival = Other->IsLanding() ? Other->GetLandingRoute() : Other->TaxiController->Route.Get();
+			const bool bOnRunway = Arrival && (Other->IsOnRunway() || (!Other->IsLanding() && Arrival->RunwayBeforeStartCm > 0.f
+				&& Other->Movement->Path == Arrival->Spline && Other->Movement->Distance < Arrival->GetRunwayVacatedCm()));
+			const FString Tag = Arrival ? Arrival->RouteTag.ToString() : FString();
+			const int32 Arr = Tag.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+			if (bOnRunway && Arr != INDEX_NONE && Runways.ContainsByPredicate([&Tag, Arr](const FString& Runway) { return Tag.Mid(Arr + 4) == Runway; }))
+			{
+				FreeAt = FMath::Max(FreeAt, Now() + 5.f);
+			}
 		}
 	}
 	if (FreeAt > Now())

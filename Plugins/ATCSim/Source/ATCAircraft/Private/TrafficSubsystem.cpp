@@ -3,6 +3,7 @@
 #include "AircraftIdentityComponent.h"
 #include "AircraftMovementComponent.h"
 #include "AircraftTypeData.h"
+#include "PushbackControllerComponent.h"
 #include "ATCAircraft.h"
 #include "ATCGameplayTags.h"
 #include "ATCUnits.h"
@@ -23,6 +24,14 @@ static TAutoConsoleVariable<int32> CVarDynamicRoutes(TEXT("atc.DynamicRoutes"), 
 bool UTrafficSubsystem::UsesDynamicRoutes()
 {
 	return CVarDynamicRoutes.GetValueOnGameThread() != 0;
+}
+
+static TAutoConsoleVariable<int32> CVarPlannedPushbacks(TEXT("atc.PlannedPushbacks"), 1,
+	TEXT("1 (default): a departure is pushed back the way that suits its runway, the stand's own pushback or one the planner makes (step C). 0: always the stand's own."));
+
+bool UTrafficSubsystem::UsesPlannedPushbacks()
+{
+	return CVarPlannedPushbacks.GetValueOnGameThread() != 0;
 }
 
 static TAutoConsoleVariable<int32> CVarFixedDepartureRoutes(TEXT("atc.FixedDepartureRoutes"), 0,
@@ -399,10 +408,37 @@ ATaxiRoute* UTrafficSubsystem::PrepareDepartureRoute(AActor* InAircraft, ATaxiRo
 	{
 		return Had;
 	}
+	// Step C: planned from its stand, with the pushback that suits its runway; only while it still stands there (never again
+	// after the pushback)
+	UPushbackControllerComponent* Pushback = InAircraft ? InAircraft->FindComponentByClass<UPushbackControllerComponent>() : nullptr;
+	const UAircraftIdentityComponent* Identity = InAircraft ? InAircraft->FindComponentByClass<UAircraftIdentityComponent>() : nullptr;
+	const AStand* Stand = Identity ? Identity->Stand.Get() : nullptr;
+	const bool bAtStand = Pushback && (Pushback->GetState() == EPushbackState::Parked || Pushback->GetState() == EPushbackState::Requested);
+	if (Taxi && Stand && bAtStand && UTaxiGraphData::ForWorld(GetWorld()))
+	{
+		const double StartSeconds = FPlatformTime::Seconds();
+		const FPlannedDeparture Planned = PlanDepartureFromStand(Stand, Push, RouteTag, Taxi->AircraftType.Get());
+		if (Planned.Taxi)
+		{
+			Taxi->SetTemporaryRoute(Planned.Taxi);
+			Pushback->SetPlannedPushback(Planned.bOwnPush ? Planned.Push : nullptr, Planned.Face);
+			const FName Callsign = InAircraft->Implements<UAircraftInfo>() ? IAircraftInfo::Execute_GetCallsign(InAircraft) : NAME_None;
+			UE_LOG(LogATC, Display, TEXT("%s: taxi route planned over the network to %s: %.0f m, made in %.1f ms; pushback %s"), *Callsign.ToString(),
+				*RouteTag.ToString().RightChop(RouteTag.ToString().Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4), Planned.TaxiM,
+				(FPlatformTime::Seconds() - StartSeconds) * 1000.0, Planned.bOwnPush
+				? *FString::Printf(TEXT("planned, facing %s (the stand's own: %s)"), *Planned.Face, Planned.FixedTaxiM < 0.f ? TEXT("no way") : *FString::Printf(TEXT("%.0f m"), Planned.FixedTaxiM))
+				: TEXT("the stand's own"));
+			return Planned.Taxi;
+		}
+	}
 	ATaxiRoute* Route = Taxi ? PlanDepartureRoute(InAircraft, Push, RouteTag) : nullptr;
 	if (Route)
 	{
 		Taxi->SetTemporaryRoute(Route);
+		if (bAtStand)
+		{
+			Pushback->SetPlannedPushback(nullptr, FString());
+		}
 	}
 	return Route;
 }
@@ -472,6 +508,115 @@ ATaxiRoute* UTrafficSubsystem::PlanDepartureRoute(ATaxiRoute* Push, FGameplayTag
 	Spec.FromHeading = Heading;
 	Spec.TakeoffEnd = End;
 	return Plan.IsValid() ? ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Plan, Spec) : nullptr;
+}
+
+FPlannedDeparture UTrafficSubsystem::PlanDepartureFromStand(const AStand* Stand, ATaxiRoute* Fixed, FGameplayTag RouteTag, const UAircraftTypeData* Type)
+{
+	FPlannedDeparture Result;
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	const FString Tag = RouteTag.ToString();
+	const int32 RunwayAt = Tag.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+	if (!Graph || !Stand || RunwayAt == INDEX_NONE)
+	{
+		return Result;
+	}
+	const FName End(*Tag.Mid(RunwayAt + 4));
+	FTaxiPlanRequest Request;
+	Request.OwnStand = Stand->StandTag.GetTagName();
+	Request.WingspanM = Type ? Type->WingspanM : 0.f;
+	const FTaxiGraphRunway* Landing = LandingRunwayEnd.IsNone() ? nullptr : ATCTaxiPlanner::FindRunwayEnd(*Graph, LandingRunwayEnd);
+	Request.LandingRunway = Landing ? Landing->Ref : NAME_None;
+
+	// The stand's own pushback: the taxi starts where it ends, the nose against the way the tug pushed it
+	FTaxiPlan Best;
+	FVector BestFrom = FVector::ZeroVector;
+	FVector2D BestHeading = FVector2D::ZeroVector;
+	float BestScore = TNumericLimits<float>::Max();
+	const FTaxiPushback* BestPush = nullptr;
+	if (Fixed)
+	{
+		BestFrom = Fixed->GetLocationAt(Fixed->GetLength());
+		BestHeading = -FVector2D(BestFrom - Fixed->GetLocationAt(Fixed->GetLength() - 200.f)).GetSafeNormal();
+		Best = ATCTaxiPlanner::PlanDeparture(*Graph, Request, BestFrom, BestHeading, End);
+		if (Best.IsValid())
+		{
+			// The planner's own must be 100 m cheaper: the stand's pushback was built for it, round the parked models too
+			BestScore = Best.Cost + Fixed->GetLength() - 10000.f;
+			Result.FixedTaxiM = Best.LengthCm / 100.f;
+		}
+	}
+	// The planner's: the nose either way along the taxilane behind the stand
+	TArray<FTaxiPushback> Pushes;
+	if (UsesPlannedPushbacks())
+	{
+		TArray<FVector> Others;
+		const FVector Here = Stand->GetParkingTransform().GetLocation();
+		for (const TWeakObjectPtr<AStand>& Other : Stands)
+		{
+			if (Other.IsValid() && Other.Get() != Stand && FVector::DistSquared2D(Other->GetParkingTransform().GetLocation(), Here) < FMath::Square(30000.0))
+			{
+				Others.Add(Other->GetParkingTransform().GetLocation());
+			}
+		}
+		Pushes = ATCTaxiPlanner::Pushbacks(*Graph, Stand->GetParkingTransform(), Type ? Type->GetWheelbaseCm() : 1560.f, Others);
+	}
+	for (const FTaxiPushback& Push : Pushes)
+	{
+		const FTaxiPlan Plan = ATCTaxiPlanner::PlanDeparture(*Graph, Request, Push.Points.Last(), Push.TaxiHeading, End);
+		float PushLength = 0.f;
+		for (int32 Index = 1; Index < Push.Points.Num(); ++Index)
+		{
+			PushLength += FVector::Dist2D(Push.Points[Index - 1], Push.Points[Index]);
+		}
+		if (Plan.IsValid() && Plan.Cost + PushLength < BestScore)
+		{
+			Best = Plan;
+			BestScore = Plan.Cost + PushLength;
+			BestFrom = Push.Points.Last();
+			BestHeading = Push.TaxiHeading;
+			BestPush = &Push;
+		}
+	}
+	if (!Best.IsValid())
+	{
+		return Result;
+	}
+	FTaxiRouteSpec Spec;
+	Spec.Tag = RouteTag;
+	Spec.Type = Type;
+	Spec.From = BestFrom;
+	Spec.FromHeading = BestHeading;
+	Spec.TakeoffEnd = End;
+	Result.Taxi = ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Best, Spec);
+	Result.TaxiM = Best.LengthCm / 100.f;
+	Result.Push = Fixed;
+	if (Result.Taxi && BestPush)
+	{
+		const FGameplayTag PushTag = FGameplayTag::RequestGameplayTag(FName(*FString::Printf(TEXT("Route.%s.Pushback"),
+			*Stand->StandTag.ToString().RightChop(6))), false);
+		ATaxiRoute* Own = ATCTaxiPlanner::SpawnPushbackRoute(GetWorld(), *BestPush, PushTag.IsValid() ? PushTag : Fixed ? Fixed->RouteTag : FGameplayTag());
+		if (Own)
+		{
+			Result.Push = Own;
+			Result.bOwnPush = true;
+			// Facing: the compass word of the nose (true north from the airport, else from the runway's number)
+			FVector2D Way;
+			const FTaxiGraphRunway* Runway = ATCTaxiPlanner::FindRunwayEnd(*Graph, End, &Way);
+			const float NorthYaw = NorthYawDeg.IsSet() ? NorthYawDeg.GetValue()
+				: Runway ? FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X)) - 10.f * FCString::Atof(*End.ToString()) : -90.f;
+			const float Bearing = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(BestHeading.Y, BestHeading.X)) - NorthYaw + 720.f, 360.f);
+			static const TCHAR* Words[] = { TEXT("North"), TEXT("East"), TEXT("South"), TEXT("West") };
+			Result.Face = Words[FMath::RoundToInt(Bearing / 90.f) % 4];
+		}
+		else
+		{
+			// No route for its pushback: the stand's own after all
+			Result.Taxi->Destroy();
+			Result.Taxi = Fixed ? PlanDepartureRoute(Fixed, RouteTag, Type, Stand->StandTag.GetTagName()) : nullptr;
+			Result.TaxiM = Result.Taxi ? Result.Taxi->GetLength() / 100.f : 0.f;
+		}
+	}
+	return Result;
 }
 
 ATaxiRoute* UTrafficSubsystem::PlanDepartureRouteFromGate(FGameplayTag RouteTag, const UAircraftTypeData* Type)

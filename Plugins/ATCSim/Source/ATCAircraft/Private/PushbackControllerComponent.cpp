@@ -1,5 +1,6 @@
 #include "PushbackControllerComponent.h"
 #include "AircraftCommands.h"
+#include "AircraftIdentityComponent.h"
 #include "AircraftMovementComponent.h"
 #include "AircraftTypeData.h"
 #include "ATCUnits.h"
@@ -39,6 +40,11 @@ void UPushbackControllerComponent::EndPlay(const EEndPlayReason::Type EndPlayRea
 	{
 		Tug->Destroy();
 	}
+	// Its own planned pushback goes with it
+	if (ATaxiRoute* Planned = PlannedPush.Get(); Planned && Planned->bTemporary && GetWorld())
+	{
+		Planned->Destroy();
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -58,6 +64,34 @@ float UPushbackControllerComponent::CrewTime(float Seconds) const
 	return FMath::Max(Seconds * (Wake == EWakeCategory::Super ? 1.6f : Wake == EWakeCategory::Heavy ? 1.3f : 1.f) * FMath::FRandRange(0.85f, 1.2f), 0.01f);
 }
 
+void UPushbackControllerComponent::SetPlannedPushback(ATaxiRoute* Route, const FString& Face)
+{
+	ATaxiRoute* Old = PlannedPush.Get();
+	PlannedPush = Route;
+	PlannedFace = Route ? Face : FString();
+	if (Old && Old != Route && Old->bTemporary && Old != PushRoute.Get())
+	{
+		Old->Destroy();
+	}
+}
+
+FString UPushbackControllerComponent::GetFace() const
+{
+	if (PlannedPush.IsValid() && !PlannedFace.IsEmpty())
+	{
+		return PlannedFace;
+	}
+	const AStand* Own = Stand.IsValid() ? Stand.Get() : nullptr;
+	if (!Own)
+	{
+		const UAircraftIdentityComponent* Identity = GetOwner() ? GetOwner()->FindComponentByClass<UAircraftIdentityComponent>() : nullptr;
+		Own = Identity ? Identity->Stand.Get() : nullptr;
+	}
+	FString Face = Own && Own->PushbackOptions.Num() > 0 ? Own->PushbackOptions[0].OptionTag.ToString() : FString();
+	Face.RemoveFromStart(TEXT("Pushback.Face"));
+	return Face;
+}
+
 void UPushbackControllerComponent::SetState(EPushbackState NewState)
 {
 	if (NewState != State)
@@ -75,7 +109,8 @@ bool UPushbackControllerComponent::RequestPushback(const FPushbackRequest& Reque
 		return false;
 	}
 
-	ATaxiRoute* Route = FromStand ? FromStand->FindPushbackRoute(Request.OptionTag) : nullptr;
+	// The one the planner made for it (its nose towards its runway), else the stand's own
+	ATaxiRoute* Route = PlannedPush.IsValid() ? PlannedPush.Get() : FromStand ? FromStand->FindPushbackRoute(Request.OptionTag) : nullptr;
 	if (!Route || !Movement)
 	{
 		UE_LOG(LogATC, Warning, TEXT("%s: no pushback route %s at stand %s."), *GetOwner()->GetName(),

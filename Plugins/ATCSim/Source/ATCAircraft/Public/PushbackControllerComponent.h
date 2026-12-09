@@ -77,6 +77,16 @@ public:
 	/** The pushback it was asked for last: whether it waits for approval, whether it taxis by itself after it. */
 	const FPushbackRequest& GetRequest() const { return ActiveRequest; }
 
+	/**
+	 * A pushback the planner made for this aircraft (step C): used instead of the stand's own when it asks for its pushback.
+	 * Face: the way the nose points after it (North, East, South, West). Its own: destroyed when it gets another or is gone.
+	 */
+	void SetPlannedPushback(ATaxiRoute* Route, const FString& Face);
+	ATaxiRoute* GetPlannedPushback() const { return PlannedPush.Get(); }
+
+	/** The way the nose points after its pushback (Pushback.FaceNorth -> North): the planned one, else the stand's first option. */
+	FString GetFace() const;
+
 	/** Stopped from the tower (the strip panel): the tug stops and waits until it is let go. */
 	void SetTowerHold(bool bHold) { bTowerHold = bHold; }
 	bool IsTowerHeld() const { return bTowerHold; }
@@ -138,6 +148,8 @@ private:
 	FPushbackRequest ActiveRequest;
 	TWeakObjectPtr<AStand> Stand;
 	TWeakObjectPtr<ATaxiRoute> PushRoute;
+	TWeakObjectPtr<ATaxiRoute> PlannedPush;
+	FString PlannedFace;
 	/** Holds the pushback path, logged once per aircraft it waits for. */
 	TWeakObjectPtr<AActor> WaitingFor;
 	FTimerHandle Timer;

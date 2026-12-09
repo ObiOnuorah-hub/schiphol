@@ -35,6 +35,7 @@
 #include "Containers/Ticker.h"
 #include "DrawDebugHelpers.h"
 #include "TrafficSubsystem.h"
+#include "Stand.h"
 #include "WeatherSubsystem.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
@@ -470,7 +471,7 @@ namespace ATCCommands
 	 * where it leaves the fixed route and where it joins it again). The routes are made and removed again.
 	 */
 	/**
-	 * ATC.CheckPlanned takeoffs [<runway> | all]: every gate's departure planned over the network from its pushback to that
+	 * ATC.CheckPlanned takeoffs [<runway> | all] [points | whole]: every gate's departure planned over the network from its pushback to that
 	 * runway (all: 24, 36L and 36C), for its own size of aircraft: length, runways it crosses, the time it took.
 	 */
 	void CheckTakeoffs(const TArray<FString>& Args, UWorld* World)
@@ -486,16 +487,18 @@ namespace ATCCommands
 			UE_LOG(LogATC, Warning, TEXT("ATC.CheckPlanned takeoffs: no traffic, traffic director or taxi network here"));
 			return;
 		}
-		const TArray<FString> Runways = Args.Num() > 1 && Args[1] != TEXT("all") && Args[1] != TEXT("points") ? TArray<FString>{ Args[1] }
+		const TArray<FString> Runways = Args.Num() > 1 && Args[1] != TEXT("all") && Args[1] != TEXT("points") && Args[1] != TEXT("whole") ? TArray<FString>{ Args[1] }
 			: TArray<FString>{ TEXT("24"), TEXT("36L"), TEXT("36C") };
 		// points: the last 800 m of every route (to the line-up on the runway) every 5 m, to lay over the painted lines
-		const bool bPoints = Args.Contains(TEXT("points"));
+		const bool bPoints = Args.Contains(TEXT("points")) || Args.Contains(TEXT("whole"));
+		const bool bWhole = Args.Contains(TEXT("whole"));   // the whole route every 10 m
 		UAircraftTypeData* Narrow = NewObject<UAircraftTypeData>(GetTransientPackage());
 		UAircraftTypeData* Wide = NewObject<UAircraftTypeData>(GetTransientPackage());
 		Wide->AerodromeCode = EAerodromeCode::E;
 		Wide->WingspanM = 64.8f;
 		Wide->LengthM = 73.9f;
-		int32 Planned = 0, Failed = 0;
+		int32 Planned = 0, Failed = 0, OwnPush = 0;
+		double Saved = 0.0;
 		double TotalMs = 0.0, MaxMs = 0.0;
 		for (const FString& Runway : Runways)
 		{
@@ -504,8 +507,28 @@ namespace ATCCommands
 				const FString GateName = Gate.Stand.ToString().RightChop(11);
 				const FGameplayTag RouteTag = ATrafficDirector::ForRunway(Gate.DepartureRoute, Runway);
 				const double StartSeconds = FPlatformTime::Seconds();
-				ATaxiRoute* Route = RouteTag.IsValid() ? Traffic->PlanDepartureRouteFromGate(RouteTag, Gate.bWideBody ? Wide : Narrow) : nullptr;
+				// From the stand, with the pushback that suits the runway (step C): the stand's own or the planner's
+				const AStand* Stand = Traffic->FindStand(Gate.Stand);
+				const FPlannedDeparture Departure = RouteTag.IsValid() && Stand
+					? Traffic->PlanDepartureFromStand(Stand, Stand->FindPushbackRoute(Gate.PushbackOption), RouteTag, Gate.bWideBody ? Wide : Narrow) : FPlannedDeparture();
+				ATaxiRoute* Route = Departure.Taxi;
 				const double Ms = (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
+				if (Departure.bOwnPush && Departure.Push)
+				{
+					++OwnPush;
+					Saved += Departure.FixedTaxiM >= 0.f ? Departure.FixedTaxiM - Departure.TaxiM : 0.f;
+					if (bPoints)
+					{
+						FString PushPoints;
+						for (float Distance = 0.f; Distance <= Departure.Push->GetLength(); Distance += 200.f)
+						{
+							const FVector At = Departure.Push->GetLocationAt(Distance);
+							PushPoints += FString::Printf(TEXT("%.1f %.1f;"), At.X / 100.f, At.Y / 100.f);
+						}
+						UE_LOG(LogATC, Display, TEXT("CheckPlanned PUSH %s %s: %s"), *Runway, *GateName, *PushPoints);
+					}
+					Departure.Push->Destroy();
+				}
 				TotalMs += Ms;
 				MaxMs = FMath::Max(MaxMs, Ms);
 				if (!Route)
@@ -520,12 +543,15 @@ namespace ATCCommands
 				{
 					Crosses += Stop.Name.ToString().StartsWith(TEXT("Runway crossing ")) ? Stop.Name.ToString().RightChop(16) + TEXT(" ") : FString();
 				}
-				UE_LOG(LogATC, Display, TEXT("CheckPlanned TAKEOFF %s %s: %.0f m, crosses %s, %.1f ms"), *Runway, *GateName, Route->GetLength() / 100.f,
-					Crosses.IsEmpty() ? TEXT("none") : *Crosses.TrimEnd(), Ms);
+				UE_LOG(LogATC, Display, TEXT("CheckPlanned TAKEOFF %s %s: %.0f m, crosses %s, %.1f ms; pushback %s"), *Runway, *GateName, Route->GetLength() / 100.f,
+					Crosses.IsEmpty() ? TEXT("none") : *Crosses.TrimEnd(), Ms, Departure.bOwnPush
+					? *FString::Printf(TEXT("planned, facing %s (the stand's own: %s)"), *Departure.Face,
+						Departure.FixedTaxiM < 0.f ? TEXT("no way") : *FString::Printf(TEXT("%.0f m"), Departure.FixedTaxiM))
+					: TEXT("the stand's own"));
 				if (bPoints)
 				{
 					FString Points;
-					for (float Distance = FMath::Max(Route->GetLength() - 80000.f, 0.f); Distance <= Route->GetLength(); Distance += 500.f)
+					for (float Distance = bWhole ? 0.f : FMath::Max(Route->GetLength() - 80000.f, 0.f); Distance <= Route->GetLength(); Distance += bWhole ? 1000.f : 500.f)
 					{
 						const FVector At = Route->GetLocationAt(Distance);
 						Points += FString::Printf(TEXT("%.1f %.1f;"), At.X / 100.f, At.Y / 100.f);
@@ -535,8 +561,8 @@ namespace ATCCommands
 				Route->Destroy();
 			}
 		}
-		UE_LOG(LogATC, Display, TEXT("ATC.CheckPlanned takeoffs: %d planned, %d without a route; %.1f ms on average, %.1f ms at most"),
-			Planned, Failed, Planned + Failed > 0 ? TotalMs / (Planned + Failed) : 0.0, MaxMs);
+		UE_LOG(LogATC, Display, TEXT("ATC.CheckPlanned takeoffs: %d planned, %d without a route; %.1f ms on average, %.1f ms at most; %d pushed back the other way (planned), %.0f m less taxiing"),
+			Planned, Failed, Planned + Failed > 0 ? TotalMs / (Planned + Failed) : 0.0, MaxMs, OwnPush, Saved);
 	}
 
 	void CheckPlanned(const TArray<FString>& Args, UWorld* World)

@@ -1357,4 +1357,174 @@ namespace ATCTaxiPlanner
 		}
 		return Route;
 	}
+
+	namespace
+	{
+		/** Distance from P to the segment A-B (2D). */
+		double DistToSegment2D(const FVector2D& P, const FVector2D& A, const FVector2D& B)
+		{
+			const FVector2D AB = B - A;
+			const double Length2 = AB.SizeSquared();
+			const double T = Length2 > 1e-6 ? FMath::Clamp(FVector2D::DotProduct(P - A, AB) / Length2, 0.0, 1.0) : 0.0;
+			return FVector2D::Distance(P, A + AB * T);
+		}
+	}
+
+	TArray<FTaxiPushback> Pushbacks(const UTaxiGraphData& Graph, const FTransform& Park, float WheelbaseCm, const TArray<FVector>& OtherStands)
+	{
+		TArray<FTaxiPushback> Result;
+		const FVector2D Gear(Park.GetLocation());
+		const FVector2D Axis = -FVector2D(Park.GetRotation().GetForwardVector()).GetSafeNormal();
+		if (Axis.IsNearlyZero())
+		{
+			return Result;
+		}
+		// The taxi lines within 250 m: Lines = the taxilanes it may end on (painted or OSM, no runway, no lead-in);
+		// Near = everything a main gear may be close to (also the lead-ins and the curves between lines)
+		struct FSegment
+		{
+			FVector2D A, B;
+		};
+		TArray<FSegment> Lines, Near;
+		for (const FTaxiGraphEdge& Edge : Graph.Edges)
+		{
+			const bool bTaxi = Edge.Kind == ETaxiEdgeKind::Taxiway || Edge.Kind == ETaxiEdgeKind::Apron;
+			if ((!bTaxi && Edge.Kind != ETaxiEdgeKind::LeadIn) || Edge.Shape == ETaxiEdgeShape::Connector)
+			{
+				continue;
+			}
+			const bool bLine = bTaxi && (Edge.Shape == ETaxiEdgeShape::Line || Edge.Shape == ETaxiEdgeShape::Osm);
+			for (int32 Index = 1; Index < Edge.Points.Num(); ++Index)
+			{
+				const FSegment Segment = { FVector2D(Edge.Points[Index - 1]), FVector2D(Edge.Points[Index]) };
+				if (DistToSegment2D(Gear, Segment.A, Segment.B) < 25000.0)
+				{
+					Near.Add(Segment);
+					if (bLine)
+					{
+						Lines.Add(Segment);
+					}
+				}
+			}
+		}
+		auto NearestTo = [](const TArray<FSegment>& Segments, const FVector2D& Point)
+		{
+			double Best = TNumericLimits<double>::Max();
+			for (const FSegment& Segment : Segments)
+			{
+				Best = FMath::Min(Best, DistToSegment2D(Point, Segment.A, Segment.B));
+			}
+			return Best;
+		};
+
+		// Straight back: the first taxilane the stand's axis crosses (at more than 30 degrees), 10 to 150 m behind the gear
+		double Back = TNumericLimits<double>::Max();
+		FVector2D Along = FVector2D::ZeroVector;
+		for (const FSegment& Segment : Lines)
+		{
+			const FVector2D Direction = (Segment.B - Segment.A).GetSafeNormal();
+			const double Across = Axis ^ Direction;
+			if (FMath::Abs(Across) < 0.5)
+			{
+				continue;
+			}
+			// Gear + Axis * T = A + Direction * U
+			const FVector2D Offset = Segment.A - Gear;
+			const double T = (Offset ^ Direction) / Across;
+			const double U = (Offset ^ Axis) / Across;
+			if (T > 1000.0 && T < 15000.0 && T < Back && U >= 0.0 && U <= FVector2D::Distance(Segment.A, Segment.B))
+			{
+				Back = T;
+				Along = Direction;
+			}
+		}
+		if (Along.IsNearlyZero())
+		{
+			return Result;
+		}
+
+		const double Z = Park.GetLocation().Z;
+		for (const double Sign : { 1.0, -1.0 })
+		{
+			const FVector2D TaxiHeading = Along * Sign;
+			const FVector2D Motion = -TaxiHeading;   // the way the tail goes along the line
+			// As a tug does it: one turn of at most 20 m radius (main gear) that ends on the taxilane
+			const double Turn = FMath::Acos(FMath::Clamp(FVector2D::DotProduct(Axis, Motion), -1.0, 1.0));
+			if (Turn > FMath::DegreesToRadians(150.0))
+			{
+				continue;
+			}
+			const double Tan = FMath::Max(FMath::Tan(Turn * 0.5), 1e-3);
+			const double Radius = FMath::Clamp((Back - 500.0) / Tan, 600.0, 2000.0);
+			const double Tangent = FMath::Min(Radius * Tan, Back);
+			const double Bend = Tangent / Tan;
+			const FVector2D Corner = Gear + Axis * Back;
+			const FVector2D ArcStart = Corner - Axis * Tangent;
+			const double Side = (Axis ^ Motion) > 0.0 ? 1.0 : -1.0;
+			const FVector2D Center = ArcStart + FVector2D(-Axis.Y, Axis.X) * Side * Bend;
+			TArray<FVector> Arc = { FVector(Gear, Z) };
+			const int32 Steps = FMath::Clamp(FMath::CeilToInt(Bend * Turn / 100.0), 4, 60);
+			for (int32 Step = 0; Step <= Steps; ++Step)
+			{
+				Arc.Add(FVector(Center + (ArcStart - Center).GetRotated(FMath::RadiansToDegrees(Side * Turn * Step / Steps)), Z));
+			}
+			// Until it stands straight on the line: as far as the line goes on and the way stays clear of the other stands
+			for (const double Extra : { WheelbaseCm + 3000.0, WheelbaseCm + 1500.0, WheelbaseCm + 500.0 })
+			{
+				const FVector2D End = Corner + Motion * FMath::Max(Extra, Tangent + 100.0);
+				TArray<FVector> Points = Arc;
+				Points.Add(FVector(End, Z));
+				bool bGood = true;
+				// On the taxilane all along the straight part
+				const FVector2D ArcEnd(Arc.Last());
+				const double Straight = FVector2D::Distance(ArcEnd, End);
+				for (double Walked = 0.0; Walked <= Straight && bGood; Walked += 500.0)
+				{
+					bGood = NearestTo(Lines, ArcEnd + (End - ArcEnd).GetSafeNormal() * Walked) < 400.0;
+				}
+				bGood = bGood && NearestTo(Lines, End) < 400.0;
+				// The whole way near the lines, and away from the other stands
+				for (int32 Index = 0; Index < Points.Num() && bGood; ++Index)
+				{
+					const FVector2D At(Points[Index]);
+					bGood = NearestTo(Near, At) < 1200.0
+						&& !OtherStands.ContainsByPredicate([&At](const FVector& Other) { return FVector2D::DistSquared(FVector2D(Other), At) < FMath::Square(2000.0); });
+				}
+				if (bGood)
+				{
+					FTaxiPushback& Push = Result.AddDefaulted_GetRef();
+					Push.Points = MoveTemp(Points);
+					Push.TaxiHeading = TaxiHeading;
+					break;
+				}
+			}
+		}
+		return Result;
+	}
+
+	ATaxiRoute* SpawnPushbackRoute(UWorld* World, const FTaxiPushback& Push, FGameplayTag Tag)
+	{
+		// No bend tighter than a tug turns an airliner about its main gear (6 m), as the stands' own pushbacks
+		const TArray<FVector> Shape = ATCTaxiShape::SmoothBends(ATCTaxiShape::Simplify(Push.Points, 20.f), 600.f);
+		if (!World || Shape.Num() < 2)
+		{
+			return nullptr;
+		}
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		Params.bDeferConstruction = true;
+		ATaxiRoute* Route = World->SpawnActor<ATaxiRoute>(ATaxiRoute::StaticClass(), FTransform::Identity, Params);
+		if (!Route)
+		{
+			return nullptr;
+		}
+		Route->RouteTag = Tag;
+		Route->bTemporary = true;
+		Route->bShowCenterline = false;
+		Route->bShowLights = false;
+		Route->bDrawDebug = false;
+		ATCTaxiShape::SetSplinePoints(Route->Spline, Shape);
+		Route->FinishSpawning(FTransform::Identity);
+		return Route;
+	}
 }

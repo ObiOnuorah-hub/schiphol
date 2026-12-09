@@ -106,8 +106,30 @@ struct ATCAIRCRAFT_API FTaxiRunwayExit
 	float VacatedCm = 0.f;
 };
 
+/** A pushback the planner made: tail first out of the stand and onto the taxilane behind it. */
+struct ATCAIRCRAFT_API FTaxiPushback
+{
+	/** The main gear's way, from the stand to where the tug lets go (world, cm). */
+	TArray<FVector> Points;
+
+	/** The way the nose points when the tug lets go: the way it taxis on. */
+	FVector2D TaxiHeading = FVector2D::ZeroVector;
+};
+
 namespace ATCTaxiPlanner
 {
+	/**
+	 * The pushbacks a tug can do from a stand (step C, 09-12-2026), as the stands were built (ATC.AddAllStands): straight
+	 * back from Park (the parked main gear, X = the nose) to the taxilane line behind it, one turn of 6 to 20 m radius onto
+	 * that line and along it until the aircraft stands straight on it. One with the nose each way along the line, where the
+	 * line goes on that far; the main gear within 12 m of a taxi line and 20 m from the main gear of every other stand
+	 * (OtherStands). Empty when there is no taxilane straight behind the stand: then the stand's own pushback stays.
+	 */
+	ATCAIRCRAFT_API TArray<FTaxiPushback> Pushbacks(const UTaxiGraphData& Graph, const FTransform& Park, float WheelbaseCm, const TArray<FVector>& OtherStands);
+
+	/** A pushback as a route (transient, Tag): from the stand to where the tug lets go, like the stands' own. */
+	ATCAIRCRAFT_API ATaxiRoute* SpawnPushbackRoute(UWorld* World, const FTaxiPushback& Push, FGameplayTag Tag);
+
 	/** The runway with this threshold (for example 24) and the way one takes off or lands from it; null when there is none. */
 	ATCAIRCRAFT_API const FTaxiGraphRunway* FindRunwayEnd(const UTaxiGraphData& Graph, FName End, FVector2D* OutWay = nullptr);
 
