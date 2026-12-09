@@ -897,6 +897,28 @@ namespace ATCCommands
 			UE_LOG(LogATC, Display, TEXT("ATC.LookAt: at the %s (leave with ATC.Tower)"), *Args[0]);
 			return;
 		}
+		// "dir <compass degrees> [pitch] [field of view]": look that way from where you are (north 0, east 90), for views all round
+		if (Args[0] == TEXT("dir") && Args.Num() > 1)
+		{
+			const UTrafficSubsystem* Traffic = World->GetSubsystem<UTrafficSubsystem>();
+			const float North = Traffic && Traffic->NorthYawDeg.IsSet() ? Traffic->NorthYawDeg.GetValue() : 0.f;
+			const FRotator Look(Args.Num() > 2 ? FCString::Atof(*Args[2]) : -3.f, North + FCString::Atof(*Args[1]), 0.f);
+			Controller->SetControlRotation(Look);
+			if (APawn* Pawn = Controller->GetPawn())
+			{
+				Pawn->SetActorRotation(Look);
+				// 5th number: step that many metres forward (out through the glass of the cab, for a clear view)
+				if (Args.Num() > 4)
+				{
+					Pawn->AddActorWorldOffset(Look.Vector().GetSafeNormal2D() * FCString::Atof(*Args[4]) * 100.f);
+				}
+			}
+			if (Args.Num() > 3)
+			{
+				Controller->PlayerCameraManager->SetFOV(FCString::Atof(*Args[3]));
+			}
+			return;
+		}
 		if (Args[0].StartsWith(TEXT("Screen")))
 		{
 			for (TActorIterator<AMonitorDisplay> It(World); It; ++It)
@@ -932,6 +954,25 @@ namespace ATCCommands
 		{
 			Controller->PlayerCameraManager->SetFOV(FCString::Atof(*Args[1]));
 		}
+	}
+
+	/** ATC.Scenery [0|1]: the buildings around the airport from OpenStreetMap (actors with tag ATCScenery) off or on; alone: count them. */
+	void Scenery(const TArray<FString>& Args, UWorld* World)
+	{
+		int32 Count = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (!It->Tags.Contains(TEXT("ATCScenery")))
+			{
+				continue;
+			}
+			++Count;
+			if (Args.Num() > 0)
+			{
+				It->SetActorHiddenInGame(FCString::Atoi(*Args[0]) == 0);
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.Scenery: %d tiles%s"), Count, Args.Num() > 0 ? (FCString::Atoi(*Args[0]) ? TEXT(" on") : TEXT(" off")) : TEXT(""));
 	}
 
 	/** Leaves the tower: a view beside and above an aircraft, for the instructor and for checking traffic. */
@@ -1577,6 +1618,8 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Camera));
 	FAutoConsoleCommandWithWorldAndArgs LookAtCommand(TEXT("ATC.LookAt"), TEXT("ATC.LookAt <Callsign | Screen<number>> [FOV]: turn the view towards an aircraft (binoculars) or a tower screen"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LookAt));
+	FAutoConsoleCommandWithWorldAndArgs SceneryCommand(TEXT("ATC.Scenery"), TEXT("ATC.Scenery [0|1]: the OpenStreetMap buildings around the airport off or on"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Scenery));
 	FAutoConsoleCommandWithWorldAndArgs WatchCommand(TEXT("ATC.Watch"), TEXT("ATC.Watch <Callsign|landing|takeoff> [distance m]: view an aircraft from close by (leave with ATC.Tower)"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Watch));
 	FAutoConsoleCommandWithWorldAndArgs TurnCommand(TEXT("ATC.Turn"), TEXT("ATC.Turn <yaw> [pitch]: turn the view by degrees"),

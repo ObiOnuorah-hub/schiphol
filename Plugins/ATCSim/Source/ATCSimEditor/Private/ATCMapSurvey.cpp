@@ -5,7 +5,10 @@
 #include "TaxiShape.h"
 #include "Algo/Reverse.h"
 #include "ATCUnits.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Internationalization/Regex.h"
+#include "Misc/FileHelper.h"
 #include "Editor.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
@@ -1429,6 +1432,140 @@ namespace ATCMapSurvey
 
 	FAutoConsoleCommand PostProcessCommand(TEXT("ATC.MapPostProcess"), TEXT("Exposure and bloom overrides of the post process volumes in the editor map"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&MapPostProcess));
+	/** ATC.MapBoxes: every visible mesh component of the editor map as a box (metres) in Saved/ATC/map_boxes.txt, to plot what is built where. */
+	void MapBoxes(const TArray<FString>& Args)
+	{
+		UWorld* World = EditorWorld();
+		if (!World)
+		{
+			return;
+		}
+		FString Text = TEXT("# actor mesh minX minY minZ maxX maxY maxZ (m)\n");
+		int32 Count = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			TInlineComponentArray<UStaticMeshComponent*> Components(*It);
+			for (const UStaticMeshComponent* Component : Components)
+			{
+				if (!Component->GetStaticMesh() || !Component->IsVisible())
+				{
+					continue;
+				}
+				const FBox Box = Component->Bounds.GetBox();
+				Text += FString::Printf(TEXT("%s %s %.1f %.1f %.1f %.1f %.1f %.1f\n"), *It->GetActorLabel().Replace(TEXT(" "), TEXT("_")), *Component->GetStaticMesh()->GetName().Replace(TEXT(" "), TEXT("_")),
+					Box.Min.X / 100.0, Box.Min.Y / 100.0, Box.Min.Z / 100.0, Box.Max.X / 100.0, Box.Max.Y / 100.0, Box.Max.Z / 100.0);
+				++Count;
+			}
+		}
+		const FString File = FPaths::ProjectSavedDir() / TEXT("ATC/map_boxes.txt");
+		FFileHelper::SaveStringToFile(Text, *File);
+		UE_LOG(LogATC, Display, TEXT("ATC.MapBoxes: %d boxes in %s"), Count, *File);
+	}
+
+	/**
+	 * ATC.MapGrids [half size km] [cell m]: two height grids of the editor map around the origin, for placing the OSM buildings:
+	 * Saved/ATC/grid_ground.bin = the highest point of the terrain meshes per cell, grid_built.bin = the highest point of
+	 * everything else (buildings, bridges, masts; not the aircraft models, trees, hidden meshes and our own OSM tiles
+	 * with tag ATCScenery). int16 decimetres, -32768 = nothing,
+	 * rows from -Y to +Y, in each row -X to +X. grid.txt holds the size.
+	 */
+	void MapGrids(const TArray<FString>& Args)
+	{
+		UWorld* World = EditorWorld();
+		if (!World)
+		{
+			return;
+		}
+		const double Half = (Args.Num() > 0 ? FCString::Atod(*Args[0]) : 8.0) * 100000.0;
+		const double Cell = (Args.Num() > 1 ? FCString::Atod(*Args[1]) : 5.0) * 100.0;
+		const int32 N = FMath::CeilToInt(2.0 * Half / Cell);
+		TArray<int16> Ground, Built;
+		Ground.Init(MIN_int16, N * N);
+		Built.Init(MIN_int16, N * N);
+		auto Put = [&](TArray<int16>& Grid, int32 X, int32 Y, double Z)
+		{
+			if (X >= 0 && Y >= 0 && X < N && Y < N)
+			{
+				int16& Value = Grid[Y * N + X];
+				Value = FMath::Max<int16>(Value, static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Z / 10.0), -32000, 32000)));
+			}
+		};
+		auto Triangle = [&](TArray<int16>& Grid, const FVector& A, const FVector& B, const FVector& C)
+		{
+			const double AX = (A.X + Half) / Cell, AY = (A.Y + Half) / Cell, BX = (B.X + Half) / Cell, BY = (B.Y + Half) / Cell, CX = (C.X + Half) / Cell, CY = (C.Y + Half) / Cell;
+			const int32 X0 = FMath::Max(0, FMath::FloorToInt(FMath::Min3(AX, BX, CX))), X1 = FMath::Min(N - 1, FMath::FloorToInt(FMath::Max3(AX, BX, CX)));
+			const int32 Y0 = FMath::Max(0, FMath::FloorToInt(FMath::Min3(AY, BY, CY))), Y1 = FMath::Min(N - 1, FMath::FloorToInt(FMath::Max3(AY, BY, CY)));
+			if (X0 > X1 || Y0 > Y1)
+			{
+				return;
+			}
+			// Small triangles: their corners; the highest corner counts for the cells it touches
+			Put(Grid, FMath::FloorToInt(AX), FMath::FloorToInt(AY), A.Z);
+			Put(Grid, FMath::FloorToInt(BX), FMath::FloorToInt(BY), B.Z);
+			Put(Grid, FMath::FloorToInt(CX), FMath::FloorToInt(CY), C.Z);
+			const double D = (BX - AX) * (CY - AY) - (CX - AX) * (BY - AY);
+			if (FMath::Abs(D) < 1e-9)
+			{
+				return;
+			}
+			for (int32 Y = Y0; Y <= Y1; ++Y)
+			{
+				for (int32 X = X0; X <= X1; ++X)
+				{
+					const double PX = X + 0.5, PY = Y + 0.5;
+					const double U = ((PX - AX) * (CY - AY) - (CX - AX) * (PY - AY)) / D, V = ((BX - AX) * (PY - AY) - (PX - AX) * (BY - AY)) / D;
+					if (U >= 0.0 && V >= 0.0 && U + V <= 1.0)
+					{
+						Put(Grid, X, Y, A.Z + (B.Z - A.Z) * U + (C.Z - A.Z) * V);
+					}
+				}
+			}
+		};
+		const FRegexPattern Skip(TEXT("KLM_|Emirates|Boeing|Airbus|Tree|Aircraft|Fleet|TowerScreen|TowerStrip"), ERegexPatternFlags::CaseInsensitive);
+		int32 Meshes = 0, Triangles = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			const FString Label = It->GetActorLabel();
+			const bool bTerrain = Label.Contains(TEXT("terrain"), ESearchCase::IgnoreCase);
+			FRegexMatcher Matcher(Skip, Label);
+			if ((!bTerrain && Matcher.FindNext()) || It->Tags.Contains(TEXT("ATCScenery")))
+			{
+				continue;
+			}
+			TInlineComponentArray<UStaticMeshComponent*> Components(*It);
+			for (const UStaticMeshComponent* Component : Components)
+			{
+				const FMeshDescription* Description = Component->GetStaticMesh() && Component->IsVisible() && !Component->IsA<UInstancedStaticMeshComponent>()
+					? Component->GetStaticMesh()->GetMeshDescription(0) : nullptr;
+				const FBox Box = Component->Bounds.GetBox();
+				if (!Description || Box.Max.X < -Half || Box.Max.Y < -Half || Box.Min.X > Half || Box.Min.Y > Half)
+				{
+					continue;
+				}
+				FStaticMeshConstAttributes Attributes(*Description);
+				const TVertexAttributesConstRef<FVector3f> Positions = Attributes.GetVertexPositions();
+				const FTransform Transform = Component->GetComponentTransform();
+				TArray<int16>& Grid = bTerrain ? Ground : Built;
+				for (const FTriangleID Id : Description->Triangles().GetElementIDs())
+				{
+					const TArrayView<const FVertexID> V = Description->GetTriangleVertices(Id);
+					Triangle(Grid, Transform.TransformPosition(FVector(Positions[V[0]])), Transform.TransformPosition(FVector(Positions[V[1]])), Transform.TransformPosition(FVector(Positions[V[2]])));
+					++Triangles;
+				}
+				++Meshes;
+			}
+		}
+		const FString Dir = FPaths::ProjectSavedDir() / TEXT("ATC");
+		FFileHelper::SaveArrayToFile(TArrayView<const uint8>(reinterpret_cast<const uint8*>(Ground.GetData()), Ground.Num() * 2), *(Dir / TEXT("grid_ground.bin")));
+		FFileHelper::SaveArrayToFile(TArrayView<const uint8>(reinterpret_cast<const uint8*>(Built.GetData()), Built.Num() * 2), *(Dir / TEXT("grid_built.bin")));
+		FFileHelper::SaveStringToFile(FString::Printf(TEXT("half_m %.1f\ncell_m %.2f\nn %d\n"), Half / 100.0, Cell / 100.0, N), *(Dir / TEXT("grid.txt")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+		UE_LOG(LogATC, Display, TEXT("ATC.MapGrids: %d meshes, %d triangles, %dx%d cells of %.1f m in %s"), Meshes, Triangles, N, N, Cell / 100.0, *Dir);
+	}
+
+	FAutoConsoleCommand GridsCommand(TEXT("ATC.MapGrids"), TEXT("ATC.MapGrids [half size km] [cell m]: ground and built height grids in Saved/ATC"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&MapGrids));
+	FAutoConsoleCommand BoxesCommand(TEXT("ATC.MapBoxes"), TEXT("Every visible mesh component of the editor map as a box in Saved/ATC/map_boxes.txt"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&MapBoxes));
 	FAutoConsoleCommand FindCommand(TEXT("ATC.MapFind"), TEXT("ATC.MapFind <filter>: mesh components by mesh or material name"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&MapFind));
 	FAutoConsoleCommand NearCommand(TEXT("ATC.MapNear"), TEXT("ATC.MapNear <x m> <y m> <radius m>: meshes around a point plus height profile of the tallest"),

@@ -69,6 +69,8 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Scenario Showcase` | Start een scenario uit `/Game/Scenarios` |
 | `ATC.Shot naam` | Screenshot naar `Saved/Screenshots/ATC` (`ATC.Shot naam ui`: met de widgets) |
 | `ATC.TopView follow EZY1630 170` | Recht van boven meekijken met een vliegtuig, 170 m hoog; zijn route als witte band (`ATC.TopView x y hoogte` = vaste plek in m, `off` = terug) |
+| `ATC.LookAt dir 40 -2 18 14` | Vanuit de toren naar richting 40° (t.o.v. noord) kijken, 2° omlaag, beeldhoek 18°, 14 m naar voren (buiten het glas). Voor de rondom-foto's |
+| `ATC.Scenery 0` | De OSM-gebouwen rond Schiphol uit (`1` = aan, alleen = tellen), zie *Gebouwen rond Schiphol* |
 | `ATC.Film naam 60 0.125` | 60 s lang elke 0,125 s speltijd een screenshot in `Saved/Screenshots/ATC/naam` (een vaste tijdstap, dus een gelijkmatige video), daarna met ffmpeg een mp4 maken |
 | `ATC.After 30 ATC.Weather Mist` | Commando later uitvoeren (demo's, tests) |
 | `ATC.PlanTaxi KLM1023` | Dit vertrek (of `next [aantal]`: de volgende) krijgt bij de pushback een route die het spel zelf uitrekent over `DA_TaxiGraph_EHAM`, in plaats van de vaste. Die route is tijdelijk: weg als het vliegtuig weg is. `off` = weer de vaste. Stap 3 van `Docs/Plan_Knooppuntennetwerk.md` |
@@ -617,6 +619,38 @@ in Badhoevedorp, waar echt een 747 in de tuin staat (PH-BFB). `ATC.PlaceHotel747
 (`MI_b744_CND`, rode motoren `MI_b744_CND_Motor`; de beschildering staat in `Art/KLM_liveries/airlines.js`) en verbergt het NCA-model.
 De plek en richting komen van de luchtfoto van de map, waarop de echte 747 te zien is (het NCA-model stond 6 graden en 4 m ernaast).
 Het is geen verkeer: Corendon vliegt geen 747.
+
+## Gebouwen rond Schiphol (OpenStreetMap)
+Rond de toren staan tot 13,5 km (ook Amsterdam en Haarlem) de echte gebouwen uit OpenStreetMap (OSM): huizen, flats, kantoren, hallen, kassen. Alleen waar de map
+zelf nog niets heeft; de gemodelleerde gebouwen van de map (terminal, `Residencial`, `HoogGebouw`, Zuidas, ...) blijven. De nep-woonwijken
+van de map (`ResidentialCluster`: losse blokjes die niet op echte straten staan) zijn verborgen, niet weg.
+
+- **Vorm:** de omtrek uit OSM, de hoogte uit OSM (`height`, uit 3DBAG) of het aantal verdiepingen, anders een gok per soort.
+  Rechthoekige huizen tot 260 m² krijgen een puntdak.
+- **Gevels:** in Blender gemodelleerd en gebakken (`facades_blender.py`): baksteen met ramen en deuren, flat, kantoorglas, golfplaat,
+  kas, dakpannen en plat dak. In Unreal één texture-array (`T_Facades`, `T_Facades_N`); `M_Scenery` kiest per muur of dak de goede
+  laag en kleurt de muur in de kleur van het gebouw.
+- **Per km² één mesh** (Nanite, geen botsing): `/Game/EHAM/Scenery/SM_Scn_*`, actors met tag `ATCScenery` in map-map *Scenery/OSM*.
+
+**Opnieuw maken** (de editor dicht; maak eerst een backup van `Content/EHAM/EHAM.umap`):
+1. `hide_filler.py` (Unreal Python, zie bovenaan het bestand): de nep-wijken uit. `FILLER=show` zet ze terug.
+2. In de editor: `ATC.MapGrids 14 5`: hoogtekaarten van de map (grond en wat er al staat) in `Saved/ATC`.
+3. `node Tools/Scenery/buildings.js <osm.json> [meer.json ...]` → `Data/OSM/EHAM_gebouwen.txt` (OSM-download via Overpass:
+   `way["building"]` en `relation["building"]` met `out geom`). Slaat over: schuurtjes en garages, kleiner dan 25 m², waar de map al iets
+   heeft, op het taxi-netwerk.
+4. `node --max-old-space-size=12000 Tools/Scenery/meshes.js` → glb per km² in `Saved/ATC/Scenery`.
+5. `D:lender.exe -b --factory-startup --python Tools/Scenery/facades_blender.py` → `Saved/ATC/Scenery/Facades` (eenmalig, ~10 min).
+6. `UnrealEditor-Cmd.exe <uproject> -EnablePlugins=PythonScriptPlugin -nullrhi -unattended -ExecutePythonScript=Tools/Scenery/import_scenery.py`:
+   textures, array, materiaal, meshes en de actors (de oude `ATCScenery`-actors gaan eerst weg). `SCENERY_ONLY=material` = alleen het materiaal.
+
+**Let op:** Unreal leest glTF als (X, Z, Y) (`GLTFCore/.../ConversionUtilities.h`), daarom schrijft `meshes.js` (x, z, y).
+Met (x, z, -y) stond elk vak van 1 km gespiegeld. Controle: `ATC.TopView x y hoogte` + `ATC.Shot` en de OSM-omtrekken erover tekenen.
+`ATC.MapBoxes` (editor) schrijft de boxen van alle meshes naar `Saved/ATC/map_boxes.txt` (UTF-16), handig om te zien wat waar staat.
+
+**Kosten (09-12-2026):** 356.000 gebouwen, 745 meshes, 7,1 miljoen driehoeken. Op 1440p vanuit de toren richting Amsterdam 11,5 ms per
+beeld met en 11,3 ms zonder (`ATC.Scenery 0`): ongeveer 0,2 ms, dankzij Nanite.
+
+Gebouwdata: © OpenStreetMap-bijdragers, ODbL.
 
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).
