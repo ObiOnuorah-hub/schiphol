@@ -1043,6 +1043,8 @@ namespace ATCTaxiPlanner
 		struct FTurnOff
 		{
 			bool bArc = false;
+			/** The painted lead-off line it follows instead of a made-up curve (FTaxiLeadOff), if the exit has one. */
+			const FTaxiLeadOff* LeadOff = nullptr;
 			/** Where it leaves the centre line, and (with an arc) where the arc ends on the exit line. */
 			FVector2D Start = FVector2D::ZeroVector;
 			FVector2D End = FVector2D::ZeroVector;
@@ -1074,7 +1076,14 @@ namespace ATCTaxiPlanner
 			const FVector2D Out = Graph.EndTangent(Edge, bReverse).GetSafeNormal();
 			const double Cos = FMath::Clamp(FVector2D::DotProduct(Out, Frame.Way), -1.0, 1.0);
 			const double Cross = FVector2D::CrossProduct(Frame.Way, Out);
-			if (Graph.Edges[Edge].Shape == ETaxiEdgeShape::Connector && !Out.IsZero() && Cos > 0.0 && FMath::Abs(Cross) > 0.05)
+			// The paint all the way from the centre line (user 09-12-2026: off the runway over the line)
+			Turn.LeadOff = Graph.FindLeadOff(Edge, bReverse);
+			if (Turn.LeadOff)
+			{
+				Turn.Start = FVector2D(Turn.LeadOff->Points[0]);
+				Turn.TurnOffCm = Frame.Along(Turn.Start);
+			}
+			if (!Turn.LeadOff && Graph.Edges[Edge].Shape == ETaxiEdgeShape::Connector && !Out.IsZero() && Cos > 0.0 && FMath::Abs(Cross) > 0.05)
 			{
 				// Where the exit line, taken back, meets the centre line; the arc as long as fits (at most 500 m radius)
 				const double Back = -Frame.Side(Paint) / (FVector2D::CrossProduct(Frame.Way, Out));
@@ -1106,6 +1115,17 @@ namespace ATCTaxiPlanner
 				return Turn;
 			}
 			Turn.VacatedCm = -1.0;
+			if (Turn.LeadOff)
+			{
+				for (const FVector& Point : Turn.LeadOff->Points)
+				{
+					if (FMath::Abs(Frame.Side(FVector2D(Point))) >= 9000.0)
+					{
+						Turn.VacatedCm = Frame.Along(FVector2D(Point));
+						return Turn;
+					}
+				}
+			}
 			int32 At = Edge;
 			bool bAtReverse = bReverse;
 			for (int32 Steps = 0; Steps < 12 && Turn.VacatedCm < 0.0; ++Steps)
@@ -1270,6 +1290,17 @@ namespace ATCTaxiPlanner
 			}
 			// The painted exit line on from where the arc ends (the network's own curve is left out)
 			Rest.Add(Paint);
+			After.Edges.RemoveAt(0);
+			After.Reverse.RemoveAt(0);
+			After.StartCm = 0.f;
+		}
+		else if (Turn.LeadOff)
+		{
+			// Over the painted lead-off line to where the network's line goes on (its own curve is left out)
+			for (int32 Index = 1; Index < Turn.LeadOff->Points.Num(); ++Index)
+			{
+				Head.Add(Turn.LeadOff->Points[Index]);
+			}
 			After.Edges.RemoveAt(0);
 			After.Reverse.RemoveAt(0);
 			After.StartCm = 0.f;

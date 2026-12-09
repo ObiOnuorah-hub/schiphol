@@ -101,6 +101,8 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.AddEndExits [list]` | Elke gate een aankomst op 27 over de laatste afrit aan het einde van de baan (`Route.EHAM.<gate>.End.Arr27`): daar rolt een landing naartoe als zijn andere afritten bezet zijn. Daarna `ATC.CheckRoutes`. Kopie in `Saved/Backup_before_EndExits` |
 | `ATC.ReplaceMapModels <map> <mesh> <verf> [list]` | Zet ons model op de plek van de geparkeerde modellen uit die Datasmith-map die geen gate zijn (bijv. de kapotte KLM 100 jaar 787-10: `787-10_KLM /Game/Aircraft/Fleet/Bodies/SM_Body_B789 /Game/Aircraft/Fleet/Liveries/MI_b789_K100`) |
 | `ATC.BakeTaxiGraph [list]` | Leest het knooppuntennet (`Data/TaxiGraph/EHAM.txt`, gemaakt door `node Tools/Lines/bake.js`) in als `/Game/Airports/EHAM/Data/DA_TaxiGraph_EHAM` (`UTaxiGraphData`), met de hoogte van de grond. Plaatje in `Saved/ATC/taxigraph_asset.png`. Stap 1 van `Docs/Plan_Knooppuntennetwerk.md` |
+| `ATC.BakeLeadOffs` | Leest de geverfde afritlijnen (`Data/TaxiGraph/EHAM_leadoffs.txt`, gemaakt door `node Tools/Lines/leadoffs.js`) in `DA_TaxiGraph_EHAM`: een landing rijdt daar over de gele lijn van de baan af in plaats van een eigen bocht (09-12-2026: 21 van de 71 afritten) |
+| `ATC.AimingPoints` | Meet per baankop hoe ver de grote witte blokken (aiming point) achter de drempel liggen, en zet onderaan de regel voor `TouchdownFromEndM` in `TrafficDirector.cpp` |
 | `ATC.PlanRoutes [deel van een tag]` | Plant elke vaste route opnieuw over `DA_TaxiGraph_EHAM` (`ATCTaxiPlanner::FindRoute`) en zegt hoe ver ze uit elkaar liggen, hoeveel meter elk tegen rechts houden in rijdt; met een filter ook de taxibanen van de geplande route. Plaatjes van de ergste in `Saved/ATC/planroute_*.png`. Stap 2 |
 | `ATC.AddRunwayRoutes Rwy36C:24/36L Rwy18L:36L/24 Arr06:far Arr18C` | Routes voor de andere baancombinaties bij de gates die er zijn: `Rwy36C:24/36L` = wie nu van 24 vertrekt krijgt ook een route naar 36C (lukt dat niet: 36L), vanaf het eind van zijn pushback; `Arr06` = elke gate een aankomst van 06, die op het laatst over zijn eigen aankomstroute gaat (`Arr06:far`: ook de smalle toestellen over de verre afrit). Tags eerst in `ATCSimTags.ini`. Daarna `ATC.CheckRoutes`. `list` = alleen laten zien (+ `Saved/ATC/eham_runway_routes.png`). Kopie van de map in `Saved/Backup_before_RunwayRoutes` |
 | `ATC.RemoveRoutes Rwy36C Rwy18L` | Haalt de routes weg waarvan de tag zo eindigt en slaat de map op. Daarna pas de tags uit `ATCSimTags.ini` halen. `list` = alleen laten zien |
@@ -290,6 +292,7 @@ Er is geen weer, dus de director wisselt zelf de banen (08-12-2026): elke 5 minu
 | 18R/36C | 18R | 36C |
 | 06/36L | 06 | 36L |
 | 18L/24 | 18L | 24 |
+| Piek (alleen in de spits) | 18R en 18C om en om | 24 en 18L |
 
 De gates starten in de kaart van 24 of 36L. De combinatie zegt waar ze nu heen gaan (bv. 18R/36C: 24 → 36C en 36L → 36C).
 Nooit een start tegen de landingen in: 06 is 24 andersom (Kaagbaan), 18R is 36L andersom (Polderbaan).
@@ -308,6 +311,17 @@ Nooit een start tegen de landingen in: 06 is 24 andersom (Kaagbaan), 18R is 36L 
   Live 80 min (09-12-2026): 18R 11 landingen en 36L 11 starts, score 99. Met een derde: 18R 20 maar 36L 2; zonder regel: 18R 8 tot 10.
 - Een start wacht bij de stopstreep ook op een landing die de andere kant op nog uitrolt (24 wacht op de laatste van 06).
 - `atc.RunwayRotationMinutes 5` (standaard). `0` = weer op de wind kiezen (7 kt rugwind, 20 kt zijwind, `ATC.Wind`).
+- **Piekuur** (09-12-2026). In de spits (lokale tijd 07-10 en 16-19, `PeakHours` op de director) landen ze op 18R en 18C om en om
+  en starten ze van 24 en 18L (36L → 18L). Dan 1,7 keer zoveel landingen (`PeakArrivalFactor`). Buiten de spits doet de piek niet mee in
+  de rotatie. Het spel begint om 10:30 lokaal, dus zelf aanzetten: `atc.PeakHour 1` (`0` = nooit, `-1` = op de klok, standaard).
+  18C komt er pas bij als niemand meer van 36C de andere kant op start (log: `landings on 18C too, in turn with 18R`).
+- **Aankomsten:** 36 per uur (was 30). Afstand tussen landingen per type: een klein toestel (code C of kleiner, geen heavy, bv. E190
+  of A320) achter een niet-heavy 2,5 NM en minstens 0,85 × 90 s. Een heavy minstens 1,1 × 90 s. Achter een heavy of A380 blijft het 4-7 NM.
+- **Touchdown.** Een landing zet neer bij de grote witte blokken (`TouchdownFromEndM`, gemeten met `ATC.AimingPoints`), met een
+  beetje verschil per vlucht (-25 tot +40 m) en per type (een A380 zweeft langer dan een E190). Nooit meer dan 150 m voorbij de blokken. Zonder blokken (09, 36L): 400 m.
+  Log: `on final for 18C, touchdown 512 m past the threshold (aiming point 455 m) ...`.
+- **Baan af over de lijn.** Waar de gele afritlijn tot de middenlijn van de baan doorloopt, rijdt de landing precies over die lijn de
+  baan af (`ATC.BakeLeadOffs`). Gemeten: gemiddeld 4-6 cm naast de verf. De andere afritten houden de bocht van het netwerk.
 - Zelf kiezen: `atc.Runways 18R/36C` (leeg = de rotatie).
 - De routes vindt hij op naam: `Route.EHAM.D7.Arr27` → `Route.EHAM.D7.Arr06`. Een gate zonder route voor de baan krijgt geen aankomst
   (vertrek: zijn eigen baan als hij geen route naar de andere heeft).
@@ -436,6 +450,11 @@ niet elk frame, maakt het verschil.
 
 **Instructeur.** `ATC.CameraUI` zet alle camerabeelden rechtsboven op het desktopscherm (UMG, dezelfde render targets). In de headset zie je
 het niet. Wisselen wat een torenscherm toont: `ATC.Monitor 3 next` of `ATC.Monitor 4 GMI-DE`.
+
+**De duif** (09-12-2026). Eén keer per sessie, 30 s tot 3 min nadat het GMI-TWR-beeld in beeld is, loopt er een duif van opzij voor de
+lens. Hij blijft even verdwaald staan (rondkijken, kop scheef, half omdraaien, stapje opzij, pikken naar de lens) en loopt weer weg.
+Soms twee, soms drie, soms één die stokstijf blijft staan. `ATC.Pigeon [one|two|frozen|three] [seconden]` laat hem meteen komen,
+`ATC.Pigeon shot <naam>` maakt een foto van het camerabeeld. Uitzetten: `atc.PigeonEvent 0`. Model: `Art/Duif` (`import_pigeon.py`).
 
 ## Radioverkeer
 Alles wat de vliegtuigen doen wordt radioverkeer in ICAO-fraseologie, met readbacks, op één frequentie (één uitzending tegelijk):

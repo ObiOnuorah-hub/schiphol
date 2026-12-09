@@ -3028,6 +3028,59 @@ namespace ATCSetup
 		TEXT("Find taxi routes of the open EHAM map that leave the pavement (log and Saved/ATC/route_check.png); stores the runway behind arrival routes"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&CheckRoutes));
 
+	/**
+	 * ATC.AimingPoints: where the aiming point markings (the big white blocks) of every runway end of the open EHAM map lie,
+	 * from its threshold, as a line for ATrafficDirector::TouchdownFromEndM (user 09-12-2026: touch down on the blocks).
+	 */
+	void AimingPoints(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		FSite Site;
+		if (!World)
+		{
+			return;
+		}
+		ATCMapSurvey::LoadWholeWorld(World);
+		if (!MakeEHAMSite(World, Site))
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.AimingPoints: open the EHAM map first"));
+			return;
+		}
+		const TArray<FVector>& White = ATCMapSurvey::RunwayMarkingPoints(World);
+		FString All;
+		for (const FMapRunway& Runway : Site.Runways)
+		{
+			TArray<FString> Ends;
+			Runway.Ref.ParseIntoArray(Ends, TEXT("/"));
+			for (const bool bFromA : { true, false })
+			{
+				// Which end this is by the landing heading (A is the first OSM point, not always the first name): 0 north, 90 east
+				const FVector Landing = bFromA ? Runway.B - Runway.A : Runway.A - Runway.B;
+				const double Heading = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Landing.X, -Landing.Y)) + 360.0, 360.0);
+				FString End = TEXT("?");
+				double BestOff = 1e9;
+				for (const FString& Name : Ends)
+				{
+					const double Off = FMath::Abs(FMath::Fmod(Heading - FCString::Atoi(*Name.Left(2)) * 10.0 + 540.0, 360.0) - 180.0);
+					if (Off < BestOff)
+					{
+						BestOff = Off;
+						End = Name;
+					}
+				}
+				const double Aim = AimingPoint(White, Runway, bFromA);
+				UE_LOG(LogATC, Display, TEXT("ATC.AimingPoints: %s (%s from its %s end) aiming point %.0f m from the threshold, runway %.0f m"), *End, *Runway.Ref,
+					bFromA ? TEXT("A") : TEXT("B"), Aim / 100.0, Runway.Length() / 100.0);
+				All += FString::Printf(TEXT("{ TEXT(\"%s\"), %.0f.f }, "), *End, Aim / 100.0);
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.AimingPoints: %s"), *All);
+	}
+
+	FAutoConsoleCommand AimingPointsCommand(TEXT("ATC.AimingPoints"),
+		TEXT("ATC.AimingPoints: where the aiming point markings of every runway end of the open EHAM map lie (log)"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&AimingPoints));
+
 	void AddStandZones(FSite& Site, UWorld* World)
 	{
 		struct FSegment

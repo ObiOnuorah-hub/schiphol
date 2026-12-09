@@ -2,6 +2,26 @@
 #include "Engine/World.h"
 #include "Misc/PackageName.h"
 
+const FTaxiLeadOff* UTaxiGraphData::FindLeadOff(int32 Edge, bool bReverse) const
+{
+	if (!Edges.IsValidIndex(Edge) || Edges[Edge].Kind != ETaxiEdgeKind::Exit)
+	{
+		return nullptr;
+	}
+	const int32 Paint = ToNode(Edge, bReverse);
+	const int32 From = FromNode(Edge, bReverse);
+	for (const FTaxiLeadOff& LeadOff : LeadOffs)
+	{
+		// Its paint end, and driven off the runway the way the paint leaves the centre line
+		if (LeadOff.PaintNode == Paint && LeadOff.Runway == Edges[Edge].Runway && LeadOff.Points.Num() >= 3 && Nodes.IsValidIndex(From) && Nodes[From].bOnRunway
+			&& FVector2D::DotProduct(FVector2D(LeadOff.Points[2] - LeadOff.Points[0]).GetSafeNormal(), StartTangent(Edge, bReverse)) > 0.5)
+		{
+			return &LeadOff;
+		}
+	}
+	return nullptr;
+}
+
 int32 UTaxiGraphData::FindStand(FName Stand) const
 {
 	return Nodes.IndexOfByPredicate([Stand](const FTaxiGraphNode& Node) { return Node.Stand == Stand; });

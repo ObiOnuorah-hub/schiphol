@@ -103,6 +103,14 @@ struct ATCAIRCRAFT_API FRunwayCombination
 	/** Departure runway by the gate's own one (its DepartureRoute): "24" -> "36L". A runway that is not in here stays; a gate without a route to the new one keeps its own. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Runways")
 	TMap<FString, FString> Departures;
+
+	/** A second landing runway at the same time (the peak hour: 18R and 18C), the landings in turn. Empty: one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Runways")
+	FString SecondArrival;
+
+	/** Only in the peak hours (PeakHours), not in the rotation or by the wind. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Runways")
+	bool bPeak = false;
 };
 
 /** The clearance an aircraft waits for: the button on its strip (ATowerStripPanel). */
@@ -197,7 +205,24 @@ public:
 	 * busy (user 23-11-2026: "keep it at 30").
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0"))
-	float ArrivalsPerHour = 30.f;
+	float ArrivalsPerHour = 36.f;
+
+	/**
+	 * The peak hours by the clock (local hours, from-to; user 09-12-2026): the peak combination (land 18R and 18C, depart
+	 * 24 and 18L) and PeakArrivalFactor times the landings. atc.PeakHour forces it on or off.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
+	TArray<FVector2D> PeakHours = { FVector2D(7.f, 10.f), FVector2D(16.f, 19.f) };
+
+	/** In the peak hours this many times ArrivalsPerHour (over two landing runways). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "1"))
+	float PeakArrivalFactor = 1.7f;
+
+	/** Whether it is a peak hour now, or this many seconds from now (PeakHours, atc.PeakHour). */
+	bool IsPeakHour(float Later = 0.f) const;
+
+	/** The runway combination at this game time: the peak in the peak hours, else the rotation (RotationAt). */
+	int32 CombinationAt(float Time) const;
 
 	/**
 	 * The stands of the cargo platforms, by how their tag starts (Schiphol: R and S). Freighters only go there and passenger
@@ -310,6 +335,7 @@ public:
 
 	/** The runway the landings use now: the combination's, or the one before while departures still go the other way on it. */
 	const FString& GetArrivalRunway() const { return ArrivalRunway; }
+	const FString& GetSecondArrivalRunway() const { return SecondArrivalRunway; }
 
 	/** The same runway the other way: "24" -> "06", "36L" -> "18R", "18C" -> "36C". */
 	static FString OtherWay(const FString& Runway);
@@ -375,6 +401,11 @@ private:
 
 	/** The landing runway in use (GetArrivalRunway). */
 	FString ArrivalRunway;
+	/** The second one at the same time (peak hour), else empty; and which of the two the next landing gets. */
+	FString SecondArrivalRunway;
+	bool bNextOnSecond = false;
+	/** The runway of the landing being spawned now (ArrivalRouteOf); empty: ArrivalRunway. */
+	FString SpawnRunway;
 
 	/** The last combination with those landings: its departures go on while the landings wait to change (DepartureRouteOf). */
 	int32 LandingCombination = INDEX_NONE;

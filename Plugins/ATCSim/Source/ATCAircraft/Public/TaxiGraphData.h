@@ -184,6 +184,29 @@ struct FTaxiGraphRunway
 };
 
 /**
+ * A painted lead-off line from a runway's centre line onto an exit (Tools/Lines/leadoffs.js, ATC.BakeLeadOffs): where the
+ * network made up a curve from the centre line to the yellow line (the line stopped at the runway edge in the bake) and the
+ * paint goes on all the way to the centre line. Landings follow it instead of the made-up curve (user 09-12-2026).
+ */
+USTRUCT(BlueprintType)
+struct FTaxiLeadOff
+{
+	GENERATED_BODY()
+
+	/** Its runway (ref, for example 18R/36L). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName Runway;
+
+	/** The node of the network where it ends on the yellow line. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	int32 PaintNode = INDEX_NONE;
+
+	/** From the centre line (the first point is on it) to that node (the last), every 2 m (cm). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	TArray<FVector> Points;
+};
+
+/**
  * The taxi network of an airport for routes worked out during play (Docs/Plan_Knooppuntennetwerk.md): nodes and
  * stretches over the painted yellow lines, the runways with a curve to every exit, holding points and stands. Made by
  * Tools/Lines/bake.js and the editor command ATC.BakeTaxiGraph.
@@ -210,6 +233,13 @@ public:
 
 	UPROPERTY(BlueprintReadOnly, Category = "Taxi graph")
 	TArray<FTaxiGraphEdge> Edges;
+
+	/** The painted lead-off lines of the exits (FTaxiLeadOff). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	TArray<FTaxiLeadOff> LeadOffs;
+
+	/** The painted lead-off line of an exit edge driven that way (off the centre line of its runway); null when it has none. */
+	const FTaxiLeadOff* FindLeadOff(int32 Edge, bool bReverse) const;
 
 	/** The node of a stand (Stand.EHAM.<ref>); INDEX_NONE when it has none. */
 	int32 FindStand(FName Stand) const;

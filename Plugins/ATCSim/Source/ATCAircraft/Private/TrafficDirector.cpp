@@ -26,10 +26,14 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StreamableManager.h"
 #include "Engine/World.h"
+#include "Misc/ScopeExit.h"
 #include "TimerManager.h"
 
 static TAutoConsoleVariable<FString> CVarRunways(TEXT("atc.Runways"), TEXT(""),
 	TEXT("Runway combination of the traffic: empty = the rotation (or the wind), else its name (EHAM: 27/24, 18R/24, Mixed, 18R/36C, 06/36L, 18L/24)"));
+
+static TAutoConsoleVariable<int32> CVarPeakHour(TEXT("atc.PeakHour"), -1,
+	TEXT("Peak hour (land 18R and 18C, depart 24 and 18L, more landings): -1 (default) by the clock (the director's PeakHours), 1 always, 0 never"));
 
 static TAutoConsoleVariable<float> CVarRunwayRotationMinutes(TEXT("atc.RunwayRotationMinutes"), 5.f,
 	TEXT("Every this many minutes the next runway combination (user 08-12-2026: no weather, every runway gets traffic). 0 = by the wind"));
@@ -54,8 +58,15 @@ ATrafficDirector::ATrafficDirector()
 	Add(TEXT("18R/36C"), TEXT("18R"), { { TEXT("24"), TEXT("36C") }, { TEXT("36L"), TEXT("36C") } });
 	Add(TEXT("06/36L"), TEXT("06"), { { TEXT("24"), TEXT("36L") } });
 	Add(TEXT("18L/24"), TEXT("18L"), { { TEXT("36L"), TEXT("24") } });
-	// The aiming points of the EHAM map (ATC.CheckRoutes, 01-12-2026)
-	TouchdownFromEndM = { { TEXT("27"), 465.f }, { TEXT("18C"), 455.f }, { TEXT("06"), 265.f }, { TEXT("22"), 325.f } };
+	// The peak hour (user 09-12-2026): landings on 18R and 18C in turn, departures from 24 and the Aalsmeerbaan 18L. Only in
+	// the peak hours, never in the rotation
+	Add(TEXT("Peak"), TEXT("18R"), { { TEXT("36L"), TEXT("18L") } });
+	RunwayCombinations.Last().SecondArrival = TEXT("18C");
+	RunwayCombinations.Last().bPeak = true;
+	// The aiming points of the EHAM map: the big white blocks (ATC.CheckRoutes 01-12-2026, ATC.AimingPoints 09-12-2026). 09 and
+	// 36L have none that count (numbers, threshold bars): the default, 400 m
+	TouchdownFromEndM = { { TEXT("27"), 465.f }, { TEXT("18C"), 455.f }, { TEXT("06"), 265.f }, { TEXT("22"), 325.f }, { TEXT("18R"), 295.f },
+		{ TEXT("18L"), 595.f }, { TEXT("36R"), 465.f }, { TEXT("36C"), 475.f }, { TEXT("24"), 465.f }, { TEXT("04"), 325.f } };
 }
 
 FGameplayTag ATrafficDirector::ForRunway(const FGameplayTag& Route, const FString& Runway)
@@ -188,13 +199,23 @@ void ATrafficDirector::UpdateRunwayCombination()
 	}
 	// No weather (user 08-12-2026): the next one every atc.RunwayRotationMinutes, in the order of the list
 	const float RotationMinutes = CVarRunwayRotationMinutes.GetValueOnGameThread();
+	if (Choice == INDEX_NONE && IsPeakHour())
+	{
+		Choice = RunwayCombinations.IndexOfByPredicate([](const FRunwayCombination& Combination) { return Combination.bPeak; });
+		Choice = CombinationAvailable.IsValidIndex(Choice) && CombinationAvailable[Choice] ? Choice : INDEX_NONE;
+	}
 	if (Choice == INDEX_NONE)
 	{
 		Choice = RotationAt(Now());
 	}
+	TArray<bool> NotPeak = CombinationAvailable;
+	for (int32 Index = 0; Index < NotPeak.Num() && Index < RunwayCombinations.Num(); ++Index)
+	{
+		NotPeak[Index] &= !RunwayCombinations[Index].bPeak;
+	}
 	if (Choice == INDEX_NONE)
 	{
-		Choice = ChooseRunwayCombination(RunwayCombinations, CombinationAvailable, RunwayCombination, Traffic ? Traffic->WindSpeedKt : 0.f,
+		Choice = ChooseRunwayCombination(RunwayCombinations, NotPeak, RunwayCombination, Traffic ? Traffic->WindSpeedKt : 0.f,
 			Traffic ? Traffic->WindFromDeg : 240.f, MaxTailwindKt, MaxCrosswindKt, Own);
 	}
 	if (Choice != RunwayCombination)
@@ -210,7 +231,8 @@ void ATrafficDirector::UpdateRunwayCombination()
 		}
 		const FString Departing = FString::Join(Runways, TEXT(" and "));
 		UE_LOG(LogATC, Display, TEXT("%s: runways %s -> %s: landing %s, departing %s (%s)"), *GetName(), Old ? *Old->Name : TEXT("-"),
-			New ? *New->Name : TEXT("-"), New ? *New->Arrival : TEXT("?"), *Departing, !Forced.IsEmpty() ? TEXT("chosen by hand")
+			New ? *New->Name : TEXT("-"), New ? *(New->Arrival + (New->SecondArrival.IsEmpty() ? FString() : TEXT(" and ") + New->SecondArrival)) : TEXT("?"), *Departing,
+			!Forced.IsEmpty() ? TEXT("chosen by hand") : New && New->bPeak ? TEXT("peak hour")
 			: RotationMinutes > 0.f ? *FString::Printf(TEXT("every %.0f minutes the next one"), RotationMinutes)
 			: *FString::Printf(TEXT("wind %03.0f/%.0f kt"), Traffic ? Traffic->WindFromDeg : 0.f, Traffic ? Traffic->WindSpeedKt : 0.f));
 	}
@@ -237,10 +259,25 @@ void ATrafficDirector::UpdateRunwayCombination()
 	{
 		LandingCombination = RunwayCombination;
 	}
+	// The second landing runway of the peak hour, once nothing departs the other way on it any more (36C before 18C)
+	const FString Second = GetRunwayCombination() && Wanted == ArrivalRunway ? GetRunwayCombination()->SecondArrival : FString();
+	const FString NewSecond = !Second.IsEmpty() && DepartsAgainst(Second).IsNone() ? Second : FString();
+	if (NewSecond != SecondArrivalRunway)
+	{
+		UE_LOG(LogATC, Display, TEXT("%s: %s"), *GetName(), NewSecond.IsEmpty() ? *FString::Printf(TEXT("no landings on %s any more"), *SecondArrivalRunway)
+			: *FString::Printf(TEXT("landings on %s too, in turn with %s"), *NewSecond, *ArrivalRunway));
+		SecondArrivalRunway = NewSecond;
+	}
 	if (Traffic)
 	{
 		Traffic->LandingRunwayEnd = ArrivalRunway.IsEmpty() ? NAME_None : FName(*ArrivalRunway);
 	}
+}
+
+int32 ATrafficDirector::CombinationAt(float Time) const
+{
+	const int32 Peak = RunwayCombinations.IndexOfByPredicate([](const FRunwayCombination& Combination) { return Combination.bPeak; });
+	return IsPeakHour(Time - Now()) && CombinationAvailable.IsValidIndex(Peak) && CombinationAvailable[Peak] ? Peak : RotationAt(Time);
 }
 
 int32 ATrafficDirector::RotationAt(float Time) const
@@ -254,7 +291,7 @@ int32 ATrafficDirector::RotationAt(float Time) const
 	for (int32 Try = 0; Try < RunwayCombinations.Num(); ++Try)
 	{
 		const int32 Index = (Step + Try) % RunwayCombinations.Num();
-		if (CombinationAvailable.IsValidIndex(Index) && CombinationAvailable[Index])
+		if (CombinationAvailable.IsValidIndex(Index) && CombinationAvailable[Index] && !RunwayCombinations[Index].bPeak)
 		{
 			return Index;
 		}
@@ -352,8 +389,9 @@ bool ATrafficDirector::HoldsComingLandings(int32 Gate, const FString& Runway) co
 	const float Takeoff = Now() + ExpectedTaxiMinutes(Gate, Runway) * 60.f;
 	auto Against = [this, &Runway](float Time)
 	{
-		const int32 Index = RotationAt(Time);
-		return RunwayCombinations.IsValidIndex(Index) && IsSameRunwayOtherWay(Runway, RunwayCombinations[Index].Arrival);
+		const int32 Index = CombinationAt(Time);
+		return RunwayCombinations.IsValidIndex(Index) && (IsSameRunwayOtherWay(Runway, RunwayCombinations[Index].Arrival)
+			|| IsSameRunwayOtherWay(Runway, RunwayCombinations[Index].SecondArrival));
 	};
 	for (float Time = Now(); Time < Takeoff; Time += 30.f)
 	{
@@ -379,7 +417,7 @@ FGameplayTag ATrafficDirector::ArrivalRouteOf(const FGameplayTag& OwnRoute) cons
 	}
 	// Landings over planned routes (atc.FixedArrivalRoutes 0) need no fixed route: a route name (its tag) is enough
 	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
-	const FGameplayTag Tag = ForRunway(OwnRoute, ArrivalRunway);
+	const FGameplayTag Tag = ForRunway(OwnRoute, SpawnRunway.IsEmpty() ? ArrivalRunway : SpawnRunway);
 	return Tag.IsValid() && Traffic && (UTrafficSubsystem::UsesPlannedArrivals() || Traffic->FindRoute(Tag)) ? Tag : FGameplayTag();
 }
 
@@ -445,6 +483,7 @@ void ATrafficDirector::StartTraffic()
 	}
 	RunwayCombination = INDEX_NONE;
 	ArrivalRunway.Reset();
+	SecondArrivalRunway.Reset();
 	RotationStart = Now();
 	UpdateRunwayCombination();
 	GetWorldTimerManager().SetTimer(RunwayTimer, this, &ATrafficDirector::UpdateRunwayCombination, 10.f, true);
@@ -758,6 +797,17 @@ float ATrafficDirector::LocalHour() const
 	}
 	const FDateTime Time = Clock->GetSimTimeUTC();
 	return FMath::Fmod(Time.GetHour() + Time.GetMinute() / 60.f + 1.f, 24.f);
+}
+
+bool ATrafficDirector::IsPeakHour(float Later) const
+{
+	const int32 Forced = CVarPeakHour.GetValueOnGameThread();
+	if (Forced >= 0)
+	{
+		return Forced > 0;
+	}
+	const float Hour = FMath::Fmod(LocalHour() + Later / 3600.f, 24.f);
+	return PeakHours.ContainsByPredicate([Hour](const FVector2D& Hours) { return Hour >= Hours.X && Hour < Hours.Y; });
 }
 
 float ATrafficDirector::TimeOfDayRate() const
@@ -1079,15 +1129,19 @@ void ATrafficDirector::ScheduleArrival()
 		return;
 	}
 	// Spacing varies like real approaches: +-30 % around the mean
-	const float Mean = 3600.f / (ArrivalsPerHour * TimeOfDayRate());
+	const float Mean = 3600.f / (ArrivalsPerHour * TimeOfDayRate() * (!SecondArrivalRunway.IsEmpty() ? PeakArrivalFactor : 1.f));
 	GetWorldTimerManager().SetTimer(ArrivalTimer, this, &ATrafficDirector::SpawnArrival, Random.FRandRange(Mean * 0.7f, Mean * 1.3f), false);
 }
 
 void ATrafficDirector::SpawnArrival()
 {
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(ATC_SpawnArrival);
-	ScheduleArrival();
 	UpdateRunwayCombination();
+	ScheduleArrival();
+	// Two landing runways (peak hour): in turn
+	SpawnRunway = !SecondArrivalRunway.IsEmpty() && bNextOnSecond ? SecondArrivalRunway : FString();
+	bNextOnSecond = !SecondArrivalRunway.IsEmpty() && !bNextOnSecond;
+	ON_SCOPE_EXIT { SpawnRunway.Reset(); };
 	UAircraftSpawnSubsystem* Spawner = GetWorld()->GetSubsystem<UAircraftSpawnSubsystem>();
 	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	UAircraftTypeData* Type = nullptr;
@@ -1362,10 +1416,10 @@ void ATrafficDirector::Depart(FName Callsign)
 
 	// Never against the landings: with landings on 06 a gate whose only route goes to 24 waits at the gate until the runways
 	// change (06 and 24 are the same runway, the Kaagbaan)
-	if (IsSameRunwayOtherWay(Runway.RightChop(4), ArrivalRunway))
+	if (IsSameRunwayOtherWay(Runway.RightChop(4), ArrivalRunway) || IsSameRunwayOtherWay(Runway.RightChop(4), SecondArrivalRunway))
 	{
 		UE_LOG(LogATC, Display, TEXT("%s waits at the gate: its route goes to %s, the landing runway %s the other way"), *Callsign.ToString(),
-			*Runway.RightChop(4), *ArrivalRunway);
+			*Runway.RightChop(4), IsSameRunwayOtherWay(Runway.RightChop(4), ArrivalRunway) ? *ArrivalRunway : *SecondArrivalRunway);
 		bPathClear = false;
 	}
 	// Nor when it would keep the coming landings the other way waiting too long and no other runway is better now: the next
@@ -1711,7 +1765,7 @@ FString ATrafficDirector::Describe() const
 	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	const FRunwayCombination* Combination = GetRunwayCombination();
 	FString Text = FString::Printf(TEXT("%s: %s, %d gates, runways %s\n"), *GetName(), bRunning ? TEXT("running") : TEXT("stopped"), Gates.Num(),
-		Combination ? *FString::Printf(TEXT("%s (landing %s)"), *Combination->Name, *ArrivalRunway) : TEXT("of the map's own routes"));
+		Combination ? *FString::Printf(TEXT("%s (landing %s%s)"), *Combination->Name, *ArrivalRunway, SecondArrivalRunway.IsEmpty() ? TEXT("") : *(TEXT(" and ") + SecondArrivalRunway)) : TEXT("of the map's own routes"));
 	for (int32 Index = 0; Index < Gates.Num(); ++Index)
 	{
 		const AStand* Stand = Traffic ? Traffic->FindStand(Gates[Index].Stand) : nullptr;

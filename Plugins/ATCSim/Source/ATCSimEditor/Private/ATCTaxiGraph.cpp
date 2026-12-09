@@ -284,6 +284,65 @@ namespace ATCTaxiGraph
 		TEXT("ATC.BakeTaxiGraph [list]: read Data/TaxiGraph/EHAM.txt (Tools/Lines/bake.js) into /Game/Airports/EHAM/Data/DA_TaxiGraph_EHAM on the map's ground, with a picture in Saved/ATC"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&BakeTaxiGraph));
 
+	/**
+	 * ATC.BakeLeadOffs: the painted lead-off lines of Data/TaxiGraph/EHAM_leadoffs.txt (node Tools/Lines/leadoffs.js) into
+	 * DA_TaxiGraph_EHAM (FTaxiLeadOff), the rest of the asset as it is. Heights from the network: from its runway node to its
+	 * paint node.
+	 */
+	void BakeLeadOffs(const TArray<FString>& Args)
+	{
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ATCSim"));
+		const FString File = (Plugin ? Plugin->GetBaseDir() : FString()) / TEXT("Data/TaxiGraph/EHAM_leadoffs.txt");
+		TArray<FString> Lines;
+		UTaxiGraphData* Graph = LoadObject<UTaxiGraphData>(nullptr, TEXT("/Game/Airports/EHAM/Data/DA_TaxiGraph_EHAM.DA_TaxiGraph_EHAM"));
+		if (!FFileHelper::LoadFileToStringArray(Lines, *File) || !Graph)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.BakeLeadOffs: %s"), !Graph ? TEXT("no DA_TaxiGraph_EHAM (ATC.BakeTaxiGraph)") : *FString::Printf(TEXT("%s not found (node Tools/Lines/leadoffs.js)"), *File));
+			return;
+		}
+		TArray<FTaxiLeadOff> LeadOffs;
+		int32 Bad = 0;
+		for (const FString& Line : Lines)
+		{
+			TArray<FString> Parts;
+			Line.ParseIntoArray(Parts, TEXT(" "));
+			if (Parts.Num() < 5 || Parts[0] != TEXT("leadoff"))
+			{
+				continue;
+			}
+			const int32 Count = FCString::Atoi(*Parts[4]);
+			const int32 PaintNode = Graph->NearestNode(FVector(FCString::Atod(*Parts[2]), FCString::Atod(*Parts[3]), 0.0), 150.f);
+			if (Count < 3 || Parts.Num() < 5 + 2 * Count || PaintNode == INDEX_NONE)
+			{
+				++Bad;
+				continue;
+			}
+			FTaxiLeadOff& LeadOff = LeadOffs.AddDefaulted_GetRef();
+			LeadOff.Runway = FName(*Parts[1]);
+			LeadOff.PaintNode = PaintNode;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				LeadOff.Points.Add(FVector(FCString::Atod(*Parts[5 + 2 * Index]), FCString::Atod(*Parts[6 + 2 * Index]), 0.0));
+			}
+			const int32 RunwayNode = Graph->NearestNode(LeadOff.Points[0], 50000.f);
+			const double FromZ = RunwayNode != INDEX_NONE ? Graph->Nodes[RunwayNode].Location.Z : Graph->Nodes[PaintNode].Location.Z;
+			const double ToZ = Graph->Nodes[PaintNode].Location.Z;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				LeadOff.Points[Index].Z = FMath::Lerp(FromZ, ToZ, double(Index) / (Count - 1));
+			}
+		}
+		Graph->Modify();
+		Graph->LeadOffs = MoveTemp(LeadOffs);
+		Graph->MarkPackageDirty();
+		UEditorLoadingAndSavingUtils::SavePackages({ Graph->GetPackage() }, false);
+		UE_LOG(LogATC, Display, TEXT("ATC.BakeLeadOffs: %d painted lead-off lines in DA_TaxiGraph_EHAM (%d not matched to a node)"), Graph->LeadOffs.Num(), Bad);
+	}
+
+	FAutoConsoleCommand BakeLeadOffsCommand(TEXT("ATC.BakeLeadOffs"),
+		TEXT("ATC.BakeLeadOffs: the painted lead-off lines of Data/TaxiGraph/EHAM_leadoffs.txt (Tools/Lines/leadoffs.js) into DA_TaxiGraph_EHAM"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&BakeLeadOffs));
+
 	/** Distance (2D) from a point to a line of points. */
 	double DistanceToLine(const FVector& Point, const TArray<FVector>& Line)
 	{

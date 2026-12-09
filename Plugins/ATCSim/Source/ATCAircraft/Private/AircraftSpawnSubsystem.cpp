@@ -376,6 +376,10 @@ bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, 
 		const EWakeCategory Lead = Leader && Leader->AircraftType ? Leader->AircraftType->WakeCategory : EWakeCategory::Medium;
 		const EWakeCategory Follow = Follower ? Follower->WakeCategory : EWakeCategory::Medium;
 		float Miles = 3.f;
+		// By type (user 09-12-2026: "heavy more, E190 less"): a small one (code C and smaller: E190, A320) behind one that is
+		// not heavy 2.5 NM (Schiphol's reduced separation) and off the runway sooner; a heavy rolls longer itself
+		const bool bSmall = Follower && Follower->AerodromeCode <= EAerodromeCode::C && Follow <= EWakeCategory::Medium;
+		float Floor = Settings->LandingSpacingSeconds * (bSmall && Lead <= EWakeCategory::Medium ? 0.85f : Follow >= EWakeCategory::Heavy ? 1.1f : 1.f);
 		if (Lead == EWakeCategory::Super)
 		{
 			Miles = Follow == EWakeCategory::Super ? 3.f : Follow == EWakeCategory::Heavy ? 6.f : 7.f;
@@ -384,7 +388,11 @@ bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, 
 		{
 			Miles = Follow >= EWakeCategory::Heavy ? 4.f : 5.f;
 		}
-		return FMath::Max(Settings->LandingSpacingSeconds, Miles * 25.7f);
+		else if (bSmall)
+		{
+			Miles = 2.5f;
+		}
+		return FMath::Max(Floor, Miles * 25.7f);
 	};
 	RecentLandings.RemoveAll([Now](const FRecentLanding& Recent) { return Now - Recent.Time >= 200.f || !Recent.Aircraft.IsValid(); });
 	for (const FRecentLanding& Recent : RecentLandings)

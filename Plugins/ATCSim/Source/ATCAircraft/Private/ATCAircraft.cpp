@@ -665,10 +665,12 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	LatInputTimer = PilotRandom.FRandRange(0.f, PilotDelay);
 	VertInputTimer = PilotRandom.FRandRange(0.f, 2.f * PilotDelay);
 	// Not every touchdown on the same spot: a little short or a long float, within the touchdown zone of the white blocks.
-	// Wide-bodies float further on the cushion of air under their wings
+	// Wide-bodies float further on the cushion of air under their wings. Never more than 150 m past the blocks (user 09-12-2026:
+	// no long float)
 	const FAircraftHandling Handling = AircraftType ? AircraftType->Handling : FAircraftHandling();
+	const float MostFloat = 15000.f;
 	float Float = Flight.FRandRange(-2500.f, 4000.f) + Flight.FRandRange(Handling.FloatM.X, Handling.FloatM.Y) * 100.f;
-	Float = FMath::Min(Float, FMath::Max(RolloutCm - FMath::Square(ApproachSpeedCms) / (2.f * 220.f), 2000.f));
+	Float = FMath::Min3(Float, MostFloat, FMath::Max(RolloutCm - FMath::Square(ApproachSpeedCms) / (2.f * 220.f), 2000.f));
 	TouchdownPoint += LandingDirection * Float;
 	RolloutCm = FMath::Max(RolloutCm - Float, 30000.f);
 	TouchdownSpeedCms = ApproachSpeedCms - 5.f * ATCUnits::KnotsToCms;
@@ -724,7 +726,7 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	{
 	case ELandingStyle::Butter:
 	{
-		// Flare from higher up, held off just above the runway: floats 80 to 200 m further, bleeds a few knots, touches
+		// Flare from higher up, held off just above the runway: floats 30 to 100 m further, bleeds a few knots, touches
 		// at about 60 ft/min and keeps the nose up for a few seconds. Not past the point where it could still brake for its exit
 		FlareHeightCm = Handling.FlareHeightM * PilotRandom.FRandRange(118.f, 135.f);
 		TouchdownSinkShare = PilotRandom.FRandRange(0.06f, 0.14f);
@@ -734,7 +736,7 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 		ThumpCm = 0.f;
 		TouchdownSpeedCms = ApproachSpeedCms - 8.f * ATCUnits::KnotsToCms;
 		const float Needed = (FMath::Square(TouchdownSpeedCms) - FMath::Square(RolloutEndSpeedCms)) / (2.f * 250.f);
-		const float Extra = FMath::Min(PilotRandom.FRandRange(6000.f, 14000.f) * (1.f + 0.5f * Handling.GroundEffect), FMath::Max(RolloutCm - Needed, 0.f));
+		const float Extra = FMath::Min(PilotRandom.FRandRange(3000.f, 7000.f) * (1.f + 0.5f * Handling.GroundEffect), FMath::Max(FMath::Min(RolloutCm - Needed, MostFloat - Float), 0.f));
 		TouchdownPoint += LandingDirection * Extra;
 		RolloutCm -= Extra;
 		Float += Extra;
@@ -794,8 +796,9 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	TickLanding(0.f);
 	UpdateEngineSound();
 	const float SinkFpm = TouchdownSinkShare * TouchdownSpeedCms * FMath::Tan(FMath::DegreesToRadians(3.f)) * 60.f / 30.48f;
-	UE_LOG(LogATC, Display, TEXT("%s on final for %s, touchdown %.0f m before the exit route, %.0f kt, %s, %s landing (%.0f m float, %.0f ft/min)"),
-		*Identity->Callsign.ToString(), *Route->RouteTag.ToString(), RolloutCm / 100.f, ApproachSpeedCms / ATCUnits::KnotsToCms, FMath::Abs(CrosswindKt) >= 9.f
+	UE_LOG(LogATC, Display, TEXT("%s on final for %s, touchdown %.0f m past the threshold (aiming point %.0f m), %.0f m before the exit route, %.0f kt, %s, %s landing (%.0f m float, %.0f ft/min)"),
+		*Identity->Callsign.ToString(), *Route->RouteTag.ToString(), Route->RunwayBeforeStartCm > 0.f ? (Route->RunwayBeforeStartCm - RolloutCm) / 100.f : -1.f,
+		TouchdownFromEnd / 100.f, RolloutCm / 100.f, ApproachSpeedCms / ATCUnits::KnotsToCms, FMath::Abs(CrosswindKt) >= 9.f
 		? *FString::Printf(TEXT("crosswind %.0f kt from the %s, gusts %.0f kt"), FMath::Abs(CrosswindKt), CrosswindKt > 0.f ? TEXT("right") : TEXT("left"), GustKt) : TEXT("calm"),
 		LandingStyle == ELandingStyle::Butter ? TEXT("butter") : LandingStyle == ELandingStyle::Firm ? TEXT("firm") : TEXT("normal"), Float / 100.f, SinkFpm);
 }

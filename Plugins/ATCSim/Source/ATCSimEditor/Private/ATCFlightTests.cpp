@@ -590,13 +590,16 @@ bool FATCRunwayCombinationTest::RunTest(const FString& Parameters)
 	// They rotate every few minutes; with atc.RunwayRotationMinutes 0 the wind chooses
 	const ATrafficDirector* Defaults = GetDefault<ATrafficDirector>();
 	const TArray<FRunwayCombination>& All = Defaults->RunwayCombinations;
-	const TArray<bool> Available = { true, true, true, true, true, true };
-	TestEqual(TEXT("six combinations"), All.Num(), 6);
+	const TArray<bool> Available = { true, true, true, true, true, true, false };
+	TestEqual(TEXT("six combinations and the peak hour"), All.Num(), 7);
+	TestTrue(TEXT("the last one is the peak hour: land 18R and 18C"), All.Num() == 7 && All[6].bPeak && All[6].Arrival == TEXT("18R") && All[6].SecondArrival == TEXT("18C"));
 	// In the rotation the landings change at once: no departures of the one before go the other way on the new landing runway
-	for (int32 Index = 0; Index < All.Num(); ++Index)
+	TArray<FRunwayCombination> Rotation = All;
+	Rotation.RemoveAll([](const FRunwayCombination& Combination) { return Combination.bPeak; });
+	for (int32 Index = 0; Index < Rotation.Num(); ++Index)
 	{
-		const FRunwayCombination& Before = All[Index];
-		const FRunwayCombination& Next = All[(Index + 1) % All.Num()];
+		const FRunwayCombination& Before = Rotation[Index];
+		const FRunwayCombination& Next = Rotation[(Index + 1) % Rotation.Num()];
 		for (const FString& Gate : { FString(TEXT("24")), FString(TEXT("36L")) })
 		{
 			const FString* Swap = Before.Departures.Find(Gate);
@@ -609,12 +612,12 @@ bool FATCRunwayCombinationTest::RunTest(const FString& Parameters)
 		for (const TPair<FString, FString>& Pair : Combination.Departures)
 		{
 			TestFalse(FString::Printf(TEXT("%s: no departures from %s against the landings on %s"), *Combination.Name, *Pair.Value, *Combination.Arrival),
-				ATrafficDirector::IsSameRunwayOtherWay(Pair.Value, Combination.Arrival));
+				ATrafficDirector::IsSameRunwayOtherWay(Pair.Value, Combination.Arrival) || ATrafficDirector::IsSameRunwayOtherWay(Pair.Value, Combination.SecondArrival));
 		}
 		for (const FString& Own : { FString(TEXT("24")), FString(TEXT("36L")) })
 		{
 			TestFalse(FString::Printf(TEXT("%s: a gate of %s does not depart against the landings"), *Combination.Name, *Own),
-				!Combination.Departures.Contains(Own) && ATrafficDirector::IsSameRunwayOtherWay(Own, Combination.Arrival));
+				!Combination.Departures.Contains(Own) && (ATrafficDirector::IsSameRunwayOtherWay(Own, Combination.Arrival) || ATrafficDirector::IsSameRunwayOtherWay(Own, Combination.SecondArrival)));
 		}
 	}
 	const TArray<FString> Own = { TEXT("24"), TEXT("36L") };
@@ -630,8 +633,8 @@ bool FATCRunwayCombinationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("27/24 stays with a light tailwind (5 kt from the east)"), Choose(0, 5.f, 90.f, Available), FString(TEXT("27/24")));
 	TestEqual(TEXT("27/24 goes with 15 kt from the north-east"), Choose(0, 15.f, 40.f, Available), FString(TEXT("06/36L")));
 	TestEqual(TEXT("06/36L stays when the wind turns a little (15 kt from 340)"), Choose(4, 15.f, 340.f, Available), FString(TEXT("06/36L")));
-	TestEqual(TEXT("without 06 the best of the others"), Choose(INDEX_NONE, 15.f, 40.f, { true, true, true, true, false, true }), FString(TEXT("27/24")));
-	TestEqual(TEXT("no routes at all: none"), Choose(INDEX_NONE, 15.f, 40.f, { false, false, false, false, false, false }), FString(TEXT("none")));
+	TestEqual(TEXT("without 06 the best of the others"), Choose(INDEX_NONE, 15.f, 40.f, { true, true, true, true, false, true, false }), FString(TEXT("27/24")));
+	TestEqual(TEXT("no routes at all: none"), Choose(INDEX_NONE, 15.f, 40.f, { false, false, false, false, false, false, false }), FString(TEXT("none")));
 	TestEqual(TEXT("24 the other way is 06"), ATrafficDirector::OtherWay(TEXT("24")), FString(TEXT("06")));
 	TestEqual(TEXT("36L the other way is 18R"), ATrafficDirector::OtherWay(TEXT("36L")), FString(TEXT("18R")));
 	TestEqual(TEXT("18C the other way is 36C"), ATrafficDirector::OtherWay(TEXT("18C")), FString(TEXT("36C")));
