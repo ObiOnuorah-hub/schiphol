@@ -235,6 +235,14 @@ private:
 	TObjectPtr<UGMICameraPanel> Panel;
 
 	double LastTickTime = 0.0;
+	/**
+	 * The pigeon on the tower camera (ACameraPigeon): from PigeonFrom (30 to 180 s after the start) at the first moment its
+	 * screen is looked at, at the latest PigeonLatest (180 s); once per session.
+	 */
+	void TickPigeon();
+	float PigeonFrom = -1.f;
+	float PigeonLatest = -1.f;
+	bool bPigeonDone = false;
 	float PriorityTimer = 0.f;
 
 	double StatsStart = 0.0;

@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GMICamera.h"
+#include "CameraPigeon.h"
 #include "GMICameraPanel.h"
 #include "GMICameraSettings.h"
 #include "HAL/IConsoleManager.h"
@@ -51,6 +52,25 @@ void UGMICameraSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
 	SetupInput(InWorld.GetFirstPlayerController());
+	PigeonFrom = InWorld.GetTimeSeconds() + FMath::FRandRange(30.f, 180.f);
+	PigeonLatest = InWorld.GetTimeSeconds() + 180.f;
+}
+
+void UGMICameraSubsystem::TickPigeon()
+{
+	UWorld* World = GetWorld();
+	if (bPigeonDone || PigeonFrom < 0.f || !World || World->GetTimeSeconds() < PigeonFrom || !ACameraPigeon::IsEnabled())
+	{
+		return;
+	}
+	AGMICamera* Camera = ACameraPigeon::SessionCamera(World);
+	// Best while somebody looks at its screen: it waits for that until 3 minutes after the start
+	if (!Camera || (!Camera->IsViewed() && World->GetTimeSeconds() < PigeonLatest))
+	{
+		return;
+	}
+	bPigeonDone = true;
+	ACameraPigeon::Visit(Camera, ACameraPigeon::RollVariant());
 }
 
 void UGMICameraSubsystem::Deinitialize()
@@ -193,6 +213,7 @@ void UGMICameraSubsystem::Tick(float DeltaTime)
 		SetupInput(GetWorld()->GetFirstPlayerController());
 	}
 	UpdateHoveredButton();
+	TickPigeon();
 	if (!SelectedCamera.IsValid() && Tracked.Num() > 0)
 	{
 		// The camera on the first screen, otherwise the first camera
