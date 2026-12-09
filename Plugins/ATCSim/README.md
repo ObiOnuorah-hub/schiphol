@@ -77,7 +77,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `atc.FixedArrivalRoutes 0` | Standaard (sinds stap 7, deel 3). Vaste aankomstroutes (`Route.*.Arr*`) worden bij Play weggelaten en staan ook niet meer in de EHAM-map: elke landing krijgt een route die het spel zelf uitrekent. Uitrol op de middellijn, de afrit komt uit de afritten van het netwerk (kleine toestellen rond 57 % van de baan, grote rond 70 %), daarna plant het vliegtuig zelf naar zijn gate. Er worden ook routes over de volgende, de laatste en een eerdere afrit gepland, voor als de eigen afrit bezet is. Beide bij opstarten op 1 (oude map): `-ini:Engine:[ConsoleVariables]:atc.FixedDepartureRoutes=1,[ConsoleVariables]:atc.FixedArrivalRoutes=1` (één `-ini:`, een tweede wordt niet gelezen). Stap 7, deel 2 |
 | `ATC.RemoveFixedRoutes [list]` | Editor, met EHAM open: haalt alle vaste vertrek- en aankomstroutes (en hun Alt-, Late-, Early- en End-banen) uit de map en slaat hem op; de pushbacks blijven. Spawnpunten op zo'n route houden de routenaam (`RouteTag`). Andere verwijzingen worden in de log genoemd. `list` = alleen zeggen wat het zou doen. Gedaan op 8-12-2026: 283 routes weg, 33 pushbacks over, back-up in `Saved/Backup_before_Step7Phase3/EHAM.umap`. Stap 7, deel 3 |
 | `ATC.NetworkCheck` | Bouwt het taxinetwerk opnieuw (een paar seconden) en zegt welke routes anders zijn dan wat de toevoegingen tijdens het spel maakten, met de eerste regel die verschilt. Voor het controleren van stap 3. Daarna horen de tijdelijke routes bij de volledige build: weghalen bouwt dan alles opnieuw (6 s) |
-| `ATC.CheckPlanned` | Maakt voor elke gate en afrit de geplande route en zegt hoe soepel de overgang is: van pushback naar taxiroute, en bij aankomst van de vaste route naar de geplande en terug (`departures` of `arrivals` = alleen die, `show tag+tag` = die routes meter voor meter). `landings 27` (of `06`, `18C`, `all`) = elke gate de geplande landing naast de vaste: afrit, lengte, krapste bocht, kruisingen, tijd (`show G7+D43` = die routes meter voor meter) |
+| `ATC.CheckPlanned` | Maakt voor elke gate en afrit de geplande route en zegt hoe soepel de overgang is: van pushback naar taxiroute, en bij aankomst van de vaste route naar de geplande en terug (`departures` of `arrivals` = alleen die, `show tag+tag` = die routes meter voor meter). `landings 27` (of `06`, `18C`, `all`) = elke gate de geplande landing naast de vaste: afrit, lengte, krapste bocht, kruisingen, tijd (`show G7+D43` = die routes meter voor meter, `points` = elke route als punten om 10 m). `takeoffs points` = elke start, met de laatste 800 m als punten om 5 m |
 | `ATC.Network` | Het taxinetwerk in de log: alle reserveringen, wie op wie wacht, en wat de botsingscontrole zag (`plot` = plaatje in `Saved/ATC`, `plot KLM1023 500` = 500 m rond dat vliegtuig) |
 | `ATC.Claims 1` | De gereserveerde stukken taxibaan boven de taxibanen tekenen (één kleur per vliegtuig, rood = wacht erop) |
 
@@ -227,7 +227,7 @@ zie *Alle standplaatsen* hieronder). Laat een gewone dag zien:
   747's daar vast. Log: `pushback waits, ... comes the other way over the platform`.
 - **Vertrekmanagement**: hoogstens 5 vertrekkers tegelijk op weg naar dezelfde baan (`MaxDeparturesTaxiing`); de volgende blijft nog even
   aan de gate, zoals met de opstarttijden van CDM.
-- In de editor: `Gates`, `TrafficMix`, `ArrivalsPerHour`, `TurnaroundSeconds`, `InitialOccupancy`, `MaxInitialAircraft`, `DepartureLookAheadMinutes`, `ParkedModelDepartureSeconds`,
+- In de editor: `Gates`, `TrafficMix`, `ArrivalsPerHour`, `TurnaroundSeconds`, `InitialOccupancy`, `MaxInitialAircraft`, `ParkedModelDepartureSeconds`,
   `MaxDeparturesTaxiing`, `bAutoClearances`, `bStartOnBeginPlay`.
 - Vloot (`DA_TrafficMix_EHAM`): KLM (787-9, 787-10, 777), KLM Cityhopper (E190), Transavia en TUI (737), easyJet, Vueling en Iberia Express (A320),
   Finnair, Lufthansa, Qatar en Singapore (A350), Delta (A330), Korean, American en Air New Zealand (777), Norwegian (787-8), FedEx (777F),
@@ -299,10 +299,13 @@ Nooit een start tegen de landingen in: 06 is 24 andersom (Kaagbaan), 18R is 36L 
 - Is er toch nog een start voor 24 onderweg (een lange taxi vanaf het vrachtplatform uit Mixed), dan blijven de landingen op 18R.
   Wie dan vertrekt, gaat zoals in de vorige combinatie (36C), niet naar 36L tegen de landingen in. Eerst wachtten ze dan de hele 5 minuten
   aan de gate (live 08-12-2026: 80 keer `waits at the gate`, nu 0).
-- **Vooruit plannen** (`DepartureLookAheadMinutes`, 10). Van pushback tot start duurt 5 tot 14 minuten. Een start gaat daarom niet naar een
-  baan waar binnen 10 minuten de landingen de andere kant op beginnen, maar naar een andere startbaan van de combinatie. In Mixed gaan
-  ze vlak voor 06/36L naar 36C in plaats van 24. Zonder dit hield een vrachtvliegtuig voor 24 het hele 06/36L-blok vast: 06 kreeg 0 landingen, nu 3.
-- Een start voor 36L rijdt 10 km (Polderbaan). Komt daarna 18R/24, dan blijven de landingen nog even op 27 tot hij weg is.
+- **Vooruit plannen.** Van pushback tot start duurt ongeveer 5,3 min + 3,3 min per km (rechte lijn van de stand naar de drempel; gemeten
+  over 114 starts). Een start mag landingen die de andere kant op gaan beginnen hoogstens de helft van hun blok laten wachten
+  (18R: 15 min, dus 7,5; 06: 5 min, dus 2,5). Anders kiest hij een andere startbaan van de combinatie (in Mixed vlak voor 06/36L: 36C
+  in plaats van 24), en is die er niet, dan wacht hij aan de gate op de volgende combinatie (`waits at the gate: on 36L (22 min to its
+  takeoff) ...`). Zo houdt een vrachtvliegtuig het 06/36L-blok niet meer vast (06 had 0 landingen), en een start naar 36L van het
+  vrachtplatform (26 min) niet meer de 15 minuten van 18R (die bleven daardoor op 27). Gates dicht bij 36L (G, J, H, F) gaan er wel heen.
+  Live 80 min (09-12-2026): 18R 11 landingen en 36L 11 starts, score 99. Met een derde: 18R 20 maar 36L 2; zonder regel: 18R 8 tot 10.
 - Een start wacht bij de stopstreep ook op een landing die de andere kant op nog uitrolt (24 wacht op de laatste van 06).
 - `atc.RunwayRotationMinutes 5` (standaard). `0` = weer op de wind kiezen (7 kt rugwind, 20 kt zijwind, `ATC.Wind`).
 - Zelf kiezen: `atc.Runways 18R/36C` (leeg = de rotatie).
@@ -339,6 +342,15 @@ hij hem vaker stevig neer. Daarna rolt hij zonder sprong de afrit op (`BlendOffs
 een punt vlak voor het hoofdgestel (`SteerPointShare`, 16% van de wielbasis), dus de achterwielen zijn het draaipunt en de neus zwaait naar buiten.
 De snelheid klopt nu ook op lange rechte stukken (de afstand langs een spline liep daar tot 12% verkeerd). Achter een heavy houdt hij 25% meer
 afstand, achter een A380 60%. Rechtuit 18–25 kt, bochten 5–10 kt, scherpe bochten 3–5 kt. Gas en remmen komen geleidelijk in (`JerkMs3`), zware toestellen sturen trager.
+
+**De baan op.** Waar de gele verf stopt bij de baan, maakt het netwerk zelf een bocht naar de middenlijn (`Connector`). Die volgt geen verf.
+Een vertrek betaalt daar 5 keer de lengte voor (`ConnectorFactor`), dus waar een gele lijn tot op de middenlijn loopt, rijdt hij over die lijn.
+Zo'n lijn telt ook niet als oversteek van zijn eigen baan. Voor 09-12-2026 sneden de starts naar 24 en 36C recht over het platform naar de middenlijn,
+tot 15 m naast de lijn. Nu lijnt 24 op bij de drempel via S7E (soms tot 300 m meer taxiën) en 36C via W8. 36L heeft geen verf tot de middenlijn.
+
+**Lege platforms.** Een platform zonder standplaatsen (de de-icing platforms ten zuiden van 36C) kost 4 keer de lengte (`atc.EmptyApronFactor`).
+Zo rijden ze over de buitenste taxibaan eromheen, niet schuin over het platform. Een lijn telt als "leeg platform" als hij binnen 30 m ligt
+van een platformlijn die meer dan 120 m van elke standplaats ligt (`UTaxiGraphData::OnEmptyApron`).
 
 **Piloten** (`FATCPilot`): 30% rustig, 48% gewoon, 22% vlot. Scheelt iets in taxisnelheid, rotatie, line-up, bank en landing.
 

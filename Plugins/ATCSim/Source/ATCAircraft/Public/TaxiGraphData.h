@@ -255,7 +255,16 @@ public:
 	 */
 	FName RunwayUnder(int32 Edge) const;
 
+	/**
+	 * Whether an edge lies on a platform without stands, like the de-icing pads south of 36C: within 30 m of an apron line
+	 * that is more than 120 m from every stand. The planner takes it only when there is no other way.
+	 */
+	bool OnEmptyApron(int32 Edge) const;
+
 private:
 	/** RunwayUnder of every edge, worked out on first use. */
 	mutable TArray<FName> EdgeRunways;
+
+	/** OnEmptyApron of every edge, worked out on first use. */
+	mutable TArray<bool> EdgeOnEmptyApron;
 };

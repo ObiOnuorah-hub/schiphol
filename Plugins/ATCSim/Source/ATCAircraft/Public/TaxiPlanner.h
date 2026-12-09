@@ -36,6 +36,9 @@ struct ATCAIRCRAFT_API FTaxiPlanRequest
 	FName LandingRunway;
 	float LandingCrossingCostCm = 500000.f;
 
+	/** The curves the network made up from a runway centreline to the end of the paint (ETaxiEdgeShape::Connector) cost this many times their length. Departures: 5, so a painted line onto the runway wins where there is one (at 24: up to 300 m more taxiing to the line at the threshold). */
+	float ConnectorFactor = 1.f;
+
 	/** Keep right on dual taxiways: a metre on the wrong one of a pair counts double. */
 	bool bKeepRight = true;
 

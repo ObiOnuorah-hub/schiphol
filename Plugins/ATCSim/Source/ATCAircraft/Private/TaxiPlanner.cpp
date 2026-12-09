@@ -7,6 +7,10 @@
 #include "TaxiShape.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<float> CVarEmptyApronFactor(TEXT("atc.EmptyApronFactor"), 4.f,
+	TEXT("A metre over a platform without stands (the de-icing pads south of 36C) costs the taxi planner this many metres. 1 = like any other line."));
 
 namespace ATCTaxiPlanner
 {
@@ -47,6 +51,20 @@ namespace ATCTaxiPlanner
 		return Result;
 	}
 
+	/** Whether this node joins the centre line of that runway (where a painted line meets it). */
+	bool JoinsRunway(const UTaxiGraphData& Graph, int32 Node, FName Runway)
+	{
+		for (const int32 Each : Graph.Nodes[Node].Edges)
+		{
+			const FTaxiGraphEdge& Edge = Graph.Edges[Each];
+			if (Edge.Kind == ETaxiEdgeKind::Exit && Edge.Shape == ETaxiEdgeShape::Join && Edge.Runway == Runway)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	float StepCost(const UTaxiGraphData& Graph, const FTaxiPlanRequest& Request, int32 EdgeIndex, bool bReverse, const TSet<int32>& OwnLeadIn)
 	{
 		const FTaxiGraphEdge& Edge = Graph.Edges[EdgeIndex];
@@ -72,10 +90,19 @@ namespace ATCTaxiPlanner
 		default:
 			break;
 		}
+		// A curve the network made up onto the runway (no paint): dearer, so the painted line wins where there is one
+		// (09-12-2026: at 24 the departures cut straight over the platform onto the centre line, next to the paint)
+		if (Edge.Shape == ETaxiEdgeShape::Connector)
+		{
+			Factor *= Request.ConnectorFactor;
+		}
 		// Onto another runway: a crossing, also where the network calls the stretch taxiway (exit lines of 27, the gaps
-		// between them along it: 08-12-2026 the 36L departures went diagonally across 27 there, without the crossing's cost)
+		// between them along it: 08-12-2026 the 36L departures went diagonally across 27 there, without the crossing's cost).
+		// Not a painted line that ends on the centre line of its own runway: that is the line to line up on (S7E at 24)
 		const FName OnRunway = Graph.RunwayUnder(EdgeIndex);
-		if (Edge.Kind == ETaxiEdgeKind::Crossing || (!OnRunway.IsNone() && OnRunway != Request.Runway))
+		const bool bLineUp = Edge.Kind == ETaxiEdgeKind::Crossing && !Request.Runway.IsNone() && OnRunway == Request.Runway
+			&& JoinsRunway(Graph, Graph.ToNode(EdgeIndex, bReverse), Request.Runway);
+		if ((Edge.Kind == ETaxiEdgeKind::Crossing && !bLineUp) || (!OnRunway.IsNone() && OnRunway != Request.Runway))
 		{
 			Factor *= 1.5f;
 			Extra += Request.CrossingCostCm + (!Request.LandingRunway.IsNone() && OnRunway == Request.LandingRunway ? Request.LandingCrossingCostCm : 0.f);
@@ -84,6 +111,12 @@ namespace ATCTaxiPlanner
 		if (Edge.Kind == ETaxiEdgeKind::LeadIn && !OwnLeadIn.Contains(EdgeIndex))
 		{
 			Factor *= 100.f;
+		}
+		// A platform without stands (the de-icing pads south of 36C): round it over the taxiway (09-12-2026: the landings
+		// taxied diagonally over the pads instead of along the outer taxiway)
+		if (Graph.OnEmptyApron(EdgeIndex))
+		{
+			Factor *= FMath::Max(1.f, CVarEmptyApronFactor.GetValueOnAnyThread());
 		}
 		// Keep right: on the wrong one of a pair of taxiways a metre counts double
 		if (Request.bKeepRight && Edge.KeepRight != 0 && Edge.KeepRight != (bReverse ? -1 : 1))
@@ -331,6 +364,7 @@ namespace ATCTaxiPlanner
 		}
 		Request.Runway = Runway->Ref;
 		Request.GoalHeading = Way;
+		Request.ConnectorFactor = 5.f;
 		Request.GoalNodes.Reset();
 		// Lined up: the runway node nearest to LineupNear (within 200 m), or any in the first 400 m from the threshold
 		const FVector Threshold = Runway->EndA == TakeoffEnd ? Runway->A : Runway->B;

@@ -195,3 +195,45 @@ FName UTaxiGraphData::RunwayUnder(int32 Edge) const
 	}
 	return EdgeRunways.IsValidIndex(Edge) ? EdgeRunways[Edge] : NAME_None;
 }
+
+bool UTaxiGraphData::OnEmptyApron(int32 Edge) const
+{
+	if (EdgeOnEmptyApron.Num() != Edges.Num())
+	{
+		EdgeOnEmptyApron.Init(false, Edges.Num());
+		// Where the stands are: every node on a lead-in line
+		TArray<FVector2D> Stands;
+		for (const FTaxiGraphNode& Node : Nodes)
+		{
+			if (!Node.Stand.IsNone())
+			{
+				Stands.Add(FVector2D(Node.Location));
+			}
+		}
+		auto Middle = [this](int32 Index)
+		{
+			const TArray<FVector>& Points = Edges[Index].Points;
+			return Points.Num() > 0 ? FVector2D(Points[Points.Num() / 2]) : FVector2D::ZeroVector;
+		};
+		// The points of the apron lines far from all of them
+		TArray<FVector2D> Empty;
+		for (int32 Index = 0; Index < Edges.Num(); ++Index)
+		{
+			const FVector2D At = Middle(Index);
+			if (Edges[Index].Kind == ETaxiEdgeKind::Apron
+				&& !Stands.ContainsByPredicate([&At](const FVector2D& Stand) { return FVector2D::DistSquared(Stand, At) < FMath::Square(12000.0); }))
+			{
+				for (const FVector& Point : Edges[Index].Points)
+				{
+					Empty.Add(FVector2D(Point));
+				}
+			}
+		}
+		for (int32 Index = 0; Index < Edges.Num(); ++Index)
+		{
+			const FVector2D At = Middle(Index);
+			EdgeOnEmptyApron[Index] = Empty.ContainsByPredicate([&At](const FVector2D& Point) { return FVector2D::DistSquared(Point, At) < FMath::Square(3000.0); });
+		}
+	}
+	return EdgeOnEmptyApron.IsValidIndex(Edge) && EdgeOnEmptyApron[Edge];
+}

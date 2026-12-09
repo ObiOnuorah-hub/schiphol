@@ -291,22 +291,6 @@ FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
 			Runways.Insert(Instead, 0);
 		}
 	}
-	// The rotation is planned ahead: not to a runway where landings the other way start before it gets there, another departure
-	// runway of this combination instead (5-14 game minutes from pushback to takeoff; a cargo one for 24 at the end of Mixed kept
-	// the landings of 06/36L away its whole 5 minutes, live run 08-12-2026)
-	const int32 Next = CVarRunways.GetValueOnGameThread().IsEmpty() ? RotationAt(Now() + DepartureLookAheadMinutes * 60.f) : INDEX_NONE;
-	const FRunwayCombination* Soon = RunwayCombinations.IsValidIndex(Next) ? &RunwayCombinations[Next] : nullptr;
-	if (Soon && Soon != Combination && IsSameRunwayOtherWay(Runways[0], Soon->Arrival))
-	{
-		for (const TPair<FString, FString>& Pair : Combination->Departures)
-		{
-			if (!IsSameRunwayOtherWay(Pair.Value, Soon->Arrival) && !IsSameRunwayOtherWay(Pair.Value, ArrivalRunway))
-			{
-				Runways.Insert(Pair.Value, 0);
-				break;
-			}
-		}
-	}
 	for (const TPair<FString, FString>& Pair : Combination->Departures)
 	{
 		Runways.AddUnique(Pair.Value);
@@ -320,15 +304,70 @@ FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
 			Runways.AddUnique(OtherOwn);
 		}
 	}
-	for (const FString& Runway : Runways)
+	// The rotation is planned ahead: first a runway where it does not keep coming landings the other way waiting too long
+	// (HoldsComingLandings; Mixed just before 06/36L: 36C, not 24). None: the first one, and Depart lets it wait at the gate
+	for (int32 Pass = 0; Pass < 2; ++Pass)
 	{
-		const FGameplayTag Tag = ForRunway(Of.DepartureRoute, Runway);
-		if (Tag.IsValid() && (UTrafficSubsystem::UsesDynamicRoutes() || Traffic->FindRoute(Tag)))
+		for (const FString& Runway : Runways)
 		{
-			return Tag;
+			const FGameplayTag Tag = ForRunway(Of.DepartureRoute, Runway);
+			if (Tag.IsValid() && (UTrafficSubsystem::UsesDynamicRoutes() || Traffic->FindRoute(Tag)) && (Pass == 1 || !HoldsComingLandings(Gate, Runway)))
+			{
+				return Tag;
+			}
 		}
 	}
 	return Of.DepartureRoute;
+}
+
+float ATrafficDirector::ExpectedTaxiMinutes(int32 Gate, const FString& Runway) const
+{
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	const AStand* Stand = Traffic && Gates.IsValidIndex(Gate) ? Traffic->FindStand(Gates[Gate].Stand) : nullptr;
+	if (!Stand || !Graph)
+	{
+		return 10.f;
+	}
+	for (const FTaxiGraphRunway& Each : Graph->Runways)
+	{
+		if (Each.EndA.ToString() == Runway || Each.EndB.ToString() == Runway)
+		{
+			const FVector Threshold = Each.EndA.ToString() == Runway ? Each.A : Each.B;
+			return 5.3f + 3.33f * FVector::Dist2D(Stand->GetParkingTransform().GetLocation(), Threshold) / 100000.f;
+		}
+	}
+	return 10.f;
+}
+
+bool ATrafficDirector::HoldsComingLandings(int32 Gate, const FString& Runway) const
+{
+	const float Slot = CVarRunwayRotationMinutes.GetValueOnGameThread() * 60.f;
+	if (Slot <= 0.f || !CVarRunways.GetValueOnGameThread().IsEmpty())
+	{
+		return false;
+	}
+	// The first landings the other way before it is off; they wait for it until then (DepartsAgainst): at most half of
+	// their block (18R: 15 minutes, so 7.5; 06: 5 minutes, so 2.5; a third left 36L almost unused, live run 08-12-2026)
+	const float Takeoff = Now() + ExpectedTaxiMinutes(Gate, Runway) * 60.f;
+	auto Against = [this, &Runway](float Time)
+	{
+		const int32 Index = RotationAt(Time);
+		return RunwayCombinations.IsValidIndex(Index) && IsSameRunwayOtherWay(Runway, RunwayCombinations[Index].Arrival);
+	};
+	for (float Time = Now(); Time < Takeoff; Time += 30.f)
+	{
+		if (Against(Time))
+		{
+			float End = Time;
+			while (End < Time + 3600.f && Against(End))
+			{
+				End += 30.f;
+			}
+			return Takeoff - Time > (End - Time) / 2.f;
+		}
+	}
+	return false;
 }
 
 FGameplayTag ATrafficDirector::ArrivalRouteOf(const FGameplayTag& OwnRoute) const
@@ -1296,6 +1335,14 @@ void ATrafficDirector::Depart(FName Callsign)
 	{
 		UE_LOG(LogATC, Display, TEXT("%s waits at the gate: its route goes to %s, the landing runway %s the other way"), *Callsign.ToString(),
 			*Runway.RightChop(4), *ArrivalRunway);
+		bPathClear = false;
+	}
+	// Nor when it would keep the coming landings the other way waiting too long and no other runway is better now: the next
+	// combination gives it one
+	else if (HoldsComingLandings(*Gate, Runway.RightChop(4)))
+	{
+		UE_LOG(LogATC, Display, TEXT("%s waits at the gate: on %s (%.0f min to its takeoff) it would keep the coming landings the other way waiting"),
+			*Callsign.ToString(), *Runway.RightChop(4), ExpectedTaxiMinutes(*Gate, Runway.RightChop(4)));
 		bPathClear = false;
 	}
 

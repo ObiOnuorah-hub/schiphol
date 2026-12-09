@@ -337,10 +337,11 @@ namespace ATCCommands
 	}
 
 	/**
-	 * ATC.CheckPlanned landings [<runway end> | all] [show <gate>+<gate>]: every gate's landing planned over the network
+	 * ATC.CheckPlanned landings [<runway end> | all] [show <gate>+<gate>] [points]: every gate's landing planned over the network
 	 * (atc.FixedArrivalRoutes 0) on that landing runway (all: 27, 06 and 18C), for a narrow-body at a narrow-body gate and a
 	 * wide-body at a wide-body gate, next to its fixed arrival route: where it has vacated the runway, its length, the runways
-	 * it crosses, its tightest bend; the time it took. show: those gates' routes metre by metre (for a picture).
+	 * it crosses, its tightest bend; the time it took. show: those gates' routes metre by metre (for a picture); points: every
+	 * route as points every 10 m.
 	 */
 	void CheckLandings(const TArray<FString>& Args, UWorld* World)
 	{
@@ -356,10 +357,11 @@ namespace ATCCommands
 			return;
 		}
 		TArray<FString> Ends = { TEXT("27"), TEXT("06"), TEXT("18C"), TEXT("18R"), TEXT("18L") };
-		if (Args.Num() > 1 && Args[1] != TEXT("all") && Args[1] != TEXT("show"))
+		if (Args.Num() > 1 && Args[1] != TEXT("all") && Args[1] != TEXT("show") && Args[1] != TEXT("points"))
 		{
 			Ends = { Args[1] };
 		}
+		const bool bPoints = Args.Contains(TEXT("points"));
 		TArray<FString> Show;
 		const int32 ShowAt = Args.IndexOfByKey(TEXT("show"));
 		if (ShowAt != INDEX_NONE && Args.IsValidIndex(ShowAt + 1))
@@ -426,6 +428,20 @@ namespace ATCCommands
 				UE_LOG(LogATC, Display, TEXT("CheckPlanned LAND %s %s (%s): %.0f m, vacated %.0f m down the runway, tightest bend %.0f m at %.0f m (%.0f %.0f), crosses %s [fixed: %s]; %s%s"),
 					*End, *GateName, Gate.bWideBody ? TEXT("wide") : TEXT("narrow"), Own->GetLength() / 100.f, (Own->RunwayBeforeStartCm + Own->GetRunwayVacatedCm()) / 100.f,
 					Bend, BendAt / 100.f, Where.X / 100.f, Where.Y / 100.f, *Crossings(Own), *FixedText, *What, Bend < 20.f ? TEXT(" <-") : TEXT(""));
+				if (bPoints)
+				{
+					// The whole way as points every 10 m (for a picture)
+					FString Line;
+					for (const ATaxiRoute* Each : Routes)
+					{
+						for (float Distance = 0.f; Distance <= Each->GetLength(); Distance += 1000.f)
+						{
+							const FVector At = Each->GetLocationAt(Distance);
+							Line += FString::Printf(TEXT("%.1f %.1f;"), At.X / 100.f, At.Y / 100.f);
+						}
+					}
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned LPOINTS %s %s: %s"), *End, *GateName, *Line);
+				}
 				if (!Show.IsEmpty())
 				{
 					for (int32 Index = 0; Index < Routes.Num(); ++Index)
@@ -470,7 +486,10 @@ namespace ATCCommands
 			UE_LOG(LogATC, Warning, TEXT("ATC.CheckPlanned takeoffs: no traffic, traffic director or taxi network here"));
 			return;
 		}
-		const TArray<FString> Runways = Args.Num() > 1 && Args[1] != TEXT("all") ? TArray<FString>{ Args[1] } : TArray<FString>{ TEXT("24"), TEXT("36L"), TEXT("36C") };
+		const TArray<FString> Runways = Args.Num() > 1 && Args[1] != TEXT("all") && Args[1] != TEXT("points") ? TArray<FString>{ Args[1] }
+			: TArray<FString>{ TEXT("24"), TEXT("36L"), TEXT("36C") };
+		// points: the last 800 m of every route (to the line-up on the runway) every 5 m, to lay over the painted lines
+		const bool bPoints = Args.Contains(TEXT("points"));
 		UAircraftTypeData* Narrow = NewObject<UAircraftTypeData>(GetTransientPackage());
 		UAircraftTypeData* Wide = NewObject<UAircraftTypeData>(GetTransientPackage());
 		Wide->AerodromeCode = EAerodromeCode::E;
@@ -503,6 +522,16 @@ namespace ATCCommands
 				}
 				UE_LOG(LogATC, Display, TEXT("CheckPlanned TAKEOFF %s %s: %.0f m, crosses %s, %.1f ms"), *Runway, *GateName, Route->GetLength() / 100.f,
 					Crosses.IsEmpty() ? TEXT("none") : *Crosses.TrimEnd(), Ms);
+				if (bPoints)
+				{
+					FString Points;
+					for (float Distance = FMath::Max(Route->GetLength() - 80000.f, 0.f); Distance <= Route->GetLength(); Distance += 500.f)
+					{
+						const FVector At = Route->GetLocationAt(Distance);
+						Points += FString::Printf(TEXT("%.1f %.1f;"), At.X / 100.f, At.Y / 100.f);
+					}
+					UE_LOG(LogATC, Display, TEXT("CheckPlanned POINTS %s %s: %s"), *Runway, *GateName, *Points);
+				}
 				Route->Destroy();
 			}
 		}

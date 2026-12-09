@@ -193,13 +193,6 @@ public:
 	int32 MaxInitialAircraft = 40;
 
 	/**
-	 * The runway rotation is planned this far ahead: a departure does not go to a runway where landings the other way start
-	 * within this time, but to another departure runway of the combination (Mixed: 36C instead of 24 just before 06/36L).
-	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0", Units = "Minutes"))
-	float DepartureLookAheadMinutes = 10.f;
-
-	/**
 	 * Schiphol handles up to about 70 an hour on two landing runways; 30 on the one here keeps the game smooth and still
 	 * busy (user 23-11-2026: "keep it at 30").
 	 */
@@ -391,6 +384,19 @@ private:
 
 	/** The combination of the rotation at this time (INDEX_NONE without the rotation). */
 	int32 RotationAt(float Time) const;
+
+	/**
+	 * Minutes from pushback to takeoff from this gate's stand to this runway (end, "36L"): 5.3 + 3.33 per km in a straight
+	 * line to its threshold (fit over 114 departures of the live runs, 08-12-2026).
+	 */
+	float ExpectedTaxiMinutes(int32 Gate, const FString& Runway) const;
+
+	/**
+	 * The rotation planned ahead: a departure from this gate to this runway would keep coming landings the other way waiting
+	 * (they change only once it is off) longer than half of their block (a 36L departure from the cargo platform in 06/36L
+	 * kept 18R's 15 minutes on 27, live run 08-12-2026).
+	 */
+	bool HoldsComingLandings(int32 Gate, const FString& Runway) const;
 
 	/** A departure for the other way of this runway that is on its way there, or took off less than 90 s ago (a landing would meet it). */
 	FName DepartsAgainst(const FString& Arrival) const;
