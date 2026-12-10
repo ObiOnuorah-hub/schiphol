@@ -19,6 +19,7 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
 
 	/** Blend to a preset in TransitionSeconds (0 = at once). */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Weather")
@@ -47,6 +48,8 @@ public:
 
 private:
 	void Push();
+	/** Haze in the distance (atc.Haze): the air between the tower and the horizon, on the map's sky atmosphere. */
+	void ApplyHaze();
 	void NotifyChanged();
 
 	FWeatherState Current;
@@ -57,5 +60,8 @@ private:
 	bool bTransitioning = false;
 
 	TWeakObjectPtr<ULightingRigComponent> LightingRig;
+	/** The map's own sky atmosphere values, for atc.Haze 0 (-1 = not read yet). */
+	float MapAerialScale = -1.f;
+	float MapMieScattering = -1.f;
 	TArray<TWeakObjectPtr<UObject>> Listeners;
 };

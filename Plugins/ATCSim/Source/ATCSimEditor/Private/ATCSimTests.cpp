@@ -34,6 +34,7 @@
 #include "TaxiRoute.h"
 #include "RoadNetworkData.h"
 #include "PlatformBusSubsystem.h"
+#include "ParkedCarData.h"
 #include "TaxiShape.h"
 #include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
@@ -2259,5 +2260,42 @@ bool FATCPlatformBusTest::RunTest(const FString& Parameters)
 		&& FMath::IsNearlyEqual(Along, 400.f, 1.f));
 	TestTrue(TEXT("without the first road: the second, at its start"), Roads->FindNearest(FVector(400, 300, 0), Edge, Along, [](int32 Each) { return Each != 0; }) && Edge == 1
 		&& FMath::IsNearlyEqual(Along, 300.f, 1.f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCParkedCarTest, "ATCSim.Roads.ParkedCars", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FATCParkedCarTest::RunTest(const FString& Parameters)
+{
+	// The baked car parks of Schiphol (ATC.BakeParking): full, on the ground, a body and paint that exist, no car on another
+	const UParkedCarData* Data = LoadObject<UParkedCarData>(nullptr, TEXT("/Game/Airports/EHAM/Data/DA_Parking_EHAM.DA_Parking_EHAM"));
+	if (!Data)
+	{
+		AddWarning(TEXT("DA_Parking_EHAM is not baked yet (ATC.BakeParking)"));
+		return true;
+	}
+	TestTrue(TEXT("more than 20000 parked cars"), Data->Cars.Num() > 20000);
+	int32 BadKind = 0, BadZ = 0, OnTop = 0;
+	TMap<FIntPoint, TArray<FVector2f>> Cells;
+	for (const FParkedCar& Car : Data->Cars)
+	{
+		BadKind += Car.Kind > 2 || Car.Colour > 8 ? 1 : 0;
+		BadZ += Car.Location.Z < -1000.f || Car.Location.Z > 3000.f ? 1 : 0;
+		const FVector2f At(Car.Location.X, Car.Location.Y);
+		const FIntPoint Cell(FMath::FloorToInt(At.X / 500.f), FMath::FloorToInt(At.Y / 500.f));
+		for (int32 DY = -1; DY <= 1; ++DY)
+		{
+			for (int32 DX = -1; DX <= 1; ++DX)
+			{
+				for (const FVector2f& Other : Cells.FindRef(Cell + FIntPoint(DX, DY)))
+				{
+					OnTop += FVector2f::Distance(At, Other) < 120.f ? 1 : 0;
+				}
+			}
+		}
+		Cells.FindOrAdd(Cell).Add(At);
+	}
+	TestEqual(TEXT("every car a body (0..2) and paint (0..8)"), BadKind, 0);
+	TestEqual(TEXT("every car between -10 and +30 m"), BadZ, 0);
+	TestEqual(TEXT("no car on another (centres 1.2 m apart at least)"), OnTop, 0);
 	return true;
 }

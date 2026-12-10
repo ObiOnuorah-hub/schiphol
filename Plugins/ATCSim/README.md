@@ -559,7 +559,7 @@ De console staat ongeveer 3 m achter de standaardplek, achter de pilaar. **In VR
 `ATC.Tower` brengt je terug naar de standaardplek.
 
 ## Tests
-Session Frontend > Automation > `ATCSim` (40 tests), of zonder editor:
+Session Frontend > Automation > `ATCSim` (41 tests), of zonder editor:
 `UnrealEditor-Cmd.exe Import_testing_obi.uproject -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty" -nullrhi -FORCELOGFLUSH`
 (`-TestExit` stopt het proces hard; zonder `-FORCELOGFLUSH` mist het eind van de log soms, en lijkt het alsof er tests ontbreken.)
 
@@ -579,7 +579,8 @@ tijdens het spel geeft hetzelfde netwerk als een volledige build) en `PlannedArr
 30 m van de vaste route, en rijdt daartussen de kortere weg over het netwerk; is die weg gelijk aan de vaste, dan blijft de vaste).
 
 Op de weg: `Roads.Network` (de snelste route over een klein net met een eenrichtingsweg en langzame dienstwegen) en `Roads.PlatformBus` (de busplek links bij de voordeur, verder naar buiten per bus en bij
-een groot toestel, achteruit wegrijden, de dichtstbijzijnde weg).
+een groot toestel, achteruit wegrijden, de dichtstbijzijnde weg) en `Roads.ParkedCars` (de gebakken parkeerplaatsen: meer dan 20.000 auto's,
+op de grond, geen auto op een andere).
 
 Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot:
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
@@ -592,6 +593,12 @@ een landing zonder LAND maakt een doorstart; met AUTO krijgt hij LAND op 4 km en
 `PrecipitationRate` (0..1) gaat via `MPC_Environment.PrecipitationRate` naar de materialen `M_RainStreak` en `M_SnowFlake`:
 die tekenen dat deel van de deeltjes (elk deeltje heeft een vaste willekeurige grootte; die dient als willekeurig getal).
 Het effect zelf draait altijd op 3000 deeltjes, dus de kosten zijn bij lichte en zware regen gelijk. Windrichting gaat nog niet naar de deeltjes.
+
+## Weer: nevel in de verte
+Op een gewone Hollandse dag zie je de verte niet scherp. `atc.Haze` zet de nevel van de lucht (SkyAtmosphere) bij de start van het spel:
+- `2` (standaard): een normale dag. Gebouwen ver weg worden lichter en blauwer, er is geen harde rand bij de horizon.
+- `1`: heldere lucht. `0`: de lucht van de map zelf (heel scherp, de horizon is een streep).
+- Werkt ook tijdens het spel (`atc.Haze 3` is al te grijs). Kost niets: het is alleen de afstand van de nevel en de Mie-verstrooiing.
 
 ## VR
 - Het VR-renderprofiel (Project Settings > Plugins > ATC Sim) gaat aan zodra er stereo actief is, al vóór het eerste frame van de map (ook zonder scenario). Om het op een monitor te meten:
@@ -721,6 +728,36 @@ slurf = geen hoek van een slurf (actors met `Jetway` in de naam) 4 tot 60 m vó�
 (2,5 tot 20 m hoog, 2 tot 20 m vóór en 10 tot 28 m links van het hoofdlandingsgestel). Bij B16, B24, B28 en B36 zitten de slurven in het
 mesh van de pier, die tellen zo ook als slurf. `list` = alleen
 `Saved/ATC/stands_jetbridge.txt` schrijven. De haltes staan in `ATCBuses.cpp`.
+
+## Parkeerplaatsen (OpenStreetMap)
+Op de parkeerplaatsen rond Schiphol (de P-terreinen, hotels, kantoren, Schiphol-Oost, tot Hoofddorp en Badhoevedorp) staan nu
+31.000 geparkeerde auto's: gewone auto, kleine auto en SUV, in 9 kleuren (vooral wit, zwart, grijs en zilver). Elk terrein is 60 tot 95% vol.
+
+- **Vakken:** waar OSM de vakken heeft (`amenity=parking_space`, 14.562), staat de auto precies in het vak, met de neus van het rijpad af
+  (85% vooruit erin). Een terrein zonder vakken krijgt rijen: vakken van 2,5 × 5 m, twee rijen en een rijpad van 6 m (16 m).
+  Smalle stroken (minder dan 7 m, of `parking=street_side`/`lane`) krijgen auto's achter elkaar, om de 6 m.
+- **Niet:** in parkeergarages (`multi-storey`, `underground`, `rooftop`, overdekt), op een weg of rijpad, in een gebouw, waar de map
+  al iets heeft, en niet half op een andere auto.
+- **P3 en nog twee terreinen** hebben al auto's in de map zelf (`car2_4_Car2_*`, `vehicles_2_cars_*`). Daar komt niets bij (12 m eromheen).
+- **Op het oppervlak:** de hoogte uit de driehoeken van de map, het midden en de vier hoeken. Liggen de hoeken meer dan 35 cm hoger of
+  lager dan het midden (een stoeprand, een helling), of zit er iets boven (een dak), dan valt de auto weg.
+- **In het spel:** één instanced mesh per model en kleur (27), geen botsing. `atc.ParkedCars 0` = geen (vóór de start van de map).
+  De modellen: `SM_Veh_Auto`, `SM_Veh_AutoKlein`, `SM_Veh_AutoSUV` (Blender, `Art/Voertuigen/vehicles_blender.py`).
+
+**Opnieuw maken:**
+1. OSM-download via Overpass (bbox rond Schiphol, 52.2757,4.6911,52.3779,4.8245): `way["amenity"="parking"]`, `relation["amenity"="parking"]`
+   en `way["amenity"="parking_space"]` met `out geom`, en de wegen (`way["highway"]`, dezelfde als bij *Verkeer op de weg*).
+2. `node Tools/Parking/parking.js <parkeren.json> <wegen.json>` → `Data/OSM/EHAM_parkeren.txt` (39.274 auto's, altijd dezelfde: vaste
+   willekeur per terrein). Gebruikt ook `ATC.MapGrids 14 5` (`Saved/ATC`) en `Data/OSM/EHAM_gebouwen.txt`.
+3. In de editor met `/Game/EHAM/EHAM` open: `ATC.BakeParking` → `/Game/Airports/EHAM/Data/DA_Parking_EHAM` (30.986 auto's; de rest
+   bij een auto van de map of niet vlak). `list` = alleen tellen.
+
+**Let op:** het materiaal van de auto's (`M_KLM_Paint`, ouder van `MI_Veh_*`) moet *Used with Instanced Static Meshes* aan hebben.
+Anders tekent het spel de auto's grijs (standaardmateriaal), zonder foutmelding op het scherm (alleen in de log).
+
+**Kosten (10-12-2026, 1440p, vanuit de toren richting P3):** GPU 5,12 → 5,19 ms, game thread 3,73 → 3,77 ms. Bijna niets, dankzij Nanite.
+
+Parkeerdata: © OpenStreetMap-bijdragers, ODbL.
 
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).

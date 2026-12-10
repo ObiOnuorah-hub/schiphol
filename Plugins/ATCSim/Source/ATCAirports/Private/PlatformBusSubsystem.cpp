@@ -369,8 +369,8 @@ int32 UPlatformBusSubsystem::FreeBay(int32 Station) const
 
 int32 UPlatformBusSubsystem::FreeSlot(const AATCAircraft* Aircraft)
 {
-	const int32 Slots = Aircraft ? SidesFor(Aircraft).Num() : 0;
-	for (int32 Slot = 0; Slot < Slots; ++Slot)
+	const int32 SlotCount = Aircraft ? SidesFor(Aircraft).Num() : 0;
+	for (int32 Slot = 0; Slot < SlotCount; ++Slot)
 	{
 		const bool bTaken = Buses.ContainsByPredicate([Aircraft, Slot](const FBus& Bus)
 		{

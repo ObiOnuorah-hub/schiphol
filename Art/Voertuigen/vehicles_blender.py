@@ -1,7 +1,8 @@
 # Voertuigen voor het verkeer op de weg (en de platformbus), gemodelleerd in Blender. Zelfde afspraken als vehicles.js:
 # x = vooruit, y = links, z = omhoog, meter; oorsprong = midden van het voertuig op de grond. Materiaalnamen = de kleuren van
 # import_vehicles.py (Wit, Glas, Zwart, Band, Lamp, ...); "Lak" = de kleur die het spel per auto kiest.
-#   D:\blender.exe -b --factory-startup --python vehicles_blender.py      ->  Bestelbus.glb, Auto.glb, Vrachtwagen.glb, Platformbus.glb
+#   D:\blender.exe -b --factory-startup --python vehicles_blender.py      ->  Bestelbus.glb, Auto.glb, AutoKlein.glb, AutoSUV.glb,
+#   Vrachtwagen.glb, Platformbus.glb
 # Daarna import_vehicles.py. Een voorbeeldplaatje komt in Saved/ATC/voertuigen_blender.png.
 import bpy
 import bmesh
@@ -186,6 +187,43 @@ def auto():
             wheel(x, s * 0.8, 0.33, 0.22)
 
 
+# ---- kleine auto (hatchback), 4.05 m, en een SUV, 4.75 m: vooral voor de parkeerplaatsen ---------------------------------
+def hatch():
+    L, W = 4.05, 1.76
+    b, f = -L / 2, L / 2
+    profile(['Lak', 'Glas'], [(b, 0.31), (f, 0.31), (f, 0.7), (f - 0.12, 0.84), (f - 0.95, 0.98), (f - 1.65, 1.45), (b + 0.3, 1.47), (b + 0.06, 1.2), (b, 0.95)],
+            W, belt=1.0, taper=0.15, bevel=0.09, segments=3, glass_above=1.02)
+    box('Lak', b + 0.34, f - 1.68, -W / 2 * 0.86 + 0.02, W / 2 * 0.86 - 0.02, 1.43, 1.48, 0.02)   # dak
+    for s in (1, -1):
+        box('Lak', -0.16, -0.05, s * (W / 2 * 0.86) - 0.025, s * (W / 2 * 0.86) + 0.025, 1.0, 1.45)   # B-stijl
+    box('Zwart', f - 0.12, f + 0.04, -0.83, 0.83, 0.3, 0.48, 0.04)
+    box('Zwart', b - 0.04, b + 0.12, -0.83, 0.83, 0.3, 0.48, 0.04)
+    box('Zwart', f - 0.01, f + 0.015, -0.45, 0.45, 0.5, 0.62)   # grille
+    lights(f - 0.06, b + 0.03, 0.72, 0.62, 0.3, 0.1)
+    for x in (f - 0.78, b + 0.78):
+        for s in (1, -1):
+            wheel(x, s * 0.77, 0.31, 0.2)
+
+
+def suv():
+    L, W = 4.75, 1.9
+    b, f = -L / 2, L / 2
+    profile(['Lak', 'Glas'], [(b, 0.42), (f, 0.42), (f, 0.86), (f - 0.12, 1.02), (f - 1.0, 1.13), (f - 1.75, 1.68), (b + 0.25, 1.72), (b + 0.05, 1.4), (b, 1.1)],
+            W, belt=1.13, taper=0.12, bevel=0.1, segments=3, glass_above=1.15)
+    box('Lak', b + 0.29, f - 1.78, -W / 2 * 0.88 + 0.02, W / 2 * 0.88 - 0.02, 1.66, 1.73, 0.02)   # dak
+    for s in (1, -1):
+        box('Lak', -0.12, 0.0, s * (W / 2 * 0.88) - 0.025, s * (W / 2 * 0.88) + 0.025, 1.13, 1.68)   # B-stijl
+        box('Zwart', b + 0.5, f - 1.9, s * 0.64 - 0.03, s * 0.64 + 0.03, 1.72, 1.78)   # dakrail
+        box('Zwart', b + 0.2, f - 0.2, s * (W / 2) - 0.02, s * (W / 2) + 0.03, 0.4, 0.58)   # zwarte rand onderaan
+    box('Zwart', f - 0.14, f + 0.05, -0.9, 0.9, 0.38, 0.62, 0.04)
+    box('Zwart', b - 0.05, b + 0.14, -0.9, 0.9, 0.38, 0.62, 0.04)
+    box('Zwart', f - 0.01, f + 0.015, -0.55, 0.55, 0.62, 0.82)   # grille
+    lights(f - 0.06, b + 0.03, 0.86, 0.7, 0.32, 0.12)
+    for x in (f - 0.95, b + 0.95):
+        for s in (1, -1):
+            wheel(x, s * 0.83, 0.37, 0.25)
+
+
 # ---- bakwagen, 8.5 m ------------------------------------------------------------------------------------------------------
 def truck():
     L, W = 8.5, 2.45
@@ -276,7 +314,7 @@ def preview():
     bpy.ops.render.render(write_still=True)
     print('VEH preview', scene.render.filepath)
     # dichtbij de auto en de bus
-    for name, eye, target in (('auto', (7.5, -3.5, 2.6), (0, 4, 0.8)), ('bus', (14, 6, 4.0), (2, 16, 1.4))):
+    for name, eye, target in (('auto', (7.5, -3.5, 2.6), (0, 4, 0.8)), ('bus', (14, 6, 4.0), (2, 16, 1.4)), ('personenautos', (9.5, -12.5, 3.2), (0, -2.5, 0.8))):
         cam.location = eye
         cam.rotation_euler = (Vector(target) - cam.location).to_track_quat('-Z', 'Y').to_euler()
         scene.render.filepath = os.path.join(ROOT, 'Saved', 'ATC', 'voertuigen_blender_%s.png' % name)
@@ -284,7 +322,8 @@ def preview():
 
 
 clear()
-for model, name, spacing in ((van, 'Bestelbus', 0.0), (auto, 'Auto', 4.0), (truck, 'Vrachtwagen', 8.5), (bus, 'Platformbus', 16.0)):
+for model, name, spacing in ((van, 'Bestelbus', 0.0), (auto, 'Auto', 4.0), (hatch, 'AutoKlein', -4.0), (suv, 'AutoSUV', -8.5), (truck, 'Vrachtwagen', 8.5),
+                             (bus, 'Platformbus', 16.0)):
     model()
     export(name, spacing)
 preview()
