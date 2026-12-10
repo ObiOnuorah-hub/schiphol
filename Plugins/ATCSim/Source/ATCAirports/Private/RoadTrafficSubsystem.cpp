@@ -18,10 +18,10 @@ static TAutoConsoleVariable<int32> CVarRoadVehicles(TEXT("atc.RoadVehicles"), 30
 
 namespace
 {
-	constexpr float LaneOffset = 170.f;   // the right-hand side of a two-way road: 1.7 m from the middle
-	constexpr float Gap = 300.f;          // standing still: 3 m between bumpers
-	constexpr float Decel = 150.f;        // the brakes of AGroundVehicle::SetStopAt
-	constexpr float CellCm = 2000.f;
+	constexpr float RoadLaneOffset = 170.f;   // the right-hand side of a two-way road: 1.7 m from the middle
+	constexpr float RoadGap = 300.f;          // standing still: 3 m between bumpers
+	constexpr float RoadDecel = 150.f;        // the brakes of AGroundVehicle::SetStopAt
+	constexpr float RoadCellCm = 2000.f;
 
 	struct FKind
 	{
@@ -39,7 +39,7 @@ namespace
 
 	FIntPoint CellOf(const FVector& Location)
 	{
-		return FIntPoint(FMath::FloorToInt(Location.X / CellCm), FMath::FloorToInt(Location.Y / CellCm));
+		return FIntPoint(FMath::FloorToInt(Location.X / RoadCellCm), FMath::FloorToInt(Location.Y / RoadCellCm));
 	}
 
 	/** The point Along cm over a line, and the direction there. */
@@ -69,6 +69,23 @@ namespace
 			Length += float(FVector::Dist(Points[Index - 1], Points[Index]));
 		}
 		return Length;
+	}
+
+	/** The part of a line from From to To cm along it. */
+	TArray<FVector> ClipLine(const TArray<FVector>& Points, float From, float To)
+	{
+		TArray<FVector> Part = { PointOnLine(Points, From) };
+		float Walked = 0.f;
+		for (int32 Index = 1; Index < Points.Num(); ++Index)
+		{
+			Walked += float(FVector::Dist(Points[Index - 1], Points[Index]));
+			if (Walked > From && Walked < To)
+			{
+				Part.Add(Points[Index]);
+			}
+		}
+		Part.Add(PointOnLine(Points, To));
+		return Part;
 	}
 }
 
@@ -209,12 +226,13 @@ void URoadTrafficSubsystem::Clear()
 {
 	for (FCar& Car : Cars)
 	{
-		if (AGroundVehicle* Vehicle = Car.Vehicle.Get())
+		AGroundVehicle* Vehicle = Car.Vehicle.Get();
+		if (Vehicle && !Car.bErrand)
 		{
 			Vehicle->Destroy();
 		}
 	}
-	Cars.Reset();
+	Cars.RemoveAll([](const FCar& Car) { return !Car.bErrand; });   // the ones on an errand stay
 	for (int32& Holder : ClusterHolder)
 	{
 		Holder = INDEX_NONE;
@@ -252,7 +270,7 @@ bool URoadTrafficSubsystem::SpawnOne(int32 Seed)
 	FRoadStep Step;
 	Step.Edge = EdgeIndex;
 	Step.bForward = Edge.bOneWay || Stream.FRand() < 0.5f;
-	const TArray<FVector> Lane = Roads->LanePoints(Step, LaneOffset);
+	const TArray<FVector> Lane = Roads->LanePoints(Step, RoadLaneOffset);
 	const float Along = Stream.FRandRange(0.2f, 0.8f) * LineLength(Lane);
 	FVector Direction;
 	const FVector Place = PointOnLine(Lane, Along, &Direction);
@@ -363,7 +381,7 @@ bool URoadTrafficSubsystem::StartTrip(FCar& Car, const TArray<FVector>& Lead)
 	return false;
 }
 
-bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, const TArray<FRoadStep>& Route)
+bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, const TArray<FRoadStep>& Route, float FirstFrom, float LastTo, const TArray<FVector>& Tail)
 {
 	AGroundVehicle* Vehicle = Car.Vehicle.Get();
 	if (!Vehicle || Route.Num() == 0)
@@ -413,8 +431,12 @@ bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, c
 		const FRoadEdge& Edge = Roads->Edges[Step.Edge];
 		const int32 Start = Roads->StartOf(Step);
 		const float StepStart = Length;
+		// Only a part of the first and the last step (an errand joins and leaves the road between two nodes)
+		const float StepFrom = Index == 0 ? FMath::Clamp(FirstFrom, 0.f, Edge.LengthCm) : 0.f;
+		const float StepTo = Index == Route.Num() - 1 ? FMath::Clamp(LastTo, StepFrom, Edge.LengthCm) : Edge.LengthCm;
+		const bool bWhole = StepFrom <= 0.f && StepTo >= Edge.LengthCm;
 		// The junction at its start: who gives way. Coming from a smaller road than one of the others: stop first.
-		if (ClusterOf.IsValidIndex(Start) && ClusterOf[Start] != INDEX_NONE && (Index > 0 || Lead.Num() > 0))
+		if (ClusterOf.IsValidIndex(Start) && ClusterOf[Start] != INDEX_NONE && (Index > 0 || Lead.Num() > 0) && StepFrom <= 0.f)
 		{
 			FFeature Junction;
 			Junction.Kind = 0;
@@ -435,8 +457,13 @@ bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, c
 			}
 			Features.Add(Junction);
 		}
-		const TArray<FVector> Lane = Roads->LanePoints(Step, LaneOffset);
-		if (Edge.bTunnel)
+		TArray<FVector> Lane = Roads->LanePoints(Step, RoadLaneOffset);
+		const float Scale = LineLength(Lane) / FMath::Max(Edge.LengthCm, 1.f);
+		if (!bWhole)
+		{
+			Lane = ClipLine(Lane, StepFrom * Scale, StepTo * Scale);
+		}
+		if (Edge.bTunnel && bWhole)
 		{
 			Features.Add({ 2, StepStart, Lane[0] });
 		}
@@ -446,16 +473,23 @@ bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, c
 		}
 		for (const float Crossing : Edge.Crossings)
 		{
-			const float From = Step.bForward ? Crossing : Edge.LengthCm - Crossing;
-			Features.Add({ 1, StepStart + From, PointOnLine(Lane, From) });
+			const float At = (Step.bForward ? Crossing : Edge.LengthCm - Crossing) - StepFrom;
+			if (At >= 0.f && At <= StepTo - StepFrom)
+			{
+				Features.Add({ 1, StepStart + At, PointOnLine(Lane, At * Scale) });
+			}
 		}
-		if (Edge.bTunnel)
+		if (Edge.bTunnel && bWhole)
 		{
 			Features.Add({ 3, Length, Lane.Last() });
 		}
 		SpeedSum += Edge.SpeedKmh * Edge.LengthCm;
 		SpeedLength += Edge.LengthCm;
 		Incoming = Step.Edge;
+	}
+	for (const FVector& Point : Tail)
+	{
+		Add(Point);
 	}
 	Features.StableSort([](const FFeature& A, const FFeature& B) { return A.Estimate < B.Estimate; });
 
@@ -560,6 +594,23 @@ void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<F
 		Release(Car);
 		Car.Passes.Reset();
 		Car.Reason = 5;
+		if (Car.bErrand)
+		{
+			// On an errand: there; the one who sent it takes over (and may move it itself: nothing of the old route stays)
+			Car.Crossings.Reset();
+			Car.Tunnels.Reset();
+			if (Car.bHidden)
+			{
+				Car.bHidden = false;
+				Vehicle->SetActorHiddenInGame(false);
+			}
+			if (Car.OnArrived)
+			{
+				Arrived.Add(MoveTemp(Car.OnArrived));
+				Car.OnArrived = nullptr;
+			}
+			return;
+		}
 		if (Car.Pause < 0.f)
 		{
 			Car.Pause = Roads->Nodes.IsValidIndex(Car.Node) && Roads->Nodes[Car.Node].Edges.Num() == 1 ? Random.FRandRange(15.f, 70.f) : Random.FRandRange(2.f, 8.f);
@@ -578,7 +629,7 @@ void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<F
 	}
 
 	const float Distance = Vehicle->GetDistance(), Speed = Vehicle->GetSpeed(), Total = Vehicle->GetPathLength();
-	const float Half = 0.5f * Car.LengthCm, Brake = Speed * Speed / (2.f * Decel);
+	const float Half = 0.5f * Car.LengthCm, Brake = Speed * Speed / (2.f * RoadDecel);
 	float StopAt = TNumericLimits<float>::Max();
 	uint8 Reason = 0;
 	auto Limit = [&](float At, uint8 Why)
@@ -610,7 +661,7 @@ void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<F
 						const FMover& Mover = Movers[(*List)[Each]];
 						if (Mover.Vehicle != Vehicle && FVector::DistSquared2D(Mover.Location, Point) < FMath::Square(170.f))
 						{
-							Limit(At - (Half + Mover.HalfLength + Gap), 1);
+							Limit(At - (Half + Mover.HalfLength + RoadGap), 1);
 							bFound = true;
 						}
 					}
@@ -767,6 +818,148 @@ void URoadTrafficSubsystem::Tick(float DeltaTime)
 	{
 		UpdateCar(Index, DeltaTime, Grid);
 	}
+	// The errands that are there (they may send the vehicle on again)
+	TArray<TFunction<void()>> Done = MoveTemp(Arrived);
+	Arrived.Reset();
+	for (TFunction<void()>& Call : Done)
+	{
+		Call();
+	}
+}
+
+bool URoadTrafficSubsystem::SendErrand(AGroundVehicle* Vehicle, const TArray<FVector>& Depart, const TArray<FVector>& Approach, float SpeedFactor, TFunction<void()> OnArrived,
+	bool bStayOnRoad)
+{
+	if (!Roads)
+	{
+		Setup();
+	}
+	if (!Vehicle || !Roads || Approach.Num() == 0 || Roads->Edges.Num() == 0)
+	{
+		return false;
+	}
+	// Onto the road where it is nearest to the end of Depart, off it where it is nearest to the start of Approach (same part)
+	int32 JoinEdge = INDEX_NONE, ExitEdge = INDEX_NONE;
+	float JoinAlong = 0.f, ExitAlong = 0.f;
+	const FVector Start = Depart.Num() > 0 ? Depart.Last() : Vehicle->GetActorLocation();
+	if (!Roads->FindNearest(Start, JoinEdge, JoinAlong, [](int32) { return true; }))
+	{
+		return false;
+	}
+	const int32 Part = PartOf[Roads->Edges[JoinEdge].A];
+	if (!Roads->FindNearest(Approach[0], ExitEdge, ExitAlong, [this, Part](int32 Edge) { return PartOf[Roads->Edges[Edge].A] == Part; }))
+	{
+		return false;
+	}
+	// The shortest way: each way along the road it joins (not against a one-way road), each way along the one it leaves.
+	// Against the way it faces when it joins, or the way it must go when it leaves: much longer (no U-turn on the spot)
+	const FRoadEdge& Join = Roads->Edges[JoinEdge];
+	const FRoadEdge& Exit = Roads->Edges[ExitEdge];
+	const FVector Facing = Depart.Num() >= 2 ? Depart.Last() - Depart[Depart.Num() - 2] : Depart.Num() == 1 ? Depart[0] - Vehicle->GetActorLocation() : Vehicle->GetActorForwardVector();
+	const FVector Leaving = Approach.Num() >= 2 ? Approach[1] - Approach[0] : FVector::ZeroVector;
+	auto Against = [](const FRoadEdge& Edge, float Along, const FVector& Way)
+	{
+		FVector Direction = FVector::ZeroVector;
+		PointOnLine(Edge.Points, Along, &Direction);
+		return (Direction.GetSafeNormal2D() | Way.GetSafeNormal2D()) < -0.25;
+	};
+	TArray<FRoadStep> Best;
+	float BestLength = TNumericLimits<float>::Max(), BestFrom = 0.f, BestTo = 0.f;
+	for (const bool bJoinForward : { true, false })
+	{
+		if (!bJoinForward && Join.bOneWay)
+		{
+			continue;
+		}
+		const float From = bJoinForward ? JoinAlong : Join.LengthCm - JoinAlong;
+		const float JoinPenalty = Against(Join, JoinAlong, bJoinForward ? Facing : -Facing) ? 100000.f : 0.f;
+		for (const bool bExitForward : { true, false })
+		{
+			if (!bExitForward && Exit.bOneWay)
+			{
+				continue;
+			}
+			const float To = bExitForward ? ExitAlong : Exit.LengthCm - ExitAlong;
+			TArray<FRoadStep> Route;
+			float Length = JoinPenalty + (Against(Exit, ExitAlong, bExitForward ? Leaving : -Leaving) ? 100000.f : 0.f);
+			if (JoinEdge == ExitEdge && bJoinForward == bExitForward && To > From + 500.f)
+			{
+				Route.Add({ JoinEdge, bJoinForward });
+				Length += To - From;
+			}
+			else
+			{
+				const FRoadStep First{ JoinEdge, bJoinForward }, Last{ ExitEdge, bExitForward };
+				const TArray<FRoadStep> Middle = Roads->FindRoute(Roads->EndOf(First), Roads->StartOf(Last), JoinEdge);
+				if (Middle.Num() == 0 && Roads->EndOf(First) != Roads->StartOf(Last))
+				{
+					continue;
+				}
+				Route.Add(First);
+				Route.Append(Middle);
+				Route.Add(Last);
+				Length += Join.LengthCm - From + To;
+				for (const FRoadStep& Step : Middle)
+				{
+					Length += Roads->Edges[Step.Edge].LengthCm;
+				}
+			}
+			if (Length < BestLength)
+			{
+				Best = MoveTemp(Route);
+				BestLength = Length;
+				BestFrom = From;
+				BestTo = To;
+			}
+		}
+	}
+	if (Best.Num() == 0)
+	{
+		return false;
+	}
+	FCar* Car = Cars.FindByPredicate([Vehicle](const FCar& Each) { return Each.Vehicle.Get() == Vehicle; });
+	if (!Car)
+	{
+		Car = &Cars.AddDefaulted_GetRef();
+		Car->Vehicle = Vehicle;
+		Car->Model = TEXT("Errand");
+		Car->bErrand = true;
+		const UStaticMesh* Mesh = Vehicle->Body->GetStaticMesh();
+		Car->LengthCm = Mesh ? float(Mesh->GetBoundingBox().GetSize().X) : 1000.f;
+	}
+	Release(*Car);
+	Car->SpeedFactor = SpeedFactor;
+	Car->LastEdge = INDEX_NONE;
+	Car->Ghost = 0.f;
+	Car->Stuck = 0.f;
+	Car->OnArrived = MoveTemp(OnArrived);
+	return DriveRoute(*Car, Depart, Best, BestFrom, BestTo, bStayOnRoad ? TArray<FVector>() : Approach);
+}
+
+void URoadTrafficSubsystem::RemoveErrand(const AGroundVehicle* Vehicle)
+{
+	const int32 Index = Cars.IndexOfByPredicate([Vehicle](const FCar& Each) { return Each.Vehicle.Get() == Vehicle; });
+	if (Index == INDEX_NONE)
+	{
+		return;
+	}
+	Cars.RemoveAt(Index);
+	for (int32& Holder : ClusterHolder)
+	{
+		Holder = Holder == Index ? INDEX_NONE : Holder > Index ? Holder - 1 : Holder;
+	}
+}
+
+FString URoadTrafficSubsystem::DescribeVehicle(const AGroundVehicle* Vehicle) const
+{
+	const FCar* Car = Cars.FindByPredicate([Vehicle](const FCar& Each) { return Each.Vehicle.Get() == Vehicle; });
+	if (!Car || !Vehicle)
+	{
+		return FString();
+	}
+	static const TCHAR* Why[] = { TEXT("free"), TEXT("vehicle ahead"), TEXT("junction"), TEXT("stop sign"), TEXT("aircraft"), TEXT("there") };
+	return FString::Printf(TEXT("%s%s, %.0f of %.0f m%s%s"), Vehicle->IsDriving() ? TEXT("driving, ") : TEXT(""), Why[FMath::Min<int32>(Car->Reason, 5)],
+		Vehicle->GetDistance() / 100.f, Vehicle->GetPathLength() / 100.f, Car->Ghost > 0.f ? TEXT(", ghost") : TEXT(""), Car->bHidden ? TEXT(", in a tunnel") : TEXT(""));
 }
 
 FString URoadTrafficSubsystem::Describe() const
@@ -794,8 +987,13 @@ FString URoadTrafficSubsystem::Describe() const
 	{
 		Held += Holder != INDEX_NONE ? 1 : 0;
 	}
-	return FString::Printf(TEXT("%d vehicles: %d driving (%.0f km/h on average), waiting for a vehicle ahead %d, a junction %d, a stop %d, an aircraft %d; %d at work; %d in a tunnel; %d junctions taken"),
-		Cars.Num(), Driving, Cars.Num() > 0 ? SpeedSum / Cars.Num() * 0.036f : 0.f, Why[1], Why[2], Why[3], Why[4], Why[5], Hidden, Held);
+	int32 Errands = 0;
+	for (const FCar& Car : Cars)
+	{
+		Errands += Car.bErrand ? 1 : 0;
+	}
+	return FString::Printf(TEXT("%d vehicles (%d on an errand: buses): %d driving (%.0f km/h on average), waiting for a vehicle ahead %d, a junction %d, a stop %d, an aircraft %d; %d at work; %d in a tunnel; %d junctions taken"),
+		Cars.Num(), Errands, Driving, Cars.Num() > 0 ? SpeedSum / Cars.Num() * 0.036f : 0.f, Why[1], Why[2], Why[3], Why[4], Why[5], Hidden, Held);
 }
 
 void URoadTrafficSubsystem::Show(float Seconds) const

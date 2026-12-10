@@ -1,5 +1,6 @@
 // ATC.BakeRoads: the roads of Schiphol (Data/OSM/EHAM_wegen.txt: Tools/Roads/roads.js, then snap.js) into DA_Roads_EHAM,
 // every point on the surface of the open map, without the roads the map shows as grass.
+#include "ATCMapSurfaces.h"
 #include "ATCUnits.h"
 #include "RoadNetworkData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -22,114 +23,7 @@
 
 namespace ATCRoads
 {
-	/** The triangles of the map near the roads, to find the surface under a point (the map has no collision to trace against). */
-	struct FSurfaces
-	{
-		static constexpr double Cell = 1000.0;
-		struct FTri
-		{
-			FVector A, B, C;
-		};
-		TSet<FIntPoint> Wanted;
-		TArray<FTri> Tris;
-		TMap<FIntPoint, TArray<int32>> Grid;
-
-		static FIntPoint CellOf(double X, double Y) { return FIntPoint(FMath::FloorToInt(X / Cell), FMath::FloorToInt(Y / Cell)); }
-
-		void Add(const FTri& Tri)
-		{
-			const FIntPoint Min = CellOf(FMath::Min3(Tri.A.X, Tri.B.X, Tri.C.X), FMath::Min3(Tri.A.Y, Tri.B.Y, Tri.C.Y));
-			const FIntPoint Max = CellOf(FMath::Max3(Tri.A.X, Tri.B.X, Tri.C.X), FMath::Max3(Tri.A.Y, Tri.B.Y, Tri.C.Y));
-			if ((int64(Max.X - Min.X) + 1) * (int64(Max.Y - Min.Y) + 1) > 40000)
-			{
-				return;   // a huge triangle far below or a sky dome
-			}
-			int32 Index = INDEX_NONE;
-			for (int32 Y = Min.Y; Y <= Max.Y; ++Y)
-			{
-				for (int32 X = Min.X; X <= Max.X; ++X)
-				{
-					if (Wanted.Contains(FIntPoint(X, Y)))
-					{
-						Index = Index == INDEX_NONE ? Tris.Add(Tri) : Index;
-						Grid.FindOrAdd(FIntPoint(X, Y)).Add(Index);
-					}
-				}
-			}
-		}
-
-		/** The height of the highest surface right under a point, no more than Up above Z and no more than Down below it; false if none. */
-		bool Pick(double X, double Y, double Z, double Up, double Down, double& OutZ) const
-		{
-			bool bAny = false;
-			const TArray<int32>* List = Grid.Find(CellOf(X, Y));
-			for (int32 Each = 0; List && Each < List->Num(); ++Each)
-			{
-				const FTri& T = Tris[(*List)[Each]];
-				const double D = (T.B.X - T.A.X) * (T.C.Y - T.A.Y) - (T.C.X - T.A.X) * (T.B.Y - T.A.Y);
-				if (FMath::Abs(D) < 1.0)
-				{
-					continue;
-				}
-				const double U = ((X - T.A.X) * (T.C.Y - T.A.Y) - (T.C.X - T.A.X) * (Y - T.A.Y)) / D;
-				const double V = ((T.B.X - T.A.X) * (Y - T.A.Y) - (X - T.A.X) * (T.B.Y - T.A.Y)) / D;
-				if (U < -1e-6 || V < -1e-6 || U + V > 1.0 + 1e-6)
-				{
-					continue;
-				}
-				const double Height = T.A.Z + (T.B.Z - T.A.Z) * U + (T.C.Z - T.A.Z) * V;
-				if (Height <= Z + Up && Height >= Z - Down && (!bAny || Height > OutZ))
-				{
-					OutZ = Height;
-					bAny = true;
-				}
-			}
-			return bAny;
-		}
-
-		/** Read the triangles of every visible mesh near the roads (not the aircraft, placed vehicles, trees and our scenery tiles). */
-		int32 Read(UWorld* World)
-		{
-			const FRegexPattern Skip(TEXT("KLM_|Emirates|Boeing|Airbus|Tree|Aircraft|Fleet|TowerScreen|TowerStrip|^VHC_"), ERegexPatternFlags::CaseInsensitive);
-			FIntPoint Low(MAX_int32, MAX_int32), High(MIN_int32, MIN_int32);
-			for (const FIntPoint& Spot : Wanted)
-			{
-				Low = FIntPoint(FMath::Min(Low.X, Spot.X), FMath::Min(Low.Y, Spot.Y));
-				High = FIntPoint(FMath::Max(High.X, Spot.X), FMath::Max(High.Y, Spot.Y));
-			}
-			int32 Meshes = 0;
-			for (TActorIterator<AActor> It(World); It; ++It)
-			{
-				FRegexMatcher Matcher(Skip, It->GetActorLabel());
-				if (Matcher.FindNext() || It->Tags.Contains(TEXT("ATCScenery")) || It->IsHidden())
-				{
-					continue;
-				}
-				TInlineComponentArray<UStaticMeshComponent*> Components(*It);
-				for (const UStaticMeshComponent* Component : Components)
-				{
-					const UStaticMesh* Mesh = Component->GetStaticMesh();
-					const FMeshDescription* Description = Mesh && Component->IsVisible() && !Component->IsA<UInstancedStaticMeshComponent>() ? Mesh->GetMeshDescription(0) : nullptr;
-					const FBox Box = Component->Bounds.GetBox();
-					const FIntPoint Min = CellOf(Box.Min.X, Box.Min.Y), Max = CellOf(Box.Max.X, Box.Max.Y);
-					if (!Description || Max.X < Low.X || Max.Y < Low.Y || Min.X > High.X || Min.Y > High.Y)
-					{
-						continue;
-					}
-					FStaticMeshConstAttributes Attributes(*Description);
-					const TVertexAttributesConstRef<FVector3f> Positions = Attributes.GetVertexPositions();
-					const FTransform Transform = Component->GetComponentTransform();
-					for (const FTriangleID Id : Description->Triangles().GetElementIDs())
-					{
-						const TArrayView<const FVertexID> V = Description->GetTriangleVertices(Id);
-						Add({ Transform.TransformPosition(FVector(Positions[V[0]])), Transform.TransformPosition(FVector(Positions[V[1]])), Transform.TransformPosition(FVector(Positions[V[2]])) });
-					}
-					++Meshes;
-				}
-			}
-			return Meshes;
-		}
-	};
+	using FSurfaces = ATCMapSurfaces::FMapSurfaces;
 
 	/**
 	 * Every road point on the surface of the map. Along the road from a node on the ground, each next point on the highest surface

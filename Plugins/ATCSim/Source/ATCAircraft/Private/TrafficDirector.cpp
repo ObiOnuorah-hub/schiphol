@@ -1359,6 +1359,13 @@ void ATrafficDirector::Depart(FName Callsign)
 	{
 		return;
 	}
+	// Passengers still on their way by platform bus: the doors stay open, it asks again in a little while
+	if (Aircraft->Identity->bBoarding && !BoardingDone.Contains(Callsign))
+	{
+		FTimerHandle Handle;
+		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign]() { Depart(Callsign); }), 10.f, false);
+		return;
+	}
 	// First boarding is completed and the doors close (the vehicles drive off); the pushback comes half a minute later
 	if (DoorsClosedSeconds.Y > 0.f && !BoardingDone.Contains(Callsign))
 	{

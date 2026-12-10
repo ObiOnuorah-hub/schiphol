@@ -42,4 +42,8 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Identity", meta = (EditCondition = "bRemoveAtRouteEnd", Units = "s"))
 	float RemoveDelaySeconds = 30.f;
+
+	/** Its passengers still come by platform bus (a stand without a jet bridge, UPlatformBusSubsystem): the doors stay open. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "ATC|Identity")
+	bool bBoarding = false;
 };

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Templates/Function.h"
 #include "RoadNetworkData.generated.h"
 
 /** A stretch of road between two junctions or ends, drawn from A to B (cm, map coordinates, on the ground). */
@@ -106,6 +107,9 @@ public:
 
 	/** The points of a step in driving order, moved to the right-hand side of the road on two-way roads (cm; on a narrow service road 0.65 of it). */
 	TArray<FVector> LanePoints(const FRoadStep& Step, float LaneOffsetCm) const;
+
+	/** The place on the network nearest to Point (not in a tunnel; Allowed may leave edges out): the edge and how far along it from A (cm). */
+	bool FindNearest(const FVector& Point, int32& OutEdge, float& OutAlong, TFunctionRef<bool(int32 Edge)> Allowed) const;
 
 	/** A point moved sideways: to the right of the direction (map axes: X east, Y south, so right of +X is +Y). */
 	static FVector RightOf(const FVector& Point, const FVector& Direction, float Cm);

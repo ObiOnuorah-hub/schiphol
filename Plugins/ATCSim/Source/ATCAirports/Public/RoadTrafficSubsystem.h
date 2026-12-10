@@ -34,16 +34,37 @@ public:
 	/** One line: how many drive, wait and stand still, and why. */
 	FString Describe() const;
 
+	/** One vehicle in the traffic: why it stands still (empty if it is not in it). */
+	FString DescribeVehicle(const AGroundVehicle* Vehicle) const;
+
 	/** Draw the road network for a while (green: roads, blue: tunnels, red: taxiway crossings, yellow: junctions). */
 	void Show(float Seconds) const;
 
 	int32 GetNumVehicles() const { return Cars.Num(); }
+
+	/** The roads it drives on (null without DA_Roads_<map>). */
+	const URoadNetworkData* GetRoads() const { return Roads; }
+
+	/** How far a vehicle keeps to the right of the middle of a two-way road (cm). */
+	static constexpr float LaneOffsetCm = 170.f;
 
 	/** A vehicle by number (ATC.Roads watch). */
 	AGroundVehicle* GetVehicle(int32 Index) const;
 
 	/** The number of a vehicle that drives into a tunnel within Metres, or INDEX_NONE. */
 	int32 FindTunnelAhead(float Metres) const;
+
+	/**
+	 * A vehicle with an errand of its own (a platform bus): from where it stands over Depart (points off the road) onto the
+	 * nearest road, over the roads like the others (keep right, junctions, aircraft at the crossings), off the road where it is
+	 * nearest to Approach[0], and over Approach to its end; then OnArrived. SpeedFactor: of the speed of the roads.
+	 * bStayOnRoad: it stops on the road where it would leave it (to wait there). False when there is no way: it stays where it is.
+	 */
+	bool SendErrand(AGroundVehicle* Vehicle, const TArray<FVector>& Depart, const TArray<FVector>& Approach, float SpeedFactor, TFunction<void()> OnArrived,
+		bool bStayOnRoad = false);
+
+	/** The vehicle leaves the road traffic (before it is destroyed). */
+	void RemoveErrand(const AGroundVehicle* Vehicle);
 
 private:
 	/** A junction it passes on its route: one or more nodes close together, taken one vehicle at a time. */
@@ -77,6 +98,9 @@ private:
 		bool bHidden = false;
 		/** Why it stands still: 0 free, 1 vehicle ahead, 2 junction, 3 stop sign, 4 aircraft, 5 paused. */
 		uint8 Reason = 0;
+		/** On an errand (SendErrand): no trips of its own; OnArrived when it is there. */
+		bool bErrand = false;
+		TFunction<void()> OnArrived;
 	};
 
 	/** Something on the road, for keeping distance: every ground vehicle (also at the stands). */
@@ -92,8 +116,13 @@ private:
 	bool SpawnOne(int32 Seed);
 	/** A new trip from where it stands (Node), to a dead end somewhere: a route, the points, the junctions on it. */
 	bool StartTrip(FCar& Car, const TArray<FVector>& Lead);
-	/** Drive the route: points on the right-hand side, and where the junctions, crossings and tunnels are on its line. */
-	bool DriveRoute(FCar& Car, const TArray<FVector>& Lead, const TArray<FRoadStep>& Route);
+	/**
+	 * Drive the route: points on the right-hand side, and where the junctions, crossings and tunnels are on its line. FirstFrom:
+	 * it starts this far along the first step, LastTo: it leaves the road this far along the last one (cm, in driving order);
+	 * Tail: points after that.
+	 */
+	bool DriveRoute(FCar& Car, const TArray<FVector>& Lead, const TArray<FRoadStep>& Route, float FirstFrom = 0.f, float LastTo = TNumericLimits<float>::Max(),
+		const TArray<FVector>& Tail = TArray<FVector>());
 	UStaticMesh* Model(FName Name);
 	void UpdateCar(int32 Index, float DeltaTime, const TMap<FIntPoint, TArray<int32>>& Grid);
 	bool AircraftNear(const FVector& Point, float Radius) const;
@@ -117,6 +146,8 @@ private:
 	TArray<TArray<int32>> PartNodes;
 	TArray<TArray<int32>> PartDeadEnds;
 	FRandomStream Random;
+	/** Errands that are there, called after the update of all vehicles. */
+	TArray<TFunction<void()>> Arrived;
 	float OthersTimer = 0.f;
 	TArray<TWeakObjectPtr<AGroundVehicle>> Others;
 

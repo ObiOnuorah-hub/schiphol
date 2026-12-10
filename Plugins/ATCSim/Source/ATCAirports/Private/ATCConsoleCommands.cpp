@@ -22,6 +22,7 @@
 #include "GMICamera.h"
 #include "GMICameraSubsystem.h"
 #include "GroundVehicle.h"
+#include "PlatformBusSubsystem.h"
 #include "RoadTrafficSubsystem.h"
 #include "PTZControllerComponent.h"
 #include "ScenarioData.h"
@@ -1031,6 +1032,67 @@ namespace ATCCommands
 		UE_LOG(LogATC, Display, TEXT("ATC.Roads: %s"), *Traffic->Describe());
 	}
 
+	/** ATC.Buses [watch | top [number] [metres]]: the platform buses (stands without a jet bridge); watch: beside a bus, top: above it (no number: one at an aircraft). */
+	void Buses(const TArray<FString>& Args, UWorld* World)
+	{
+		UPlatformBusSubsystem* Platform = World ? World->GetSubsystem<UPlatformBusSubsystem>() : nullptr;
+		if (!Platform)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.Buses: only while playing"));
+			return;
+		}
+		APlayerController* Player = World->GetFirstPlayerController();
+		if (Args.Num() > 1 && Args[0] == TEXT("turn"))
+		{
+			const UTrafficSubsystem* Traffic = World->GetSubsystem<UTrafficSubsystem>();
+			AATCAircraft* Aircraft = Traffic ? Cast<AATCAircraft>(Traffic->FindAircraft(FName(*Args[1]))) : nullptr;
+			const bool bStarted = Aircraft && Platform->RestartTurn(Aircraft);
+			UE_LOG(LogATC, Display, TEXT("ATC.Buses turn %s: %s"), *Args[1], bStarted ? TEXT("buses on their way, passengers off and on again") : TEXT("not on a stand without a jet bridge"));
+			return;
+		}
+		if (Args.Num() > 0 && (Args[0] == TEXT("watch") || Args[0] == TEXT("top")) && Player)
+		{
+			const int32 Given = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : -1;
+			const int32 Number = Given >= 0 ? Given : Platform->FindBusy();   // -1: one at an aircraft
+			AGroundVehicle* Bus = Platform->GetBus(Number);
+			if (!Bus)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.Buses watch: no bus %d (0..%d)"), Number, Platform->GetNumBuses() - 1);
+				return;
+			}
+			ACameraActor* Camera = nullptr;
+			for (TActorIterator<ACameraActor> It(World); It && !Camera; ++It)
+			{
+				Camera = It->Tags.Contains(TEXT("ATC.RoadWatch")) ? *It : nullptr;
+			}
+			if (!Camera)
+			{
+				FActorSpawnParameters Params;
+				Params.ObjectFlags |= RF_Transient;
+				Camera = World->SpawnActor<ACameraActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+				Camera->Tags.Add(TEXT("ATC.RoadWatch"));
+				Camera->GetCameraComponent()->bConstrainAspectRatio = false;
+				Camera->GetCameraComponent()->SetFieldOfView(60.f);
+			}
+			// watch: behind and beside it; top: straight down from above
+			const bool bTop = Args[0] == TEXT("top");
+			const float Metres = Args.Num() > 2 ? FCString::Atof(*Args[2]) : bTop ? 60.f : 30.f;
+			const FVector Offset = bTop ? FVector(0.f, 0.f, Metres * 100.f) : FVector(-Metres * 100.f, -Metres * 45.f, Metres * 45.f);
+			Camera->AttachToActor(Bus, FAttachmentTransformRules::KeepRelativeTransform);
+			Camera->SetActorRelativeLocation(Offset);
+			Camera->SetActorRelativeRotation(bTop ? FRotator(-90.f, 0.f, 0.f) : (FVector(0.f, 0.f, 150.f) - Offset).Rotation());
+			Player->SetViewTargetWithBlend(Camera);
+			UE_LOG(LogATC, Display, TEXT("ATC.Buses: watching %s from %.0f m, at %.0f %.0f m"), *Platform->DescribeBus(Number), Metres, Bus->GetActorLocation().X / 100.0,
+				Bus->GetActorLocation().Y / 100.0);
+			return;
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.Buses: %s"), *Platform->Describe());
+		for (int32 Index = 0; Args.Num() > 0 && Args[0] == TEXT("list") && Index < Platform->GetNumBuses(); ++Index)
+		{
+			UE_LOG(LogATC, Display, TEXT("ATC.Buses: %s"), *Platform->DescribeBus(Index));
+		}
+	}
+
 	/** ATC.Scenery [0|1]: the buildings around the airport from OpenStreetMap (actors with tag ATCScenery) off or on; alone: count them. */
 	void Scenery(const TArray<FString>& Args, UWorld* World)
 	{
@@ -1693,6 +1755,8 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Camera));
 	FAutoConsoleCommandWithWorldAndArgs LookAtCommand(TEXT("ATC.LookAt"), TEXT("ATC.LookAt <Callsign | Screen<number>> [FOV]: turn the view towards an aircraft (binoculars) or a tower screen"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LookAt));
+	FAutoConsoleCommandWithWorldAndArgs BusesCommand(TEXT("ATC.Buses"), TEXT("ATC.Buses [list | turn <callsign> | watch | top [number, -1 = one at an aircraft] [m]]: the platform buses for the stands without a jet bridge (atc.PlatformBuses)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Buses));
 	FAutoConsoleCommandWithWorldAndArgs RoadsCommand(TEXT("ATC.Roads"), TEXT("ATC.Roads [number | show [s] | watch <number | tunnel> [m] | look <x> <y> <z> <yaw> <pitch>]: the traffic on the roads of the airport (atc.RoadVehicles)"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Roads));
 	FAutoConsoleCommandWithWorldAndArgs SceneryCommand(TEXT("ATC.Scenery"), TEXT("ATC.Scenery [0|1]: the OpenStreetMap buildings around the airport off or on"),

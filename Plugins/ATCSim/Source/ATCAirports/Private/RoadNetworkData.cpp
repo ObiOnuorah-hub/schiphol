@@ -160,3 +160,35 @@ TArray<FVector> URoadNetworkData::LanePoints(const FRoadStep& Step, float LaneOf
 	}
 	return Lane;
 }
+
+bool URoadNetworkData::FindNearest(const FVector& Point, int32& OutEdge, float& OutAlong, TFunctionRef<bool(int32 Edge)> Allowed) const
+{
+	double Best = TNumericLimits<double>::Max();
+	OutEdge = INDEX_NONE;
+	OutAlong = 0.f;
+	for (int32 Index = 0; Index < Edges.Num(); ++Index)
+	{
+		const FRoadEdge& Edge = Edges[Index];
+		if (Edge.bTunnel || !Allowed(Index))
+		{
+			continue;
+		}
+		float Walked = 0.f;
+		for (int32 Each = 1; Each < Edge.Points.Num(); ++Each)
+		{
+			const FVector A = Edge.Points[Each - 1], B = Edge.Points[Each];
+			const float Length = float(FVector::Dist(A, B));
+			const FVector Flat(B.X - A.X, B.Y - A.Y, 0.0);
+			const double Along = Flat.SizeSquared() > 1.0 ? FMath::Clamp((FVector(Point.X - A.X, Point.Y - A.Y, 0.0) | Flat) / Flat.SizeSquared(), 0.0, 1.0) : 0.0;
+			const double Distance = FVector::DistSquared2D(Point, FMath::Lerp(A, B, Along));
+			if (Distance < Best)
+			{
+				Best = Distance;
+				OutEdge = Index;
+				OutAlong = Walked + float(Along) * Length;
+			}
+			Walked += Length;
+		}
+	}
+	return OutEdge != INDEX_NONE;
+}

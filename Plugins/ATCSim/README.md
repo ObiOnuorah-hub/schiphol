@@ -72,6 +72,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.LookAt dir 40 -2 18 14` | Vanuit de toren naar richting 40° (t.o.v. noord) kijken, 2° omlaag, beeldhoek 18°, 14 m naar voren (buiten het glas). Voor de rondom-foto's |
 | `ATC.Scenery 0` | De OSM-gebouwen rond Schiphol uit (`1` = aan, alleen = tellen), zie *Gebouwen rond Schiphol* |
 | `ATC.Roads 60` | 60 voertuigen op de wegen van Schiphol (`0` = geen). `ATC.Roads` = wat ze doen, `show 20` = het wegennet 20 s tekenen, `watch 3 18` = volgcamera op voertuig 3 van 18 m (`watch tunnel` = de eerste die een tunnel in rijdt), `look x y z yaw pitch` = vaste camera. Zie *Verkeer op de weg* |
+| `ATC.Buses` | De platformbussen: wat ze doen. `list` = elke bus apart, `turn KLM123` = bij een vliegtuig op een busplek opnieuw uitstappen en instappen, `watch 2` = volgcamera op bus 2, `top 2 60` = recht van boven op 60 m (zonder nummer of met `-1`: een bus bij een vliegtuig). Zie *Platformbussen* |
 | `ATC.Film naam 60 0.125` | 60 s lang elke 0,125 s speltijd een screenshot in `Saved/Screenshots/ATC/naam` (een vaste tijdstap, dus een gelijkmatige video), daarna met ffmpeg een mp4 maken |
 | `ATC.After 30 ATC.Weather Mist` | Commando later uitvoeren (demo's, tests) |
 | `ATC.PlanTaxi KLM1023` | Dit vertrek (of `next [aantal]`: de volgende) krijgt bij de pushback een route die het spel zelf uitrekent over `DA_TaxiGraph_EHAM`, in plaats van de vaste. Die route is tijdelijk: weg als het vliegtuig weg is. `off` = weer de vaste. Stap 3 van `Docs/Plan_Knooppuntennetwerk.md` |
@@ -558,7 +559,7 @@ De console staat ongeveer 3 m achter de standaardplek, achter de pilaar. **In VR
 `ATC.Tower` brengt je terug naar de standaardplek.
 
 ## Tests
-Session Frontend > Automation > `ATCSim` (38 tests), of zonder editor:
+Session Frontend > Automation > `ATCSim` (40 tests), of zonder editor:
 `UnrealEditor-Cmd.exe Import_testing_obi.uproject -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty" -nullrhi -FORCELOGFLUSH`
 (`-TestExit` stopt het proces hard; zonder `-FORCELOGFLUSH` mist het eind van de log soms, en lijkt het alsof er tests ontbreken.)
 
@@ -576,6 +577,9 @@ controleren ook dat niemand overlapt en dat het hoofdgestel binnen 1 cm op de li
 Het knooppuntennetwerk: `PlannedRoute` (een vertrek over een route die er net nog niet was), `NetworkAddRoute` (een route erbij of eraf
 tijdens het spel geeft hetzelfde netwerk als een volledige build) en `PlannedArrival` (een aankomst houdt uitrol, afrit en de laatste
 30 m van de vaste route, en rijdt daartussen de kortere weg over het netwerk; is die weg gelijk aan de vaste, dan blijft de vaste).
+
+Op de weg: `Roads.Network` (de snelste route over een klein net met een eenrichtingsweg en langzame dienstwegen) en `Roads.PlatformBus` (de busplek links bij de voordeur, verder naar buiten per bus en bij
+een groot toestel, achteruit wegrijden, de dichtstbijzijnde weg).
 
 Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot:
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
@@ -689,6 +693,33 @@ strook ernaast, en een weg die meer dan de helft (of meer dan 30 m achter elkaar
 nog onder de render thread.
 
 Wegdata: © OpenStreetMap-bijdragers, ODbL.
+
+## Platformbussen
+Op een opstelplaats zonder slurf gaan de passagiers met de bus (62 plekken op Schiphol: J, Y, S, D88-95, E72-77, G7x, A, P en B95).
+Niet bij de H- en M-pier: daar lopen de passagiers naar het vliegtuig, zoals op Schiphol.
+
+- **Haltes:** bij de D-, H- en B-pier, aan de rechterkant van de weg, tot 8 bussen achter elkaar. Een plek hoort bij de halte die
+  over de weg het dichtst bij is.
+- **Landing:** bij de landing rijden er al bussen naar de plek, zoveel als nodig (tot 110 passagiers per bus, zoals een Cobus 3000; max 3 tegelijk). Ze staan links
+  naast de neus, bij de voordeur (rechts staat de grondafhandeling), 4,5 m naast elkaar en nooit op een weg.
+  Is er geen plek meer vrij (vaak maar één, door de dienstwegen), dan wacht er één bus op de weg vlakbij; die rijdt naar de deur zodra
+  de vorige weg is.
+- **Uitstappen:** 40 s na het parkeren gaat de deur open, 2,5 passagiers per seconde. Een volle bus rijdt weg: achteruit tot voorbij de
+  neus en dan vooruit weg (een keerbocht, niet onder de vleugel door), over de weg terug naar de halte.
+- **Instappen:** als iedereen eruit is, 45 s schoonmaken. Ondertussen komen de bussen met de nieuwe passagiers (75-95% van de stoelen).
+  Ze vertrekken zo dat ze er zijn als het schoonmaken klaar is, en de passagiers worden gelijk verdeeld (171 = 86 + 85).
+  De deuren gaan pas dicht als de laatste binnen is. Wacht het vliegtuig langer dan 15 minuten, dan gaat het toch.
+- **Bij de start:** een derde van de vliegtuigen op een busplek heeft al een bus aan de deur met de laatste passagiers.
+- **Op de weg:** de bussen rijden mee in het wegverkeer (rechts houden, kruisingen, wachten voor vliegtuigen), maar met een eigen doel.
+  Let op: J en Y hebben in het wegennet geen verbinding over de A4
+  naar de H-pier (die brug zit niet in de OSM-wegen), dus daar komen de bussen van halte B (2 tot 3 km).
+- Vrachtvliegtuigen krijgen geen bus. `atc.PlatformBuses` = hoeveel bussen er max zijn (standaard 60, `0` = geen).
+
+**Opnieuw maken:** in de editor met `/Game/EHAM/EHAM` open: `ATC.BakeBuses` → `/Game/Airports/EHAM/Data/DA_Buses_EHAM`. Een plek zonder
+slurf = geen hoek van een slurf (actors met `Jetway` in de naam) 4 tot 60 m vóór het hoofdlandingsgestel, en niets boven de busplek
+(2,5 tot 20 m hoog, 2 tot 20 m vóór en 10 tot 28 m links van het hoofdlandingsgestel). Bij B16, B24, B28 en B36 zitten de slurven in het
+mesh van de pier, die tellen zo ook als slurf. `list` = alleen
+`Saved/ATC/stands_jetbridge.txt` schrijven. De haltes staan in `ATCBuses.cpp`.
 
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).

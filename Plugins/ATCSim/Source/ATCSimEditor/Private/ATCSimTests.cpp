@@ -33,6 +33,7 @@
 #include "TaxiPlanner.h"
 #include "TaxiRoute.h"
 #include "RoadNetworkData.h"
+#include "PlatformBusSubsystem.h"
 #include "TaxiShape.h"
 #include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
@@ -2196,5 +2197,67 @@ bool FATCRoadNetworkTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("on an apron: the normal lane"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 170.0, 1.0));
 	Roads->Edges[2].WidthCm = 0.f;
 	TestTrue(TEXT("a service road gives way to a main road"), URoadNetworkData::Rank(TEXT("service")) < URoadNetworkData::Rank(TEXT("primary")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCPlatformBusTest, "ATCSim.Roads.PlatformBus", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FATCPlatformBusTest::RunTest(const FString& Parameters)
+{
+	// Seats: by type, none for a freighter, a guess by size for an unknown one
+	UAircraftTypeData* Narrow = NewObject<UAircraftTypeData>();
+	Narrow->ICAOType = TEXT("A320");
+	Narrow->LengthM = 37.6f;
+	Narrow->WingspanM = 35.8f;
+	Narrow->WheelbaseM = 12.6f;
+	UAircraftTypeData* Freighter = NewObject<UAircraftTypeData>();
+	Freighter->ICAOType = TEXT("B744");
+	UAircraftTypeData* Unknown = NewObject<UAircraftTypeData>();
+	Unknown->ICAOType = TEXT("ZZZZ");
+	TestEqual(TEXT("an A320: 180 seats"), UPlatformBusSubsystem::SeatsOf(Narrow), 180);
+	TestEqual(TEXT("a freighter: no passengers, no bus"), UPlatformBusSubsystem::SeatsOf(Freighter), 0);
+	TestTrue(TEXT("an unknown type: a guess by its size"), UPlatformBusSubsystem::SeatsOf(Unknown) >= 50 && UPlatformBusSubsystem::SeatsOf(Unknown) <= 520);
+
+	// Beside the front door on the left (no equipment there), ahead of the wing, its nose to the tail; the next one 4.5 m further out
+	const float Nose = Narrow->GetNoseOffsetCm();
+	const float Side = UPlatformBusSubsystem::DefaultSide(Narrow, 0);
+	const FTransform Spot = UPlatformBusSubsystem::BusSpot(Narrow, Side);
+	TestTrue(TEXT("the bus is on the left, clear of the fuselage"), Spot.GetLocation().Y < -1000.0);
+	TestTrue(TEXT("by the front door: behind the nose, ahead of the main gear"), Spot.GetLocation().X < Nose && Spot.GetLocation().X - 690.0 > 0.0);
+	TestTrue(TEXT("its nose to the tail"), FMath::IsNearlyEqual(FMath::Abs(Spot.Rotator().Yaw), 180.0, 1.0));
+	TestTrue(TEXT("slot 1: 4.5 m further out"), FMath::IsNearlyEqual(UPlatformBusSubsystem::DefaultSide(Narrow, 1), Side - 450.f, 1.f));
+	UAircraftTypeData* Wide = NewObject<UAircraftTypeData>();
+	Wide->ICAOType = TEXT("B77W");
+	Wide->AerodromeCode = EAerodromeCode::E;
+	TestTrue(TEXT("a wide-body: further out (its engines)"), UPlatformBusSubsystem::DefaultSide(Wide, 0) < Side - 100.f);
+
+	// In from ahead of the nose along its own line; out backwards until its front is past the nose, then swinging in, away forward
+	const TArray<FVector> Approach = UPlatformBusSubsystem::ApproachTo(Narrow, Side);
+	TestTrue(TEXT("the way in starts ahead of the nose and ends at the spot"), Approach.Num() == 2 && Approach[0].X > Nose && Approach[1].Equals(Spot.GetLocation()));
+	const TArray<FVector> Back = UPlatformBusSubsystem::BackOut(Narrow, Side);
+	TestTrue(TEXT("backing out: its front past the nose before it turns"), Back.Num() == 2 && Back[0].X - 690.0 > Nose && Back[1].Y > Back[0].Y);
+	TestTrue(TEXT("then forward from the turn"), UPlatformBusSubsystem::LeaveFrom(Narrow, Side)[0].Equals(Back[0]));
+
+	// Onto the road where it is nearest (an errand joins between two nodes)
+	URoadNetworkData* Roads = NewObject<URoadNetworkData>();
+	for (const FVector& Location : { FVector(0, 0, 0), FVector(1000, 0, 0), FVector(1000, 1000, 0) })
+	{
+		Roads->Nodes.AddDefaulted_GetRef().Location = Location;
+	}
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		FRoadEdge& Edge = Roads->Edges.AddDefaulted_GetRef();
+		Edge.A = Index;
+		Edge.B = Index + 1;
+		Edge.Kind = TEXT("service");
+		Edge.SpeedKmh = 30.f;
+		Edge.Points = { Roads->Nodes[Index].Location, Roads->Nodes[Index + 1].Location };
+	}
+	Roads->Link();
+	int32 Edge = INDEX_NONE;
+	float Along = 0.f;
+	TestTrue(TEXT("nearest to (400, 300): the first road, 4 m along"), Roads->FindNearest(FVector(400, 300, 0), Edge, Along, [](int32) { return true; }) && Edge == 0
+		&& FMath::IsNearlyEqual(Along, 400.f, 1.f));
+	TestTrue(TEXT("without the first road: the second, at its start"), Roads->FindNearest(FVector(400, 300, 0), Edge, Along, [](int32 Each) { return Each != 0; }) && Edge == 1
+		&& FMath::IsNearlyEqual(Along, 300.f, 1.f));
 	return true;
 }
