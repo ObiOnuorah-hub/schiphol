@@ -40,6 +40,17 @@ public:
 	bool IsDriving() const { return Path.Num() > 1; }
 	float GetSpeed() const { return Speed; }
 
+	/** Where it is on its line and how long the line is (cm); a point on the line. */
+	float GetDistance() const { return Distance; }
+	float GetPathLength() const { return Along.Num() > 0 ? Along.Last() : 0.f; }
+	FVector PointAt(float AtDistance) const { return Path.Num() > 0 ? At(AtDistance) : GetActorLocation(); }
+
+	/** Where on its line (cm) the point closest to Location is, looking only between From and To. */
+	float FindAlong(const FVector& Location, float From, float To) const;
+
+	/** Stop with its middle at this distance on the line (the road traffic: a car ahead, a junction, an aircraft); a big number = free. */
+	void SetStopAt(float AtDistance) { StopAt = AtDistance; }
+
 	/** Attached to an aircraft (a tug at the nose gear): it turns with the steering of the push. */
 	void AttachTo(AATCAircraft* Aircraft);
 	void Detach();
@@ -68,6 +79,7 @@ private:
 	float MaxSpeed = 0.f;
 	bool bBackwards = false;
 	float WaitCheck = 0.f;
+	float StopAt = TNumericLimits<float>::Max();
 	bool bWaiting = false;
 	TFunction<void()> Arrived;
 

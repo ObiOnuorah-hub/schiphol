@@ -21,6 +21,8 @@
 #include "EnvironmentTypes.h"
 #include "GMICamera.h"
 #include "GMICameraSubsystem.h"
+#include "GroundVehicle.h"
+#include "RoadTrafficSubsystem.h"
 #include "PTZControllerComponent.h"
 #include "ScenarioData.h"
 #include "TaxiControllerComponent.h"
@@ -956,6 +958,79 @@ namespace ATCCommands
 		}
 	}
 
+	/**
+	 * ATC.Roads [number | show [seconds] | watch <number | tunnel> [metres] | look <x> <y> <z> <yaw> <pitch>]: the traffic on the
+	 * roads of the airport. Alone: how it is doing; a number: that many vehicles again; show: draw the network; watch: follow a
+	 * vehicle from behind (tunnel: one that drives into a tunnel soon); look: a camera at a place (metres, degrees). Back: ATC.Tower.
+	 */
+	void Roads(const TArray<FString>& Args, UWorld* World)
+	{
+		URoadTrafficSubsystem* Traffic = World ? World->GetSubsystem<URoadTrafficSubsystem>() : nullptr;
+		if (!Traffic)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.Roads: only while playing"));
+			return;
+		}
+		if (Args.Num() > 0 && Args[0] == TEXT("show"))
+		{
+			Traffic->Show(Args.Num() > 1 ? FCString::Atof(*Args[1]) : 60.f);
+			return;
+		}
+		APlayerController* Player = World->GetFirstPlayerController();
+		auto RoadCamera = [World]()
+		{
+			ACameraActor* Camera = nullptr;
+			for (TActorIterator<ACameraActor> It(World); It && !Camera; ++It)
+			{
+				Camera = It->Tags.Contains(TEXT("ATC.RoadWatch")) ? *It : nullptr;
+			}
+			if (!Camera)
+			{
+				FActorSpawnParameters Params;
+				Params.ObjectFlags |= RF_Transient;
+				Camera = World->SpawnActor<ACameraActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+				Camera->Tags.Add(TEXT("ATC.RoadWatch"));
+				Camera->GetCameraComponent()->bConstrainAspectRatio = false;
+				Camera->GetCameraComponent()->SetFieldOfView(60.f);
+			}
+			return Camera;
+		};
+		if (Args.Num() > 5 && Args[0] == TEXT("look") && Player)
+		{
+			ACameraActor* Camera = RoadCamera();
+			Camera->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+			Camera->SetActorLocationAndRotation(FVector(FCString::Atod(*Args[1]), FCString::Atod(*Args[2]), FCString::Atod(*Args[3])) * 100.0,
+				FRotator(FCString::Atof(*Args[5]), FCString::Atof(*Args[4]), 0.f));
+			Player->SetViewTargetWithBlend(Camera);
+			return;
+		}
+		if (Args.Num() > 1 && Args[0] == TEXT("watch"))
+		{
+			const int32 Number = Args[1] == TEXT("tunnel") ? Traffic->FindTunnelAhead(400.f) : FCString::Atoi(*Args[1]);
+			AGroundVehicle* Vehicle = Traffic->GetVehicle(Number);
+			if (!Vehicle || !Player)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.Roads watch: no vehicle %s (0..%d)"), *Args[1], Traffic->GetNumVehicles() - 1);
+				return;
+			}
+			ACameraActor* Camera = RoadCamera();
+			const float Metres = Args.Num() > 2 ? FCString::Atof(*Args[2]) : 18.f;
+			const FVector Offset(-Metres * 100.f, -Metres * 35.f, Metres * 40.f);
+			Camera->AttachToActor(Vehicle, FAttachmentTransformRules::KeepRelativeTransform);
+			Camera->SetActorRelativeLocation(Offset);
+			Camera->SetActorRelativeRotation((FVector(0.f, 0.f, 150.f) - Offset).Rotation());
+			Player->SetViewTargetWithBlend(Camera);
+			UE_LOG(LogATC, Display, TEXT("ATC.Roads: watching vehicle %d (%s) from %.0f m, at %.0f %.0f %.1f m"), Number, *Vehicle->Body->GetStaticMesh()->GetName(), Metres,
+				Vehicle->GetActorLocation().X / 100.0, Vehicle->GetActorLocation().Y / 100.0, Vehicle->GetActorLocation().Z / 100.0);
+			return;
+		}
+		if (Args.Num() > 0 && Args[0].IsNumeric())
+		{
+			Traffic->Respawn(FCString::Atoi(*Args[0]));
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.Roads: %s"), *Traffic->Describe());
+	}
+
 	/** ATC.Scenery [0|1]: the buildings around the airport from OpenStreetMap (actors with tag ATCScenery) off or on; alone: count them. */
 	void Scenery(const TArray<FString>& Args, UWorld* World)
 	{
@@ -1618,6 +1693,8 @@ namespace ATCCommands
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Camera));
 	FAutoConsoleCommandWithWorldAndArgs LookAtCommand(TEXT("ATC.LookAt"), TEXT("ATC.LookAt <Callsign | Screen<number>> [FOV]: turn the view towards an aircraft (binoculars) or a tower screen"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LookAt));
+	FAutoConsoleCommandWithWorldAndArgs RoadsCommand(TEXT("ATC.Roads"), TEXT("ATC.Roads [number | show [s] | watch <number | tunnel> [m] | look <x> <y> <z> <yaw> <pitch>]: the traffic on the roads of the airport (atc.RoadVehicles)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Roads));
 	FAutoConsoleCommandWithWorldAndArgs SceneryCommand(TEXT("ATC.Scenery"), TEXT("ATC.Scenery [0|1]: the OpenStreetMap buildings around the airport off or on"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Scenery));
 	FAutoConsoleCommandWithWorldAndArgs WatchCommand(TEXT("ATC.Watch"), TEXT("ATC.Watch <Callsign|landing|takeoff> [distance m]: view an aircraft from close by (leave with ATC.Tower)"),

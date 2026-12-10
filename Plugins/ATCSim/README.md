@@ -71,6 +71,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.TopView follow EZY1630 170` | Recht van boven meekijken met een vliegtuig, 170 m hoog; zijn route als witte band (`ATC.TopView x y hoogte` = vaste plek in m, `off` = terug) |
 | `ATC.LookAt dir 40 -2 18 14` | Vanuit de toren naar richting 40° (t.o.v. noord) kijken, 2° omlaag, beeldhoek 18°, 14 m naar voren (buiten het glas). Voor de rondom-foto's |
 | `ATC.Scenery 0` | De OSM-gebouwen rond Schiphol uit (`1` = aan, alleen = tellen), zie *Gebouwen rond Schiphol* |
+| `ATC.Roads 60` | 60 voertuigen op de wegen van Schiphol (`0` = geen). `ATC.Roads` = wat ze doen, `show 20` = het wegennet 20 s tekenen, `watch 3 18` = volgcamera op voertuig 3 van 18 m (`watch tunnel` = de eerste die een tunnel in rijdt), `look x y z yaw pitch` = vaste camera. Zie *Verkeer op de weg* |
 | `ATC.Film naam 60 0.125` | 60 s lang elke 0,125 s speltijd een screenshot in `Saved/Screenshots/ATC/naam` (een vaste tijdstap, dus een gelijkmatige video), daarna met ffmpeg een mp4 maken |
 | `ATC.After 30 ATC.Weather Mist` | Commando later uitvoeren (demo's, tests) |
 | `ATC.PlanTaxi KLM1023` | Dit vertrek (of `next [aantal]`: de volgende) krijgt bij de pushback een route die het spel zelf uitrekent over `DA_TaxiGraph_EHAM`, in plaats van de vaste. Die route is tijdelijk: weg als het vliegtuig weg is. `off` = weer de vaste. Stap 3 van `Docs/Plan_Knooppuntennetwerk.md` |
@@ -651,6 +652,43 @@ Met (x, z, -y) stond elk vak van 1 km gespiegeld. Controle: `ATC.TopView x y hoo
 beeld met en 11,3 ms zonder (`ATC.Scenery 0`): ongeveer 0,2 ms, dankzij Nanite.
 
 Gebouwdata: © OpenStreetMap-bijdragers, ODbL.
+
+## Verkeer op de weg (OpenStreetMap)
+Op de eigen wegen van Schiphol (binnen het hek, uit OpenStreetMap) rijden bestelbussen, auto's, marechaussee, havendienst,
+onderhoud, follow-me, tankwagens, vrachtwagens en catering (`atc.RoadVehicles`, standaard 30). Niet op de snelweg of buiten het vliegveld.
+
+- **Rechts houden:** elk voertuig rijdt 1,7 m rechts van het midden (op een smalle dienstweg 1,1 m), op eenrichtingswegen in het midden.
+- **Afstand houden:** remt voor wie voor hem rijdt (ook vliegtuigen en andere grondvoertuigen), 3 m tussenruimte.
+- **Kruisingen:** één voertuig tegelijk op een kruising. Wie van een kleinere weg komt, stopt eerst even.
+- **Taxibanen:** waar een weg een taxibaan kruist, wacht het voertuig 12 m ervoor zolang er een vliegtuig binnen 120 m is.
+- **Tunnels:** onder de taxibanen door is een voertuig onzichtbaar. De hellingen naar de tunnels (tot -6 m) volgen de map.
+- **Ritten:** van ergens naar een doodlopend eind (een loods, een parkeerplaats, een hek), daar 15 tot 70 s blijven staan, dan weer verder.
+  Staat er een 25 s vast, dan rijdt hij 8 s door de anderen heen.
+- **Voertuigen:** in Blender gemodelleerd (`Art/Voertuigen/vehicles_blender.py`, daarna `import_vehicles.py`). Auto's krijgen per stuk een kleur (materiaal-slot `Lak`).
+
+**Alleen waar de map een weg laat zien.** OSM en de luchtfoto van de map liggen op sommige plekken 3 tot 10 m uit elkaar, en een deel van de
+OSM-wegen is in de map gras. Daarom worden de wegen op het beeld van de map gelegd: elk punt schuift naar het midden van de grijze
+strook ernaast, en een weg die meer dan de helft (of meer dan 30 m achter elkaar) over gras loopt, gaat eruit. Wat overblijft (10-12-2026):
+46,5 km: 39 km rond de terminal, de pieren en de vrachtkant, en twee stukken van bijna 4 km in Schiphol-Oost. 84 tunnelstukken,
+79 kruisingen met een taxibaan.
+
+**Opnieuw maken:**
+1. `node Tools/Roads/roads.js <wegen.json> <grens.json>` → `Data/OSM/EHAM_wegen.txt` (OSM-download via Overpass: `way["highway"]` en
+   de grens `aeroway=aerodrome` van EHAM, met `out geom`). Hoogtes uit `ATC.MapGrids 14 5`.
+2. `node Tools/Roads/shots.js` print de `-ExecCmds` voor de game (EHAM, `-ResX=1280 -ResY=720`): 132 bovenaanzichten van 0,5 m per pixel
+   (`rt_*.png`), en `Saved/ATC/road_tiles.txt`.
+3. `node Tools/Roads/snap.js` legt de wegen op die plaatjes (past `EHAM_wegen.txt` aan; nog een keer draaien mag) en tekent
+   `Saved/ATC/roads_snap.png`: rood = OSM, blauw = verschoven, geel = over gras.
+4. In de editor met `/Game/EHAM/EHAM` open: `ATC.BakeRoads` → `/Game/Airports/EHAM/Data/DA_Roads_EHAM`. Elk punt op het oppervlak van de map
+   (de map heeft geen botsing, dus via de driehoeken van de meshes), onder bruggen door en niet eroverheen. `list` = alleen het bestand
+   lezen, `all` = ook de wegen over gras. Wat erin ging staat in `Saved/ATC/roads_baked.txt`.
+
+**Let op:** kleuren uit de texture van de terreinfoto kloppen niet met wat je ziet (de map rendert via een virtuele texture), daarom het gerenderde beeld.
+
+**Kosten (10-12-2026, 1440p):** 30 voertuigen ongeveer 0,4 ms per beeld (game thread +0,55 ms). Met 150 voertuigen is de game thread 5,4 ms,
+nog onder de render thread.
+
+Wegdata: © OpenStreetMap-bijdragers, ODbL.
 
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).

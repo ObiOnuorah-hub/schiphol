@@ -1,4 +1,4 @@
-# Zet de grondvoertuigen (vehicles.js) in Unreal: /Game/Airports/Vehicles/SM_Veh_<naam>, neus naar +X.
+# Zet de grondvoertuigen (vehicles.js en vehicles_blender.py) in Unreal: /Game/Airports/Vehicles/SM_Veh_<naam>, neus naar +X.
 # Starten: UnrealEditor-Cmd.exe Import_testing_obi.uproject -EnablePlugins=PythonScriptPlugin -nullrhi -ExecutePythonScript="<dit bestand>"
 import os
 import unreal
@@ -12,7 +12,8 @@ paint = unreal.load_asset('/Game/Aircraft/Fleet/KLM/M_KLM_Paint')
 COLORS = {
     'Wit': ((0.72, 0.73, 0.72), 0.45), 'Geel': ((0.85, 0.5, 0.02), 0.45), 'Blauw': ((0.02, 0.12, 0.42), 0.45), 'Zwart': ((0.02, 0.02, 0.022), 0.6), 'Grijs': ((0.22, 0.23, 0.24), 0.5),
     'Band': ((0.018, 0.018, 0.018), 0.9), 'Glas': ((0.008, 0.011, 0.016), 0.08), 'Oranje': ((1.0, 0.28, 0.01), 0.35), 'Oranjerood': ((0.9, 0.13, 0.02), 0.5), 'Rood': ((0.55, 0.02, 0.02), 0.4),
-    'Groen': ((0.02, 0.28, 0.1), 0.45), 'Lamp': ((0.9, 0.9, 0.82), 0.2), 'Blauwlicht': ((0.02, 0.1, 0.9), 0.25), 'Bruin': ((0.16, 0.08, 0.03), 0.7), 'Aluminium': ((0.55, 0.57, 0.59), 0.35)}
+    'Groen': ((0.02, 0.28, 0.1), 0.45), 'Lamp': ((0.9, 0.9, 0.82), 0.2), 'Blauwlicht': ((0.02, 0.1, 0.9), 0.25), 'Bruin': ((0.16, 0.08, 0.03), 0.7), 'Aluminium': ((0.55, 0.57, 0.59), 0.35),
+    'Lak': ((0.3, 0.31, 0.33), 0.3)}   # personenauto: het spel kiest per auto een kleur
 
 
 def instance(name, color, rough):

@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Algo/BinarySearch.h"
 
 AGroundVehicle::AGroundVehicle()
 {
@@ -44,6 +45,11 @@ TArray<FVector> AGroundVehicle::RoundedPath(const TArray<FVector>& Corners, floa
 			continue;
 		}
 		const FVector In = Corners[Index - 1] - Corners[Index], Out = Corners[Index + 1] - Corners[Index];
+		if ((In.GetSafeNormal() | Out.GetSafeNormal()) < -0.9986f)
+		{
+			Result.Add(Corners[Index]);   // almost straight on (less than 3 degrees): no curve needed
+			continue;
+		}
 		const float Cut = FMath::Min3(RadiusCm, 0.5f * float(In.Size()), 0.5f * float(Out.Size()));
 		const FVector A = Corners[Index] + In.GetSafeNormal() * Cut, B = Corners[Index] + Out.GetSafeNormal() * Cut;
 		for (int32 Step = 0; Step <= 8; ++Step)
@@ -72,6 +78,7 @@ void AGroundVehicle::Drive(const TArray<FVector>& Points, float MaxSpeedKt, bool
 	bBackwards = bReverse;
 	MaxSpeed = MaxSpeedKt * ATCUnits::KnotsToCms;
 	Distance = 0.f;
+	StopAt = TNumericLimits<float>::Max();
 	Along.Reset();
 	float Total = 0.f;
 	for (int32 Index = 0; Index < Path.Num(); ++Index)
@@ -107,15 +114,37 @@ FVector AGroundVehicle::At(float AtDistance) const
 	{
 		return Path[0];
 	}
-	for (int32 Index = 1; Index < Path.Num(); ++Index)
+	// The first point at or past the distance (long road routes have thousands of points)
+	const int32 Index = Algo::LowerBound(Along, AtDistance);
+	if (Index <= 0 || Index >= Path.Num())
 	{
-		if (AtDistance <= Along[Index])
+		return Index <= 0 ? Path[0] : Path.Last();
+	}
+	const float Length = FMath::Max(Along[Index] - Along[Index - 1], 1.f);
+	return FMath::Lerp(Path[Index - 1], Path[Index], (AtDistance - Along[Index - 1]) / Length);
+}
+
+float AGroundVehicle::FindAlong(const FVector& Location, float From, float To) const
+{
+	if (Path.Num() < 2)
+	{
+		return 0.f;
+	}
+	From = FMath::Max(From, 0.f);
+	To = FMath::Min(To, Along.Last());
+	float Best = From;
+	double BestDist = TNumericLimits<double>::Max();
+	for (int32 Index = FMath::Max(Algo::LowerBound(Along, From), 1); Index < Path.Num() && Along[Index - 1] <= To; ++Index)
+	{
+		const FVector Closest = FMath::ClosestPointOnSegment(Location, Path[Index - 1], Path[Index]);
+		const double Dist = FVector::DistSquared2D(Closest, Location);
+		if (Dist < BestDist)
 		{
-			const float Length = FMath::Max(Along[Index] - Along[Index - 1], 1.f);
-			return FMath::Lerp(Path[Index - 1], Path[Index], (AtDistance - Along[Index - 1]) / Length);
+			BestDist = Dist;
+			Best = FMath::Clamp(Along[Index - 1] + float(FVector::Dist(Path[Index - 1], Closest)), From, To);
 		}
 	}
-	return Path.Last();
+	return Best;
 }
 
 bool AGroundVehicle::MustWait() const
@@ -195,8 +224,18 @@ void AGroundVehicle::Tick(float DeltaSeconds)
 	float Target = FMath::Min(MaxSpeed, FMath::Sqrt(2.f * 60.f * FMath::Max(Left, 0.f)) + 4.f);
 	Target = Bend > 0.05f ? FMath::Min(Target, FMath::Max(FMath::Sqrt(110.f * 200.f / Bend), 120.f)) : Target;
 	Target = bWaiting ? 0.f : Target;
+	// The road traffic: brake smoothly (1.5 m/s2) to stand still at StopAt
+	if (StopAt < Total)
+	{
+		Target = FMath::Min(Target, StopAt - Distance > 20.f ? FMath::Sqrt(2.f * 150.f * (StopAt - Distance)) : 0.f);
+	}
 	Speed = FMath::FInterpConstantTo(Speed, Target, DeltaSeconds, Target > Speed ? 90.f : 180.f);
 	Distance = FMath::Min(Distance + Speed * DeltaSeconds, Total);
+	if (StopAt < Total && Distance > StopAt && Distance - Speed * DeltaSeconds <= StopAt)
+	{
+		Distance = StopAt;
+		Speed = 0.f;
+	}
 
 	const FVector Place = At(Distance);
 	FVector Heading = (At(FMath::Min(Distance + 150.f, Total)) - At(FMath::Max(Distance - 150.f, 0.f))).GetSafeNormal2D();

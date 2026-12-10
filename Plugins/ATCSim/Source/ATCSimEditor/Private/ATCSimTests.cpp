@@ -32,6 +32,7 @@
 #include "TaxiGraphData.h"
 #include "TaxiPlanner.h"
 #include "TaxiRoute.h"
+#include "RoadNetworkData.h"
 #include "TaxiShape.h"
 #include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
@@ -2138,5 +2139,62 @@ bool FATCPlannedArrivalTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("the same way as the fixed route: no planned way"), ATCTaxiPlanner::SpawnArrivalRoute(World, *Graph, Straight, Type, &Why));
 	TestTrue(FString::Printf(TEXT("and it says why (%s)"), *Why), Why.Contains(TEXT("same way")));
 	ATCTest::DestroyPlayWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCRoadNetworkTest, "ATCSim.Roads.Network", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FATCRoadNetworkTest::RunTest(const FString& Parameters)
+{
+	// A square of four roads: 0 -> 1 a main road, 1 -> 2 one way only, 2 -> 3 -> 0 slow service roads
+	URoadNetworkData* Roads = NewObject<URoadNetworkData>();
+	for (const FVector& Location : { FVector(0, 0, 0), FVector(1000, 0, 0), FVector(1000, 1000, 0), FVector(0, 1000, 0) })
+	{
+		Roads->Nodes.AddDefaulted_GetRef().Location = Location;
+	}
+	auto Road = [Roads](int32 A, int32 B, const TCHAR* Kind, float Kmh, bool bOneWay)
+	{
+		FRoadEdge& Edge = Roads->Edges.AddDefaulted_GetRef();
+		Edge.A = A;
+		Edge.B = B;
+		Edge.Kind = Kind;
+		Edge.SpeedKmh = Kmh;
+		Edge.bOneWay = bOneWay;
+		Edge.Points = { Roads->Nodes[A].Location, FMath::Lerp(Roads->Nodes[A].Location, Roads->Nodes[B].Location, 0.5), Roads->Nodes[B].Location };
+	};
+	Road(0, 1, TEXT("primary"), 50.f, false);
+	Road(1, 2, TEXT("tertiary"), 50.f, true);
+	Road(2, 3, TEXT("service"), 20.f, false);
+	Road(3, 0, TEXT("service"), 20.f, false);
+	Roads->Link();
+	TestEqual(TEXT("an edge knows its length"), Roads->Edges[0].LengthCm, 1000.f);
+	TestEqual(TEXT("two roads meet at every corner"), Roads->Nodes[0].Edges.Num(), 2);
+
+	// The quick way round: over the main road and the one-way road
+	const TArray<FRoadStep> There = Roads->FindRoute(0, 2);
+	TestTrue(TEXT("0 to 2 over 1 (quicker than the service roads)"), There.Num() == 2 && There[0].Edge == 0 && There[0].bForward && There[1].Edge == 1 && There[1].bForward);
+	// Back: not against the one-way road, so over the slow service roads
+	const TArray<FRoadStep> Back = Roads->FindRoute(2, 0);
+	TestTrue(TEXT("2 to 0 not back over the one-way road"), Back.Num() == 2 && Back[0].Edge == 2 && Back[0].bForward && Back[1].Edge == 3 && Back[1].bForward);
+	// Not straight back over the road it came on
+	const TArray<FRoadStep> Around = Roads->FindRoute(1, 0, 0);
+	TestTrue(TEXT("1 to 0 without the road it came over: all the way round"), Around.Num() == 3 && Around[0].Edge == 1);
+	TestEqual(TEXT("no route to itself"), Roads->FindRoute(1, 1).Num(), 0);
+
+	// Keep to the right (map axes: X east, Y south, so right of east is south = +Y)
+	const TArray<FVector> East = Roads->LanePoints({ 0, true }, 170.f);
+	const TArray<FVector> West = Roads->LanePoints({ 0, false }, 170.f);
+	TestTrue(TEXT("east: on the south side"), FMath::IsNearlyEqual(East[1].Y, 170.0, 1.0));
+	TestTrue(TEXT("west: on the north side, from 1 to 0"), FMath::IsNearlyEqual(West[1].Y, -170.0, 1.0) && West[0].X > West[2].X);
+	TestTrue(TEXT("one-way road: in the middle"), FMath::IsNearlyEqual(Roads->LanePoints({ 1, true }, 170.f)[1].X, 1000.0, 1.0));
+	TestTrue(TEXT("narrow service road: closer to the middle"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 170.0 * 0.65, 1.0));
+	// Seen in the map: the middle of the right half, at least 1 m from the middle, never more than the normal lane
+	Roads->Edges[2].WidthCm = 500.f;
+	TestTrue(TEXT("a 5 m road: 1.25 m right"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 125.0, 1.0));
+	Roads->Edges[2].WidthCm = 300.f;
+	TestTrue(TEXT("a 3 m road: 1 m right"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 100.0, 1.0));
+	Roads->Edges[2].WidthCm = 2000.f;
+	TestTrue(TEXT("on an apron: the normal lane"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 170.0, 1.0));
+	Roads->Edges[2].WidthCm = 0.f;
+	TestTrue(TEXT("a service road gives way to a main road"), URoadNetworkData::Rank(TEXT("service")) < URoadNetworkData::Rank(TEXT("primary")));
 	return true;
 }
