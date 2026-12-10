@@ -672,15 +672,16 @@ onderhoud, follow-me, tankwagens, vrachtwagens en catering (`atc.RoadVehicles`, 
 
 **Alleen waar de map een weg laat zien.** OSM en de luchtfoto van de map liggen op sommige plekken 3 tot 10 m uit elkaar, en een deel van de
 OSM-wegen is in de map gras. Daarom worden de wegen op het beeld van de map gelegd: elk punt schuift naar het midden van de grijze
-strook ernaast, en een weg die meer dan de helft (of meer dan 30 m achter elkaar) over gras loopt, gaat eruit. Wat overblijft (10-12-2026):
-46,5 km: 39 km rond de terminal, de pieren en de vrachtkant, en twee stukken van bijna 4 km in Schiphol-Oost. 84 tunnelstukken,
-79 kruisingen met een taxibaan.
+strook ernaast, en een weg die meer dan de helft (of meer dan 30 m achter elkaar) over gras loopt, gaat eruit. Loopt een weg over of vlak
+langs een baan, dan gaat alleen dat stuk eruit (zo blijft de Ceintuurbaan naar het J-platform). Wat overblijft (10-12-2026):
+57,5 km: 50 km rond de terminal, de pieren, het J-platform en de vrachtkant, en twee stukken van bijna 4 km in Schiphol-Oost.
+84 tunnelstukken, 112 kruisingen met een taxibaan.
 
 **Opnieuw maken:**
 1. `node Tools/Roads/roads.js <wegen.json> <grens.json>` → `Data/OSM/EHAM_wegen.txt` (OSM-download via Overpass: `way["highway"]` en
    de grens `aeroway=aerodrome` van EHAM, met `out geom`). Hoogtes uit `ATC.MapGrids 14 5`.
-2. `node Tools/Roads/shots.js` print de `-ExecCmds` voor de game (EHAM, `-ResX=1280 -ResY=720`): 132 bovenaanzichten van 0,5 m per pixel
-   (`rt_*.png`), en `Saved/ATC/road_tiles.txt`.
+2. `node Tools/Roads/shots.js` print de `-ExecCmds` voor de game (EHAM, `-ResX=1280 -ResY=720`): bovenaanzichten van 0,5 m per pixel
+   (`rt_*.png`, nu 145), en `Saved/ATC/road_tiles.txt`. Alleen vakken die er nog niet zijn; `shots.js alles` = alles opnieuw.
 3. `node Tools/Roads/snap.js` legt de wegen op die plaatjes (past `EHAM_wegen.txt` aan; nog een keer draaien mag) en tekent
    `Saved/ATC/roads_snap.png`: rood = OSM, blauw = verschoven, geel = over gras.
 4. In de editor met `/Game/EHAM/EHAM` open: `ATC.BakeRoads` → `/Game/Airports/EHAM/Data/DA_Roads_EHAM`. Elk punt op het oppervlak van de map
@@ -711,8 +712,8 @@ Niet bij de H- en M-pier: daar lopen de passagiers naar het vliegtuig, zoals op 
   De deuren gaan pas dicht als de laatste binnen is. Wacht het vliegtuig langer dan 15 minuten, dan gaat het toch.
 - **Bij de start:** een derde van de vliegtuigen op een busplek heeft al een bus aan de deur met de laatste passagiers.
 - **Op de weg:** de bussen rijden mee in het wegverkeer (rechts houden, kruisingen, wachten voor vliegtuigen), maar met een eigen doel.
-  Let op: J en Y hebben in het wegennet geen verbinding over de A4
-  naar de H-pier (die brug zit niet in de OSM-wegen), dus daar komen de bussen van halte B (2 tot 3 km).
+  J en Y liggen aan de andere kant van de A4. De bussen voor J komen van halte H, om het J-platform heen over de Ceintuurbaan en de
+  Bypass (1,9 tot 2,2 km); die voor Y van halte B (2 km).
 - Vrachtvliegtuigen krijgen geen bus. `atc.PlatformBuses` = hoeveel bussen er max zijn (standaard 60, `0` = geen).
 
 **Opnieuw maken:** in de editor met `/Game/EHAM/EHAM` open: `ATC.BakeBuses` → `/Game/Airports/EHAM/Data/DA_Buses_EHAM`. Een plek zonder

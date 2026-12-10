@@ -1,7 +1,8 @@
 // De wegen op Schiphol uit OpenStreetMap, voor het verkeer op de weg (URoadTrafficSubsystem).
 //   node roads.js <osm wegen.json> <osm schiphol-grens.json>   ->  Data/OSM/EHAM_wegen.txt
 // Alleen wegen binnen de grens van het vliegveld (aeroway=aerodrome, EHAM). Niet: snelwegen, parkeerpaden en opritten, en
-// wegen over een baan. Tunnels (onder de taxibanen door) blijven, met tunnel = 1: daar is een auto onzichtbaar.
+// het stuk van een weg over of vlak naast een baan (de rest van die weg blijft). Tunnels (onder de taxibanen door) blijven,
+// met tunnel = 1: daar is een auto onzichtbaar.
 // Alleen het grootste samenhangende net blijft.
 // Per kruising met het taxi-netwerk een "cross"-regel: daar wacht een auto op vliegtuigen. De hoogte komt uit de hoogtekaart
 // van de map (editor: ATC.MapGrids 14 5), om de 10 m een punt. Daarna: shots.js (plaatjes in de game), snap.js (de wegen op
@@ -56,13 +57,29 @@ function main() {
 		const pts = e.geometry.map(g => project(g.lat, g.lon));
 		if (pts.filter(v => onAirport(v[0], v[1])).length < pts.length / 2) { stats.off++; continue; }
 		const tunnel = t.tunnel && t.tunnel !== 'no' || t.covered === 'yes' ? 1 : 0;
-		if (tunnel) stats.tunnel++;
-		else if (pts.some(v => onRunway(v[0], v[1]))) { stats.runway++; continue; }
 		const oneway = t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' ? 1 : t.oneway === '-1' ? -1 : 0;
 		const kmh = parseInt(t.maxspeed) || KMH[t.highway];
-		ways.push({ id: e.id, nodes: e.nodes, pts, kind: t.highway, oneway, kmh, tunnel });
-		e.nodes.forEach((n, i) => uses.set(n, (uses.get(n) || 0) + (i === 0 || i === e.nodes.length - 1 ? 2 : 1)));
-		stats.ways++;
+		// Over or right next to a runway: only the parts beside it stay (the Ceintuurbaan, the way to the J platform, touches
+		// 06/24 with 1 of its 111 points). A straight piece over a runway without a point on it is cut too (Rijkweg over 24).
+		const parts = [];
+		if (tunnel) { stats.tunnel++; parts.push([0, pts.length]); }
+		else {
+			let from = 0;
+			for (let i = 0; i <= pts.length; i++) {
+				const on = i < pts.length && onRunway(pts[i][0], pts[i][1]);
+				const over = !on && i > 0 && i < pts.length && runways.some(r => cross(pts[i - 1], pts[i], r.a, r.b) >= 0);
+				if (i < pts.length && !on && !over) continue;
+				if (i - from >= 2) parts.push([from, i]);
+				from = on ? i + 1 : i;
+			}
+			if (parts.length !== 1 || parts[0][1] - parts[0][0] !== pts.length) stats.runway++;
+		}
+		for (const [from, to] of parts) {
+			const nodes = e.nodes.slice(from, to);
+			ways.push({ id: e.id, nodes, pts: pts.slice(from, to), kind: t.highway, oneway, kmh, tunnel });
+			nodes.forEach((n, i) => uses.set(n, (uses.get(n) || 0) + (i === 0 || i === nodes.length - 1 ? 2 : 1)));
+			stats.ways++;
+		}
 	}
 	const nodeIndex = new Map(), nodes = [], edges = [];
 	const nodeOf = (id, p) => { if (!nodeIndex.has(id)) { nodeIndex.set(id, nodes.length); nodes.push(p); } return nodeIndex.get(id); };
