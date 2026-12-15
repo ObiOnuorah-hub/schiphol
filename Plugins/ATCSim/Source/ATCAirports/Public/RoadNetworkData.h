@@ -98,6 +98,12 @@ public:
 	 */
 	TArray<FRoadStep> FindRoute(int32 From, int32 To, int32 NotFirst = INDEX_NONE) const;
 
+	/**
+	 * Extra seconds per edge on top of its driving time (the road traffic sets it at the start of play: the taxiways a road
+	 * crosses), so a route keeps to the roads round the buildings; empty = none. Not saved.
+	 */
+	TArray<float> ExtraSeconds;
+
 	/** The node a step ends at, and starts at. */
 	int32 EndOf(const FRoadStep& Step) const { return Step.bForward ? Edges[Step.Edge].B : Edges[Step.Edge].A; }
 	int32 StartOf(const FRoadStep& Step) const { return Step.bForward ? Edges[Step.Edge].A : Edges[Step.Edge].B; }

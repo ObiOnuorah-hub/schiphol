@@ -42,6 +42,10 @@ void UGroundServiceSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	{
 		Traffic->OnAircraftEvent.AddUniqueDynamic(this, &UGroundServiceSubsystem::HandleAircraftEvent);
 	}
+	if (CVarGroundVehicles.GetValueOnGameThread() != 0)
+	{
+		SetupDepots();   // the fuel trucks and the catering at their depots (GroundServiceDepots.cpp)
+	}
 }
 
 void UGroundServiceSubsystem::Deinitialize()
@@ -49,6 +53,10 @@ void UGroundServiceSubsystem::Deinitialize()
 	Crews.Reset();
 	FollowMes.Reset();
 	Tugs.Reset();
+	Inbound.Reset();
+	Depots.Reset();
+	DepotVehicles.Reset();
+	Waiting.Reset();
 	Super::Deinitialize();
 }
 
@@ -233,6 +241,10 @@ void UGroundServiceSubsystem::Serve(AATCAircraft* Aircraft, bool bAtWork)
 		Crew->Stand = Stand;
 		for (FGroundUnit& Unit : Plan)
 		{
+			if (IsDepotJob(Unit.Job) && Depots.Num() > 0)
+			{
+				continue;   // fuel and catering come from their depots
+			}
 			Unit.Vehicle = Spawn(Unit.Job, bWide, Seed, Origin.TransformPosition(Unit.Wait), Origin.Rotator().Yaw + Unit.WaitYaw);
 		}
 	}
@@ -241,6 +253,10 @@ void UGroundServiceSubsystem::Serve(AATCAircraft* Aircraft, bool bAtWork)
 		// The vehicles that are here already take the new places; only what this type needs more comes extra
 		for (FGroundUnit& Unit : Plan)
 		{
+			if (IsDepotJob(Unit.Job) && Depots.Num() > 0)
+			{
+				continue;
+			}
 			FGroundUnit* Same = Crew->Units.FindByPredicate([&Unit](const FGroundUnit& Old) { return Old.Job == Unit.Job && Old.Vehicle.IsValid(); });
 			if (Same)
 			{
@@ -256,7 +272,14 @@ void UGroundServiceSubsystem::Serve(AATCAircraft* Aircraft, bool bAtWork)
 		{
 			if (AGroundVehicle* Left = Old.Vehicle.Get())
 			{
-				Left->Destroy();
+				if (const FDepotVehicle* Entry = FindDepotVehicle(Left))
+				{
+					JobDone(Left, Entry->JobId);   // its job at the one before is over: home
+				}
+				else
+				{
+					Left->Destroy();
+				}
 			}
 		}
 	}
@@ -270,20 +293,33 @@ void UGroundServiceSubsystem::Serve(AATCAircraft* Aircraft, bool bAtWork)
 		{
 			continue;   // later: the push, the de-icing before it
 		}
+		const bool bFromDepot = IsDepotJob(Job) && Depots.Num() > 0;
 		if (bAtWork)
 		{
+			// At the start a quarter of the fuel trucks and the catering are still at work there
+			if (bFromDepot && FMath::FRand() < 0.25f)
+			{
+				SpawnAtWork(*Crew, Index, bWide, Seed + Index);
+			}
 			Place(*Crew, Index, true);
 		}
 		else
 		{
 			// Engines off, beacon off: then they come, one after the other
 			FTimerHandle Handle;
-			GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, WeakStand = Crew->Stand, WeakAircraft = Crew->Aircraft, Index]()
+			GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, WeakStand = Crew->Stand, WeakAircraft = Crew->Aircraft, Index, bFromDepot]()
 			{
 				FGroundCrew* Now = Crews.FindByPredicate([WeakStand](const FGroundCrew& Each) { return Each.Stand == WeakStand; });
 				if (Now && WeakAircraft.IsValid() && Now->Aircraft == WeakAircraft && Now->Units.IsValidIndex(Index) && WeakAircraft->PushbackController->GetState() != EPushbackState::Pushing)
 				{
-					SendToWork(*Now, Index);
+					if (bFromDepot)
+					{
+						CallFromDepot(*Now, Index);
+					}
+					else
+					{
+						SendToWork(*Now, Index);
+					}
 				}
 			}), 24.f + Index * 7.f + FMath::FRandRange(0.f, 10.f), false);
 		}
@@ -355,11 +391,21 @@ void UGroundServiceSubsystem::Leave(AATCAircraft* Aircraft)
 {
 	if (FGroundCrew* Crew = CrewOf(Aircraft))
 	{
+		// Who did not come yet does not come any more
+		Waiting.RemoveAll([Crew](const TPair<TWeakObjectPtr<AStand>, int32>& Job) { return Job.Key == Crew->Stand; });
 		for (int32 Index = 0; Index < Crew->Units.Num(); ++Index)
 		{
 			if (Crew->Units[Index].Job == EGroundJob::Deice)
 			{
 				SendToWork(*Crew, Index);   // last of all, just before the push
+			}
+			else if (const FDepotVehicle* Entry = FindDepotVehicle(Crew->Units[Index].Vehicle.Get()))
+			{
+				JobDone(Crew->Units[Index].Vehicle, Entry->JobId);   // not done yet: it goes anyway
+			}
+			else if (IsDepotJob(Crew->Units[Index].Job) && Depots.Num() > 0)
+			{
+				continue;
 			}
 			else if (Crew->Units[Index].Job != EGroundJob::Tug)
 			{
@@ -524,6 +570,10 @@ void UGroundServiceSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign,
 	else if (EventTag == TAG_ATC_Event_Traffic_Landed)
 	{
 		StartFollowMe(Aircraft);
+		if (!Aircraft->Identity->bRemoveAtRouteEnd && Depots.Num() > 0)
+		{
+			Inbound.AddUnique(Aircraft);   // CheckStaging calls ahead when it is near its stand
+		}
 	}
 	else if (EventTag == TAG_ATC_Event_Pushback_State && Detail == TEXT("DoorsClosing"))
 	{
@@ -561,6 +611,7 @@ void UGroundServiceSubsystem::Tick(float DeltaTime)
 		return;
 	}
 	CheckTimer = 2.f;
+	CheckStaging();
 	// A map with the environment rig can be dark; the EHAM map's own light is always day
 	const UWeatherSubsystem* Weather = GetWorld()->GetSubsystem<UWeatherSubsystem>();
 	const UTimeOfDaySubsystem* TimeOfDay = GetWorld()->GetSubsystem<UTimeOfDaySubsystem>();

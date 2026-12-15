@@ -114,7 +114,10 @@ struct FTaxiGraphEdge
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
 	float WidthM = 0.f;
 
-	/** Dual taxiways (the other one 40-115 m beside it): keep right. 1 = the way from A to B, -1 = from B to A, 0 = both. */
+	/**
+	 * Which way: 1 = from A to B, -1 = from B to A, 0 = both. 1 / -1: keep right on a dual taxiway (the other one 40-115 m
+	 * beside it). 2 / -2: one-way by the ground movement chart (A round the terminal clockwise, B the other way round).
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
 	int32 KeepRight = 0;
 
@@ -131,6 +134,12 @@ struct FTaxiGraphEdge
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
 	FVector2D TangentB = FVector2D::ZeroVector;
+
+	/** Driven the wrong way (from B to A when bReverse): against its keep right or one-way. */
+	bool IsAgainst(bool bReverse) const { return KeepRight != 0 && (KeepRight > 0) == bReverse; }
+
+	/** One-way by the chart, not only keep right. */
+	bool IsOneWay() const { return KeepRight >= 2 || KeepRight <= -2; }
 };
 
 /** A place on the network: on an edge, going one way, some distance from where that way starts. */

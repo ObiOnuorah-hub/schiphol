@@ -48,6 +48,9 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Strip KLM1023` | Stop dat vliegtuig vanuit de toren (of laat het weer gaan), net als een tik op zijn strip. `ATC.Strip all` = ALLES STOP, `ATC.Strip auto 0` = AUTO uit, `ATC.Strip 2` = STOP van strip 2, `ATC.Strip list` = wie er op de strips staat en waar hij op wacht |
 | `ATC.Clear KLM1023` | Geef de klaring waar hij op wacht (PUSH, TAXI, CROSS, LINE UP, TAKE OFF, LAND), net als de knop op zijn strip. `ATC.Clear all` = alle wachtende klaringen |
 | `ATC.Cmd KLM1023 Hold` | Opdracht: `Pushback`, `Taxi`, `Hold` of `Continue` (+ optioneel tag) |
+| `ATC.TaxiRules` | Hoeveel geplande taxiroutes de regels van de grondkaart volgen (eenrichting A/B, vaste ingangen), met `atc.CheckTaxiRules 1`; `reset` = opnieuw tellen |
+| `ATC.GroundTasks` | De depots van tankwagens en catering: hoeveel er staan, en wat elke rijdende doet (naar welk toestel). `look fuel` of `look catering` = bovenaanzicht van een toestel waar er een werkt |
+| `ATC.OnTaxiways start` | Meet hoeveel meter de grondvoertuigen lángs een taxibaan rijden; `ATC.OnTaxiways` = de uitslag per model en plek |
 | `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
 | `ATC.CameraStats 10` | Meet 10 s: beelden per seconde per camera en GPU-tijd per frame (vergelijk met `atc.CameraCaptures 0`) |
@@ -393,11 +396,32 @@ toestellen en vracht containerladers. Ze komen als de motoren uit zijn, gaan weg
 Een follow-me-auto brengt A380's, 747's en soms een andere naar de gate. In sneeuw komen de de-icingwagens. Uit: `atc.GroundVehicles 0`.
 Modellen: `Art/Voertuigen`.
 
+**Tankwagens en catering uit hun depot (15-12-2026).** Ze staan niet meer bij elke stand, maar geparkeerd naast de weg bij hun depot
+(`GroundDepots.h`, plekken uit OpenStreetMap): AFS Tankdienst (8 tankwagens), het GSE-terrein noord (6) en KLM Catering (10). Is een
+toestel dat binnenkomt 1,5 km van zijn stand, dan rijdt de dichtstbijzijnde vrije al over de wegen rond het gebouw naar de weg bij die stand
+en wacht daar. Staat het toestel stil, dan rijdt hij naar zijn plek, werkt 3 tot 5 minuten (catering 4 tot 6; een omdraai duurt hier 4 tot
+12 minuten) en rijdt terug, of meteen door naar het volgende toestel dat er op wacht. Is er geen vrije, dan wacht de klus. Gaan de deuren dicht, dan gaat hij hoe dan ook.
+Bij de start staat bij een kwart van de geparkeerde toestellen er nog een te werken. `ATC.GroundTasks`: per depot hoeveel er zijn en
+hoeveel er staan, en wat elke rijdende doet (naar of bij welk toestel, op welke stand). Code: `GroundServiceDepots.cpp`.
+
 **Verkeersleiding.** Zogturbulentie bij vertrek: 2 min achter een heavy, 3 min achter een A380. Maatschappijen gaan meestal naar hun eigen pieren
 (`PiersOf`). Is de klok gezet (scenario of `ATC.Time`), dan verandert het verkeer over de dag: 's ochtends Europa en KLM, 's avonds langeafstand,
 's nachts weinig passagiers en meer vracht.
 
 De 747-400F is voor zogturbulentie een *heavy* (ICAO), niet *super*; in gewicht en besturing telt hij wel als superzwaar.
+
+## Taxiregels van Schiphol (grondkaart)
+De geplande taxiroutes volgen de standaardroutes van de grondkaart van LVNL (AIP Nederland, EHAM AD 2.20 en de Aerodrome Ground
+Movement Chart, AIRAC 03/2026):
+- **A en B zijn eenrichting:** A rond de terminal met de klok mee, B andersom. In het netwerk (`Tools/Lines/bake.js`) is dat `2` / `-2`;
+  alleen rechts houden op een dubbele taxibaan blijft `1` / `-1`. Tegen de eenrichting in telt een meter 20 keer, tegen rechts houden 2 keer.
+- **Vaste ingangen (noot 7):** B15-B35 via A4W, C6-C14 via A4E, E24 (meer dan 65 m) via A12, G3-G9 en H1-H7 via A19E (G boven 36 m:
+  A19C), G71-G79 via A19W (boven 36 m: A19C). De andere ingangen van dat platform tellen 20 keer.
+- **Controle:** `atc.CheckTaxiRules 1` zet elke geplande route met wat er niet klopt in de log, `ATC.TaxiRules [reset]` geeft de telling.
+  Het kijkt ook naar: niet de baan op bij E1, G3, N9 en W6; S7W alleen om 06/24 over te steken; niet wisselen tussen A en B bij A28.
+- **Uitslag (15-12-2026, 1 uur verkeer):** vertrek 143 van 144 volgens de regels (die ene: 106 m tegen A in van F7 naar 24), aankomst
+  160 van 174 (eerst 168 van 214). Nog niet goed: G4 niet via A19E (7 keer), G76 niet via A19W (4), C7 niet via A4E (3); daar komt de
+  route over A17, A5 of A19C het platform op omdat de ingang van de kaart vanaf die kant een te scherpe bocht is.
 
 ## GMI-camera's op de torenschermen
 Een GMI-camera kan pannen, kantelen en optisch zoomen, met presets en vloeiende overgangen. Het beeld gaat naar een render target en staat
@@ -559,7 +583,7 @@ De console staat ongeveer 3 m achter de standaardplek, achter de pilaar. **In VR
 `ATC.Tower` brengt je terug naar de standaardplek.
 
 ## Tests
-Session Frontend > Automation > `ATCSim` (41 tests), of zonder editor:
+Session Frontend > Automation > `ATCSim` (42 tests), of zonder editor:
 `UnrealEditor-Cmd.exe Import_testing_obi.uproject -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty" -nullrhi -FORCELOGFLUSH`
 (`-TestExit` stopt het proces hard; zonder `-FORCELOGFLUSH` mist het eind van de log soms, en lijkt het alsof er tests ontbreken.)
 
@@ -576,7 +600,9 @@ controleren ook dat niemand overlapt en dat het hoofdgestel binnen 1 cm op de li
 
 Het knooppuntennetwerk: `PlannedRoute` (een vertrek over een route die er net nog niet was), `NetworkAddRoute` (een route erbij of eraf
 tijdens het spel geeft hetzelfde netwerk als een volledige build) en `PlannedArrival` (een aankomst houdt uitrol, afrit en de laatste
-30 m van de vaste route, en rijdt daartussen de kortere weg over het netwerk; is die weg gelijk aan de vaste, dan blijft de vaste).
+30 m van de vaste route, en rijdt daartussen de kortere weg over het netwerk; is die weg gelijk aan de vaste, dan blijft de vaste). En
+`TaxiRules` (tegen de eenrichting van A in neemt de planner een vier keer zo lange weg, tegen rechts houden niet; de controle vindt het;
+naar H3 via A19E en niet via A17).
 
 Op de weg: `Roads.Network` (de snelste route over een klein net met een eenrichtingsweg en langzame dienstwegen) en `Roads.PlatformBus` (de busplek links bij de voordeur, verder naar buiten per bus en bij
 een groot toestel, achteruit wegrijden, de dichtstbijzijnde weg) en `Roads.ParkedCars` (de gebakken parkeerplaatsen: meer dan 20.000 auto's,
@@ -666,14 +692,23 @@ Gebouwdata: © OpenStreetMap-bijdragers, ODbL.
 
 ## Verkeer op de weg (OpenStreetMap)
 Op de eigen wegen van Schiphol (binnen het hek, uit OpenStreetMap) rijden bestelbussen, auto's, marechaussee, havendienst,
-onderhoud, follow-me, tankwagens, vrachtwagens en catering (`atc.RoadVehicles`, standaard 30). Niet op de snelweg of buiten het vliegveld.
+onderhoud, follow-me en vrachtwagens (`atc.RoadVehicles`, standaard 30). Niet op de snelweg of buiten het vliegveld.
 
 - **Rechts houden:** elk voertuig rijdt 1,7 m rechts van het midden (op een smalle dienstweg 1,1 m), op eenrichtingswegen in het midden.
 - **Afstand houden:** remt voor wie voor hem rijdt (ook vliegtuigen en andere grondvoertuigen), 3 m tussenruimte.
 - **Kruisingen:** één voertuig tegelijk op een kruising. Wie van een kleinere weg komt, stopt eerst even.
 - **Taxibanen:** waar een weg een taxibaan kruist, wacht het voertuig 12 m ervoor zolang er een vliegtuig binnen 120 m is.
 - **Tunnels:** onder de taxibanen door is een voertuig onzichtbaar. De hellingen naar de tunnels (tot -6 m) volgen de map.
-- **Ritten:** van ergens naar een doodlopend eind (een loods, een parkeerplaats, een hek), daar 15 tot 70 s blijven staan, dan weer verder.
+- **Rond het gebouw (15-12-2026):** een weg over een taxibaan kost in de routeplanner extra tijd: over een hoofdtaxibaan (alleen letters:
+  A, B, V, Z ...) of een baan 5 minuten, over een verbinding (A19, N4) 1 minuut, over een lijn zonder naam 20 s; platformlijnen niets, een
+  tunnel ook niet. Ritten beginnen en eindigen op de wegen rond de terminal, de pieren en de platforms (te bereiken zonder een
+  hoofdtaxibaan over te steken; via de tunnels ook het zuiden met het tankdepot). De ring over het gras tussen de taxibanen alleen als het moet.
+  `ATC.OnTaxiways start` en daarna `ATC.OnTaxiways`: hoeveel meter welk voertuig lángs een taxibaan rijdt, en waar.
+- **Ritten (15-12-2026):** elk voertuig heeft een thuis: havendienst en follow-me bij de brandweer, de marechaussee bij haar post, onderhoud
+  richting hangar 11, vrachtwagens en bestelbussen bij Swissport vracht (`GroundDepots.h`); een auto heeft zijn eigen parkeerplaats. Van huis
+  naar een doodlopend eind rond het gebouw (een loods, een perron, een hek), daar 15 tot 70 s, dan terug naar huis en daar 1 tot 4 minuten.
+  Havendienst, follow-me en marechaussee rijden een ronde langs drie plekken. Tankwagens en catering rijden hier niet meer mee (zie de
+  grondvoertuigen hierboven).
   Staat er een 25 s vast, dan rijdt hij 8 s door de anderen heen.
 - **Voertuigen:** in Blender gemodelleerd (`Art/Voertuigen/vehicles_blender.py`, daarna `import_vehicles.py`). Auto's krijgen per stuk een kleur (materiaal-slot `Lak`).
 
@@ -764,4 +799,3 @@ Parkeerdata: © OpenStreetMap-bijdragers, ODbL.
 - Multiplayer (instructeur + VR).
 - Instructeurs-UI (nu console-commando's; in een Shipping-build is er geen console).
 - De EHGG- en EHBK-modellen ×100 schalen, zodat de echte modellen gebruikt kunnen worden.
-- Taxiroutes zijn per gate vooraf berekend (A* over de verf), niet getoetst aan de echte Schiphol-taxiprocedures.

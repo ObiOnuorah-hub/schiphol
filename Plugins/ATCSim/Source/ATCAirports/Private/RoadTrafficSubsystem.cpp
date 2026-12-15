@@ -1,5 +1,8 @@
 #include "RoadTrafficSubsystem.h"
 #include "RoadNetworkData.h"
+#include "TaxiGraphData.h"
+#include "GroundDepots.h"
+#include "Algo/AnyOf.h"
 #include "GroundVehicle.h"
 #include "ATCAircraft.h"
 #include "AircraftMovementComponent.h"
@@ -29,11 +32,13 @@ namespace
 		float Weight;
 		float Speed;
 	};
-	// What drives around inside the fence (Art/Voertuigen; Bestelbus, Auto and Vrachtwagen from vehicles_blender.py)
+	// What drives around inside the fence (Art/Voertuigen; Bestelbus, Auto and Vrachtwagen from vehicles_blender.py). The fuel trucks and
+	// the catering come from their depots to the aircraft that need them (UGroundServiceSubsystem), not here
 	const FKind Kinds[] = {
 		{ TEXT("Bestelbus"), 24.f, 1.f }, { TEXT("Auto"), 16.f, 1.f }, { TEXT("Havendienst"), 10.f, 1.f }, { TEXT("Marechaussee"), 7.f, 1.f },
-		{ TEXT("Onderhoud"), 9.f, 0.95f }, { TEXT("FollowMe"), 5.f, 1.f }, { TEXT("Tankwagen"), 8.f, 0.8f }, { TEXT("Vrachtwagen"), 10.f, 0.8f },
-		{ TEXT("Catering"), 6.f, 0.85f } };
+		{ TEXT("Onderhoud"), 9.f, 0.95f }, { TEXT("FollowMe"), 5.f, 1.f }, { TEXT("Vrachtwagen"), 10.f, 0.8f } };
+	// On a round past three places, not to one place and back
+	bool DoesRounds(FName Model) { return Model == TEXT("Havendienst") || Model == TEXT("Marechaussee") || Model == TEXT("FollowMe"); }
 	const FLinearColor CarColours[] = { { 0.75f, 0.76f, 0.76f }, { 0.02f, 0.02f, 0.022f }, { 0.2f, 0.21f, 0.22f }, { 0.45f, 0.46f, 0.48f },
 		{ 0.02f, 0.06f, 0.2f }, { 0.4f, 0.02f, 0.02f }, { 0.6f, 0.6f, 0.58f } };
 
@@ -207,7 +212,207 @@ void URoadTrafficSubsystem::Setup()
 			}
 		}
 	}
-	UE_LOG(LogATC, Display, TEXT("Road traffic: %s; %d junctions, %d dead ends"), *Roads->Summary, Members.Num(), Ends);
+	CostTaxiways();
+	// The homes: per depot a dead end round the buildings within 250 m of it (a yard, a dock), else its own road node
+	DepotHomes.Reset();
+	for (const FGroundDepot& Depot : GroundDepots)
+	{
+		const FVector Where(Depot.X * 100.f, Depot.Y * 100.f, 0.f);
+		int32 Best = INDEX_NONE;
+		double BestDist = FMath::Square(25000.0);
+		for (const int32 Node : HomeDeadEnds)
+		{
+			const double Dist = FVector::DistSquared2D(Roads->Nodes[Node].Location, Where);
+			if (Dist < BestDist)
+			{
+				BestDist = Dist;
+				Best = Node;
+			}
+		}
+		if (Best == INDEX_NONE)
+		{
+			BestDist = TNumericLimits<double>::Max();
+			for (const int32 Node : HomeNodes)
+			{
+				const double Dist = FVector::DistSquared2D(Roads->Nodes[Node].Location, Where);
+				if (Dist < BestDist)
+				{
+					BestDist = Dist;
+					Best = Node;
+				}
+			}
+		}
+		TArray<FString> Lives;
+		FString(Depot.Models).ParseIntoArray(Lives, TEXT(","));
+		for (const FString& Each : Lives)
+		{
+			if (Best != INDEX_NONE)
+			{
+				DepotHomes.FindOrAdd(FName(*Each)).Add(Best);
+			}
+		}
+	}
+	UE_LOG(LogATC, Display, TEXT("Road traffic: %s; %d junctions, %d dead ends; %d of %d nodes round the buildings"), *Roads->Summary, Members.Num(), Ends,
+		HomeNodes.Num(), NumNodes);
+}
+
+// 15-12-2026 the user: "the vehicles just drive on the taxiways", "around the Schiphol building there are roads". So a road over a
+// taxiway costs time: a main taxiway (only letters: A, B, V, Z ...) or a runway 5 minutes, a link (A19, N4) 1 minute, a line
+// without a name 20 s; the lines of the aprons and the stands nothing. The trips stay on the roads round the terminal and the piers
+// (the part reached without crossing a main taxiway, with the most stands); the ring over the grass between the taxiways only where
+// a vehicle has to (a tunnel is free)
+void URoadTrafficSubsystem::CostTaxiways()
+{
+	const int32 NumNodes = Roads->Nodes.Num();
+	Roads->ExtraSeconds.Init(0.f, Roads->Edges.Num());
+	bHome.Init(false, NumNodes);
+	HomeNodes.Reset();
+	HomeDeadEnds.Reset();
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	if (!Graph)
+	{
+		return;
+	}
+	constexpr float Cell = 5000.f, MainSeconds = 300.f, LinkSeconds = 60.f, LineSeconds = 20.f;
+	struct FSegment { FVector2D A, B; int32 Edge; };
+	TArray<FSegment> Segments;
+	TMap<FIntPoint, TArray<int32>> Grid;
+	auto CellsOf = [](const FVector2D& A, const FVector2D& B, TFunctionRef<void(const FIntPoint&)> Each)
+	{
+		for (int32 X = FMath::FloorToInt(FMath::Min(A.X, B.X) / Cell); X <= FMath::FloorToInt(FMath::Max(A.X, B.X) / Cell); ++X)
+		{
+			for (int32 Y = FMath::FloorToInt(FMath::Min(A.Y, B.Y) / Cell); Y <= FMath::FloorToInt(FMath::Max(A.Y, B.Y) / Cell); ++Y)
+			{
+				Each(FIntPoint(X, Y));
+			}
+		}
+	};
+	for (int32 EdgeIndex = 0; EdgeIndex < Graph->Edges.Num(); ++EdgeIndex)
+	{
+		const FTaxiGraphEdge& Edge = Graph->Edges[EdgeIndex];
+		if (Edge.Kind == ETaxiEdgeKind::Apron || Edge.Kind == ETaxiEdgeKind::LeadIn)
+		{
+			continue;
+		}
+		for (int32 Index = 1; Index < Edge.Points.Num(); ++Index)
+		{
+			const int32 Segment = Segments.Add({ FVector2D(Edge.Points[Index - 1]), FVector2D(Edge.Points[Index]), EdgeIndex });
+			CellsOf(Segments[Segment].A, Segments[Segment].B, [&Grid, Segment](const FIntPoint& Key) { Grid.FindOrAdd(Key).Add(Segment); });
+		}
+	}
+	auto Side = [](const FVector2D& P, const FVector2D& Q, const FVector2D& R) { return FVector2D::CrossProduct(Q - P, R - P); };
+	for (int32 RoadIndex = 0; RoadIndex < Roads->Edges.Num(); ++RoadIndex)
+	{
+		const FRoadEdge& Road = Roads->Edges[RoadIndex];
+		if (Road.bTunnel)
+		{
+			continue;
+		}
+		TSet<int32> Crossed;
+		for (int32 Index = 1; Index < Road.Points.Num(); ++Index)
+		{
+			const FVector2D A(Road.Points[Index - 1]), B(Road.Points[Index]);
+			CellsOf(A, B, [&](const FIntPoint& Key)
+			{
+				if (const TArray<int32>* There = Grid.Find(Key))
+				{
+					for (const int32 Segment : *There)
+					{
+						const FSegment& S = Segments[Segment];
+						if (Side(A, B, S.A) * Side(A, B, S.B) < 0.0 && Side(S.A, S.B, A) * Side(S.A, S.B, B) < 0.0)
+						{
+							Crossed.Add(S.Edge);
+						}
+					}
+				}
+			});
+		}
+		// Each taxiway once per road; all lines without a name together once
+		TSet<FName> Names;
+		bool bLine = false;
+		float Seconds = 0.f;
+		for (const int32 EdgeIndex : Crossed)
+		{
+			const FTaxiGraphEdge& Edge = Graph->Edges[EdgeIndex];
+			const bool bRunway = Edge.Kind == ETaxiEdgeKind::Runway || Edge.Kind == ETaxiEdgeKind::Exit || Edge.Kind == ETaxiEdgeKind::Crossing;
+			const FName Name = bRunway ? Edge.Runway : Edge.Taxiway;
+			if (Name.IsNone())
+			{
+				Seconds += bLine ? 0.f : LineSeconds;
+				bLine = true;
+				continue;
+			}
+			bool bAlreadyIn = false;
+			Names.Add(Name, &bAlreadyIn);
+			if (!bAlreadyIn)
+			{
+				const FString Text = Name.ToString();
+				const bool bLink = Algo::AnyOf(Text, [](TCHAR Char) { return FChar::IsDigit(Char); });
+				Seconds += bRunway || !bLink ? MainSeconds : LinkSeconds;
+			}
+		}
+		Roads->ExtraSeconds[RoadIndex] = Seconds;
+	}
+	// The roads round the buildings: the part without a main taxiway crossed that has the most stands near it
+	TArray<FVector2D> Stands;
+	for (const FTaxiGraphNode& Node : Graph->Nodes)
+	{
+		if (!Node.Stand.IsNone())
+		{
+			Stands.Add(FVector2D(Node.Location));
+		}
+	}
+	TArray<int32> Zone;
+	Zone.Init(INDEX_NONE, NumNodes);
+	int32 BestZone = INDEX_NONE, BestStands = 0;
+	for (int32 Start = 0, NumZones = 0; Start < NumNodes; ++Start)
+	{
+		if (Zone[Start] != INDEX_NONE)
+		{
+			continue;
+		}
+		TArray<int32> Open = { Start }, Members;
+		Zone[Start] = NumZones;
+		while (Open.Num() > 0)
+		{
+			const int32 Here = Open.Pop();
+			Members.Add(Here);
+			for (const int32 EdgeIndex : Roads->Nodes[Here].Edges)
+			{
+				const FRoadEdge& Edge = Roads->Edges[EdgeIndex];
+				const int32 Next = Edge.A == Here ? Edge.B : Edge.A;
+				if (Roads->ExtraSeconds[EdgeIndex] < MainSeconds && Zone[Next] == INDEX_NONE)
+				{
+					Zone[Next] = NumZones;
+					Open.Add(Next);
+				}
+			}
+		}
+		int32 Near = 0;
+		for (const FVector2D& Stand : Stands)
+		{
+			Near += Algo::AnyOf(Members, [this, &Stand](int32 Node) { return FVector2D::DistSquared(FVector2D(Roads->Nodes[Node].Location), Stand) < FMath::Square(30000.f); }) ? 1 : 0;
+		}
+		if (Near > BestStands)
+		{
+			BestStands = Near;
+			BestZone = NumZones;
+		}
+		++NumZones;
+	}
+	for (int32 Node = 0; Node < NumNodes; ++Node)
+	{
+		if (BestZone != INDEX_NONE && Zone[Node] == BestZone)
+		{
+			bHome[Node] = true;
+			HomeNodes.Add(Node);
+			const TArray<int32>& Edges = Roads->Nodes[Node].Edges;
+			if (Edges.Num() == 1 && !Roads->Edges[Edges[0]].bTunnel && Roads->Edges[Edges[0]].LengthCm > 2000.f)
+			{
+				HomeDeadEnds.Add(Node);
+			}
+		}
+	}
 }
 
 UStaticMesh* URoadTrafficSubsystem::Model(FName Name)
@@ -263,9 +468,9 @@ bool URoadTrafficSubsystem::SpawnOne(int32 Seed)
 	FRandomStream Stream(Seed);
 	const int32 EdgeIndex = Stream.RandHelper(Roads->Edges.Num());
 	const FRoadEdge& Edge = Roads->Edges[EdgeIndex];
-	if (Edge.bTunnel || Edge.LengthCm < 4000.f)
+	if (Edge.bTunnel || Edge.LengthCm < 4000.f || (HomeNodes.Num() > 0 && (!bHome[Edge.A] || !bHome[Edge.B] || Roads->ExtraSeconds[EdgeIndex] > 0.f)))
 	{
-		return false;
+		return false;   // only on the roads round the buildings, not on one over a taxiway
 	}
 	FRoadStep Step;
 	Step.Edge = EdgeIndex;
@@ -330,6 +535,10 @@ bool URoadTrafficSubsystem::SpawnOne(int32 Seed)
 	Car.Node = Roads->EndOf(Step);
 	Car.LastEdge = EdgeIndex;
 	Car.Pause = -1.f;
+	// Its home: the depot of its kind, a car its own car park (a dead end); half of them are on their way home now
+	const TArray<int32>* Homes = DepotHomes.Find(Car.Model);
+	Car.Home = Homes && Homes->Num() > 0 ? (*Homes)[Stream.RandHelper(Homes->Num())] : HomeDeadEnds.Num() > 0 ? HomeDeadEnds[Stream.RandHelper(HomeDeadEnds.Num())] : INDEX_NONE;
+	Car.bOut = Stream.FRand() < 0.5f;
 	// The rest of its road first, then a trip
 	TArray<FVector> Lead;
 	float Walked = 0.f;
@@ -358,10 +567,31 @@ bool URoadTrafficSubsystem::StartTrip(FCar& Car, const TArray<FVector>& Lead)
 	}
 	// On a junction it may not turn back; at a dead end it has to
 	const int32 NotFirst = Roads->Nodes[Car.Node].Edges.Num() > 1 ? Car.LastEdge : INDEX_NONE;
+	// 15-12-2026 ("every vehicle has a task"): from home on an errand (a dead end round the buildings: a building, a dock, a gate), the
+	// airport's own cars and the marechaussee on a round past three places, then back home and stay there a while
+	auto DriveTo = [this, &Car, &Lead, NotFirst](int32 Target)
+	{
+		const TArray<FRoadStep> Route = Target != Car.Node && PartOf[Target] == PartOf[Car.Node] ? Roads->FindRoute(Car.Node, Target, NotFirst) : TArray<FRoadStep>();
+		return Route.Num() > 0 && DriveRoute(Car, Lead, Route);
+	};
+	while (Car.Stops.Num() > 0)
+	{
+		if (DriveTo(Car.Stops.Pop()))
+		{
+			return true;
+		}
+	}
+	if (Car.bOut && Car.Home != INDEX_NONE && DriveTo(Car.Home))
+	{
+		Car.bOut = false;
+		return true;
+	}
 	for (int32 Try = 0; Try < 10; ++Try)
 	{
-		const TArray<int32>& Ends = PartDeadEnds[PartOf[Car.Node]];
-		const TArray<int32>& Anywhere = PartNodes[PartOf[Car.Node]];
+		// Round the buildings when it can get there (CostTaxiways), else in its own part of the network
+		const bool bToHome = HomeNodes.Num() > 0 && PartOf[HomeNodes[0]] == PartOf[Car.Node];
+		const TArray<int32>& Ends = bToHome ? HomeDeadEnds : PartDeadEnds[PartOf[Car.Node]];
+		const TArray<int32>& Anywhere = bToHome ? HomeNodes : PartNodes[PartOf[Car.Node]];
 		const int32 Target = Ends.Num() > 0 && Random.FRand() < 0.85f ? Ends[Random.RandHelper(Ends.Num())] : Anywhere[Random.RandHelper(Anywhere.Num())];
 		if (Target == Car.Node)
 		{
@@ -375,6 +605,11 @@ bool URoadTrafficSubsystem::StartTrip(FCar& Car, const TArray<FVector>& Lead)
 		}
 		if (Route.Num() > 0 && Length > 30000.f && DriveRoute(Car, Lead, Route))
 		{
+			Car.bOut = Car.Home != INDEX_NONE;
+			if (DoesRounds(Car.Model) && Anywhere.Num() > 0)
+			{
+				Car.Stops = { Anywhere[Random.RandHelper(Anywhere.Num())], Anywhere[Random.RandHelper(Anywhere.Num())] };
+			}
 			return true;
 		}
 	}
@@ -613,7 +848,9 @@ void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<F
 		}
 		if (Car.Pause < 0.f)
 		{
-			Car.Pause = Roads->Nodes.IsValidIndex(Car.Node) && Roads->Nodes[Car.Node].Edges.Num() == 1 ? Random.FRandRange(15.f, 70.f) : Random.FRandRange(2.f, 8.f);
+			// At home a while (60 to 240 s), at a stop of a round a moment, at a dead end it has work there
+			Car.Pause = Car.Node == Car.Home && !Car.bOut ? Random.FRandRange(60.f, 240.f) : Car.Stops.Num() > 0 ? Random.FRandRange(1.f, 4.f)
+				: Roads->Nodes.IsValidIndex(Car.Node) && Roads->Nodes[Car.Node].Edges.Num() == 1 ? Random.FRandRange(15.f, 70.f) : Random.FRandRange(2.f, 8.f);
 		}
 		Car.Pause -= DeltaTime;
 		if (Car.Pause <= 0.f)

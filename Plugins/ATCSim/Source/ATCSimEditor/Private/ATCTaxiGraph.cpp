@@ -525,7 +525,7 @@ namespace ATCTaxiGraph
 						const FTaxiGraphEdge& Edge = Graph->Edges[Plan.Edges[Index]];
 						Name = !Edge.Taxiway.IsNone() ? Edge.Taxiway.ToString() : Edge.Kind == ETaxiEdgeKind::Runway ? TEXT("RWY ") + Edge.Runway.ToString()
 							: StaticEnum<ETaxiEdgeKind>()->GetNameStringByValue(int64(Edge.Kind)).ToLower();
-						if (Edge.KeepRight != 0 && Edge.KeepRight != (Plan.Reverse[Index] ? -1 : 1))
+						if (Edge.IsAgainst(Plan.Reverse[Index]))
 						{
 							Name += TEXT("*");
 						}
@@ -562,7 +562,7 @@ namespace ATCTaxiGraph
 			for (int32 Index = 0; Index < Plan.Edges.Num(); ++Index)
 			{
 				const FTaxiGraphEdge& Edge = Graph->Edges[Plan.Edges[Index]];
-				if (Edge.KeepRight != 0 && Edge.KeepRight != (Plan.Reverse[Index] ? -1 : 1))
+				if (Edge.IsAgainst(Plan.Reverse[Index]))
 				{
 					Result.WrongPlannedM += Edge.LengthCm / 100.0;
 				}
@@ -570,7 +570,7 @@ namespace ATCTaxiGraph
 			for (int32 Index = 1; Index + 1 < Result.Fixed.Num(); ++Index)
 			{
 				const FTaxiGraphPosition On = Graph->Locate(Result.Fixed[Index], FVector2D(Result.Fixed[Index + 1] - Result.Fixed[Index - 1]).GetSafeNormal(), 300.f, ETaxiEdgeKind::Taxiway);
-				if (On.IsValid() && Graph->Edges[On.Edge].KeepRight != 0 && Graph->Edges[On.Edge].KeepRight != (On.bReverse ? -1 : 1))
+				if (On.IsValid() && Graph->Edges[On.Edge].IsAgainst(On.bReverse))
 				{
 					Result.WrongFixedM += 2.0;
 				}

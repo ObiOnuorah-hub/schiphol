@@ -107,7 +107,7 @@ TArray<FRoadStep> URoadNetworkData::FindRoute(int32 From, int32 To, int32 NotFir
 				continue;
 			}
 			const int32 Next = bForward ? Edge.B : Edge.A;
-			const float Step = Edge.LengthCm / (FMath::Max(Edge.SpeedKmh, 5.f) * 27.78f) + Junction;
+			const float Step = Edge.LengthCm / (FMath::Max(Edge.SpeedKmh, 5.f) * 27.78f) + Junction + (ExtraSeconds.IsValidIndex(EdgeIndex) ? ExtraSeconds[EdgeIndex] : 0.f);
 			if (Here.Cost + Step < Cost[Next])
 			{
 				Cost[Next] = Here.Cost + Step;

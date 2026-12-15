@@ -220,6 +220,50 @@ for (const e of edges) {
   });
   e.keep = left && !right ? 1 : right && !left ? -1 : 0;
 }
+// One way by the chart (Schiphol ground movement chart, AIRAC 03/2026, standard taxi routing): A round the terminal
+// clockwise, B the other way round (their keep right). keep 2 / -2: one-way, the planner keeps to it; 1 / -1: only keep
+// right on a dual taxiway. Also where A or B has no other lane beside it (the corner at P-holding, the way down to Q).
+const RING = { A: 1, B: -1 };   // 1 = clockwise: x east, y south, so r x v > 0
+{
+  let cx = 0, cy = 0, n = 0;
+  for (const e of edges) if (RING[e.name]) for (const p of e.pts) { cx += p[0]; cy += p[1]; n++; }
+  cx /= n; cy /= n;
+  let set = 0;
+  for (const e of edges) {
+    const sense = RING[e.name];
+    if (!sense || e.kind !== 'taxiway') continue;
+    let turn = 0, len = 0;
+    for (let i = 1; i < e.pts.length; i++) {
+      const a = e.pts[i - 1], b = e.pts[i], vx = b[0] - a[0], vy = b[1] - a[1], l = Math.hypot(vx, vy);
+      if (l < 1e-6) continue;
+      const rx = (a[0] + b[0]) / 2 - cx, ry = (a[1] + b[1]) / 2 - cy, rl = Math.hypot(rx, ry) || 1;
+      turn += (rx * vy - ry * vx) / rl; len += l;
+    }
+    const keep = 2 * Math.sign(turn) * sense;
+    // not clearly round the ring (a link between A and B, a bend off it): as it was. Keep right that agrees may be less clear.
+    if (len < 1 || Math.abs(turn) < (e.keep ? 0.4 : 0.7) * len || (e.keep && Math.sign(e.keep) !== Math.sign(keep))) continue;
+    if (!e.keep) set++;
+    e.keep = keep;
+  }
+  // where the ring is not clear (far from the centre, a bend): the same way as the A or B it runs straight on from
+  const at = new Map(); edges.forEach(e => { for (const v of [e.a, e.b]) { if (!at.has(v)) at.set(v, []); at.get(v).push(e); } });
+  const leaving = (e, v) => v === e.a ? e.ta : [-e.tb[0], -e.tb[1]];   // direction leaving node v along e
+  const leaves = (e, v) => (v === e.a) === (e.keep > 0);            // one-way e is driven away from v
+  let spread = 0;
+  for (let round = 0, more = true; more && round < 50; round++) {
+    more = false;
+    for (const e of edges) {
+      if (!RING[e.name] || e.keep || e.kind !== 'taxiway') continue;
+      for (const v of [e.a, e.b]) {
+        const o = leaving(e, v), f = at.get(v).find(f => f !== e && f.name === e.name && Math.abs(f.keep) === 2 && leaving(f, v)[0] * o[0] + leaving(f, v)[1] * o[1] < -0.9);
+        if (!f) continue;
+        const away = !leaves(f, v);                                   // f comes in at v, so e goes on away from it
+        e.keep = (v === e.a) === away ? 2 : -2; spread++; more = true; break;
+      }
+    }
+  }
+  console.log('one-way A and B (chart): ring centre', cx.toFixed(0), cy.toFixed(0), 'm, newly one-way', set, '+', spread, 'running on');
+}
 
 // ---- 5. Check and write ----
 // connected parts (two-way, without the direction rule)
@@ -241,7 +285,7 @@ const out = ['# Taxi network of EHAM for the game: nodes and two-way edges over 
   '# Made by Plugins/ATCSim/Tools/Lines/bake.js, put into the game by ATC.BakeTaxiGraph. Node flags: H holding point, R runway, T runway end, G traffic gate, S other stand.',
   '# runway <ref> <end a> <end b> <ax> <ay> <bx> <by> <half width>',
   '# node <id> <x> <y> <flags|-> <runway|-> <stand|->',
-  '# edge <id> <a> <b> <kind> <shape> <taxiway|-> <width m> <keep right: 1 along, -1 against, 0> <runway|-> <direction at a: x y> <direction at b: x y> <points> <x y>...',
+  '# edge <id> <a> <b> <kind> <shape> <taxiway|-> <width m> <keep right: 1 along, -1 against, 0; one-way by the chart: 2 along, -2 against> <runway|-> <direction at a: x y> <direction at b: x y> <points> <x y>...',
   '#   (the directions are those of travel from a to b; driven the other way they turn round)'];
 for (const r of runways) out.push(['runway', r.ref, r.ends[0], r.ends[1], cm(r.a[0]), cm(r.a[1]), cm(r.b[0]), cm(r.b[1]), cm(r.w)].join(' '));
 nodes.forEach((n, i) => out.push(['node', i, cm(n.x), cm(n.y), n.flags || '-', n.runway || '-', n.stand || '-'].join(' ')));

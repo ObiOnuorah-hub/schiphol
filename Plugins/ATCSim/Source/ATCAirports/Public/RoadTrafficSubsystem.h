@@ -101,6 +101,10 @@ private:
 		/** On an errand (SendErrand): no trips of its own; OnArrived when it is there. */
 		bool bErrand = false;
 		TFunction<void()> OnArrived;
+		/** Its home (GroundDepots.h, or a car park), the places still to pass on a round, and whether it is out (it goes home next). */
+		int32 Home = INDEX_NONE;
+		TArray<int32> Stops;
+		bool bOut = false;
 	};
 
 	/** Something on the road, for keeping distance: every ground vehicle (also at the stands). */
@@ -127,6 +131,8 @@ private:
 	void UpdateCar(int32 Index, float DeltaTime, const TMap<FIntPoint, TArray<int32>>& Grid);
 	bool AircraftNear(const FVector& Point, float Radius) const;
 	void Release(FCar& Car);
+	/** The taxiways each road crosses (URoadNetworkData::ExtraSeconds) and the roads round the buildings (bHome). */
+	void CostTaxiways();
 
 	UPROPERTY(Transient)
 	TObjectPtr<URoadNetworkData> Roads;
@@ -145,6 +151,12 @@ private:
 	TArray<int32> PartOf;
 	TArray<TArray<int32>> PartNodes;
 	TArray<TArray<int32>> PartDeadEnds;
+	/** The roads round the terminal and the piers (no main taxiway crossed to get there): the trips start and end here. */
+	TArray<bool> bHome;
+	TArray<int32> HomeNodes;
+	TArray<int32> HomeDeadEnds;
+	/** Per model the homes it can have (GroundDepots.h): a dead end near the depot, or its road node. */
+	TMap<FName, TArray<int32>> DepotHomes;
 	FRandomStream Random;
 	/** Errands that are there, called after the update of all vehicles. */
 	TArray<TFunction<void()>> Arrived;

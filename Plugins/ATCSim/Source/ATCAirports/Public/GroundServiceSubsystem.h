@@ -61,6 +61,11 @@ public:
 
 	int32 GetNumVehicles() const;
 
+	/** The depots, their fuel trucks and catering, and what each one does (ATC.GroundTasks). */
+	FString DescribeDepots() const;
+	/** The aircraft a fuel truck or the catering works at now (State 2), for a picture. */
+	TArray<FName> GetServedCallsigns(EGroundJob Job) const;
+
 private:
 	UFUNCTION()
 	void HandleAircraftEvent(AActor* Actor, FName Callsign, FGameplayTag EventTag, const FString& Detail);
@@ -97,4 +102,55 @@ private:
 
 	TMap<TWeakObjectPtr<AATCAircraft>, TWeakObjectPtr<AGroundVehicle>> Tugs;
 	float CheckTimer = 0.f;
+
+	// The fuel trucks and the catering live at their depots (GroundDepots.h, GroundServiceDepots.cpp): when an aircraft has parked
+	// the nearest free one comes over the roads, works, and goes back (or straight on to the next aircraft that waits for one)
+	struct FDepot
+	{
+		FString Name;
+		EGroundJob Job = EGroundJob::Fuel;
+		/** Where they park: beside the road near the depot, facing along it. */
+		TArray<FTransform> Slots;
+		TArray<bool> Taken;
+	};
+	struct FDepotVehicle
+	{
+		TWeakObjectPtr<AGroundVehicle> Vehicle;
+		EGroundJob Job = EGroundJob::Fuel;
+		int32 Depot = INDEX_NONE;
+		int32 Slot = INDEX_NONE;
+		/** 0 parked at the depot, 1 on its way to a job, 2 at work, 3 on its way back. */
+		uint8 State = 0;
+		TWeakObjectPtr<AStand> Stand;
+		int32 Unit = INDEX_NONE;
+		FName Callsign;
+		/** Counts the jobs: a timer of an old job does not end a new one. */
+		int32 JobId = 0;
+		/** Called when its aircraft landed: it waits on the road near the stand until the aircraft is there (game time it was called). */
+		bool bStaging = false;
+		double CalledAt = 0.0;
+	};
+	TArray<FDepot> Depots;
+	TArray<FDepotVehicle> DepotVehicles;
+	/** Jobs that wait for a vehicle: the stand and the unit of its crew. */
+	TArray<TPair<TWeakObjectPtr<AStand>, int32>> Waiting;
+	static bool IsDepotJob(EGroundJob Job) { return Job == EGroundJob::Fuel || Job == EGroundJob::Catering || Job == EGroundJob::CateringAft; }
+	static EGroundJob DepotJobOf(EGroundJob Job) { return Job == EGroundJob::CateringAft ? EGroundJob::Catering : Job; }
+	void SetupDepots();
+	FDepotVehicle* FindDepotVehicle(const AGroundVehicle* Vehicle);
+	/** The nearest free one to this unit of the crew, or the job waits. */
+	void CallFromDepot(FGroundCrew& Crew, int32 Unit);
+	/** Arrivals that landed and still taxi to their stand: 1.5 km from it they call ahead. */
+	TArray<TWeakObjectPtr<AATCAircraft>> Inbound;
+	/** An arrival is 1.5 km from its stand: a fuel truck and the catering already go to the road near it (a turnaround here is 4 to 12 minutes). */
+	void CallAhead(AATCAircraft* Aircraft);
+	/** Ones that wait near a stand for an aircraft that does not come (after 20 minutes): home. */
+	void CheckStaging();
+	void Dispatch(FDepotVehicle& Entry, FGroundCrew& Crew, int32 Unit, const TArray<FVector>& Depart);
+	void ArrivedAtJob(TWeakObjectPtr<AGroundVehicle> Vehicle, int32 JobId);
+	/** Done (or the aircraft goes): off the aircraft, then to the next job that waits, else home. */
+	void JobDone(TWeakObjectPtr<AGroundVehicle> Vehicle, int32 JobId);
+	void NextJobOrHome(TWeakObjectPtr<AGroundVehicle> Vehicle, const TArray<FVector>& Depart);
+	/** At the start: a vehicle already at work at an aircraft that stood there (it goes to its depot when done). */
+	AGroundVehicle* SpawnAtWork(FGroundCrew& Crew, int32 Unit, bool bWide, int32 Seed);
 };

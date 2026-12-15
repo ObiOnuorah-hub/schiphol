@@ -36,6 +36,7 @@
 #include "PlatformBusSubsystem.h"
 #include "ParkedCarData.h"
 #include "TaxiShape.h"
+#include "TaxiRules.h"
 #include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
 #include "TrafficMixData.h"
@@ -2297,5 +2298,93 @@ bool FATCParkedCarTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("every car a body (0..2) and paint (0..8)"), BadKind, 0);
 	TestEqual(TEXT("every car between -10 and +30 m"), BadZ, 0);
 	TestEqual(TEXT("no car on another (centres 1.2 m apart at least)"), OnTop, 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCTaxiRulesTest, "ATCSim.Aircraft.TaxiRules", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * The standard taxi routing of the Schiphol chart in the planner: against the one-way of A or B it takes a way four times
+ * as long rather than the short one (against keep right only on a dual taxiway it takes the short one), the check finds
+ * it, and an arrival takes the way into its apron that the chart gives (H3 by A19E, not by A17).
+ */
+bool FATCTaxiRulesTest::RunTest(const FString& Parameters)
+{
+	// From the east end of a short stub two ways to G: straight on (1 km) or round to the north (about 4 km)
+	UTaxiGraphData* Graph = NewObject<UTaxiGraphData>();
+	auto Node = [Graph](const FVector& Location)
+	{
+		Graph->Nodes.AddDefaulted_GetRef().Location = Location;
+		return Graph->Nodes.Num() - 1;
+	};
+	auto Edge = [Graph](int32 A, int32 B, const TArray<FVector>& Points, const TCHAR* Name)
+	{
+		FTaxiGraphEdge& Added = Graph->Edges.AddDefaulted_GetRef();
+		Added.A = A;
+		Added.B = B;
+		Added.Points = Points;
+		Added.Taxiway = Name;
+		for (int32 Index = 1; Index < Points.Num(); ++Index)
+		{
+			Added.LengthCm += FVector::Dist(Points[Index - 1], Points[Index]);
+		}
+		Added.TangentA = FVector2D(Points[1] - Points[0]).GetSafeNormal();
+		Added.TangentB = FVector2D(Points.Last() - Points[Points.Num() - 2]).GetSafeNormal();
+		Graph->Nodes[A].Edges.Add(Graph->Edges.Num() - 1);
+		Graph->Nodes[B].Edges.Add(Graph->Edges.Num() - 1);
+		return Graph->Edges.Num() - 1;
+	};
+	const int32 P = Node(FVector(-20000, 0, 0)), S = Node(FVector(0, 0, 0)), G = Node(FVector(100000, 0, 0));
+	const int32 Stub = Edge(P, S, { FVector(-20000, 0, 0), FVector(0, 0, 0) }, TEXT("A16"));
+	const int32 Short = Edge(S, G, { FVector(0, 0, 0), FVector(100000, 0, 0) }, TEXT("A"));
+	const int32 Long = Edge(S, G, { FVector(0, 0, 0), FVector(10000, -2000, 0), FVector(10000, -150000, 0), FVector(90000, -150000, 0), FVector(90000, -2000, 0),
+		FVector(100000, 0, 0) }, TEXT("B"));
+	FTaxiPlanRequest Request;
+	Request.Start.Edge = Stub;
+	Request.Start.DistanceCm = 10000.f;
+	Request.GoalNodes = { G };
+	auto Takes = [&]() { const FTaxiPlan Plan = ATCTaxiPlanner::FindRoute(*Graph, Request); return Plan.Edges.Num() == 2 ? Plan.Edges[1] : INDEX_NONE; };
+
+	// The data: 1 / -1 keep right, 2 / -2 one-way
+	Graph->Edges[Short].KeepRight = -2;
+	TestTrue(TEXT("one-way from B to A: driven from A to B is against it"), Graph->Edges[Short].IsOneWay() && Graph->Edges[Short].IsAgainst(false) && !Graph->Edges[Short].IsAgainst(true));
+	Graph->Edges[Short].KeepRight = 2;
+	TestTrue(TEXT("one-way from A to B: driven that way is fine"), !Graph->Edges[Short].IsAgainst(false) && Graph->Edges[Short].IsAgainst(true));
+
+	// Keep right only: the short way, a metre on it counts double
+	Graph->Edges[Short].KeepRight = -1;
+	TestEqual(TEXT("keep right only: straight on"), Takes(), Short);
+	// One-way the other way (A round the terminal): round to the north, and the check has nothing to say
+	Graph->Edges[Short].KeepRight = -2;
+	TestEqual(TEXT("one-way against it: round by B"), Takes(), Long);
+	const FTaxiPlan Round = ATCTaxiPlanner::FindRoute(*Graph, Request);
+	TestTrue(TEXT("by the chart"), ATCTaxiRules::Check(*Graph, Round, TEXT("D7"), 36.f, false).IsEmpty());
+	// Forced against it: the check finds it
+	FTaxiPlan Against = Round;
+	Against.Edges[1] = Short;
+	const TArray<FString> Breaks = ATCTaxiRules::Check(*Graph, Against, TEXT("D7"), 36.f, false);
+	TestTrue(TEXT("against A found"), Breaks.Num() == 1 && Breaks[0].StartsWith(TEXT("against the one-way direction of A (1000 m)")));
+	Graph->Edges[Short].KeepRight = -1;
+	TestTrue(TEXT("our own keep right is no rule of the chart"), ATCTaxiRules::Check(*Graph, Against, TEXT("D7"), 36.f, false).IsEmpty());
+
+	// The ways into the aprons (note 7)
+	TestEqual(TEXT("H3: A19E"), ATCTaxiRules::WayInTo(TEXT("H3"), 36.f).ToString(), FString(TEXT("A19E")));
+	TestEqual(TEXT("G76 up to 36 m: A19W"), ATCTaxiRules::WayInTo(TEXT("G76"), 34.f).ToString(), FString(TEXT("A19W")));
+	TestEqual(TEXT("G6 over 36 m: A19C"), ATCTaxiRules::WayInTo(TEXT("G6"), 60.f).ToString(), FString(TEXT("A19C")));
+	TestEqual(TEXT("C7: A4E"), ATCTaxiRules::WayInTo(TEXT("C7"), 36.f).ToString(), FString(TEXT("A4E")));
+	TestEqual(TEXT("B20: A4W"), ATCTaxiRules::WayInTo(TEXT("B20"), 0.f).ToString(), FString(TEXT("A4W")));
+	TestTrue(TEXT("D3: any"), ATCTaxiRules::WayInTo(TEXT("D3"), 36.f).IsNone());
+	TestTrue(TEXT("A17 is another way in to the G/H apron, A4E and the way itself are not"), ATCTaxiRules::IsOtherWayIn(TEXT("A17"), TEXT("A19E"))
+		&& !ATCTaxiRules::IsOtherWayIn(TEXT("A19E"), TEXT("A19E")) && !ATCTaxiRules::IsOtherWayIn(TEXT("A4E"), TEXT("A19E")));
+
+	// An arrival for H3: the long way by A19E rather than the short one by A17
+	Graph->Edges[Short].KeepRight = 0;
+	Graph->Edges[Short].Taxiway = TEXT("A17");
+	Graph->Edges[Long].Taxiway = TEXT("A19E");
+	TestEqual(TEXT("any way in: the short one"), Takes(), Short);
+	Request.WayIn = ATCTaxiRules::WayInTo(TEXT("H3"), 36.f);
+	TestEqual(TEXT("to H3: by A19E"), Takes(), Long);
+	const FTaxiPlan In = ATCTaxiPlanner::FindRoute(*Graph, Request);
+	TestTrue(TEXT("the check agrees"), ATCTaxiRules::Check(*Graph, In, TEXT("H3"), 36.f, true).IsEmpty());
 	return true;
 }

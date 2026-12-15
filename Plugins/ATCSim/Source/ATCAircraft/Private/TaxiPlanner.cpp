@@ -4,6 +4,7 @@
 #include "AircraftTypeData.h"
 #include "ATCUnits.h"
 #include "TaxiRoute.h"
+#include "TaxiRules.h"
 #include "TaxiShape.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
@@ -118,10 +119,16 @@ namespace ATCTaxiPlanner
 		{
 			Factor *= FMath::Max(1.f, CVarEmptyApronFactor.GetValueOnAnyThread());
 		}
-		// Keep right: on the wrong one of a pair of taxiways a metre counts double
-		if (Request.bKeepRight && Edge.KeepRight != 0 && Edge.KeepRight != (bReverse ? -1 : 1))
+		// Keep right: on the wrong one of a pair of taxiways a metre counts double. Against the one-way of A and B (the
+		// chart's standard routing; 11-12-2026 the A-apron departures drove up to 270 m against A to reach B): 20 times
+		if (Request.bKeepRight && Edge.IsAgainst(bReverse))
 		{
-			Factor *= 2.f;
+			Factor *= Edge.IsOneWay() ? 20.f : 2.f;
+		}
+		// Into the apron of its stand by the way the chart gives (note 7: H3 by A19E, not by A17 or A19C)
+		if (ATCTaxiRules::IsOtherWayIn(Edge.Taxiway, Request.WayIn))
+		{
+			Factor *= 20.f;
 		}
 		// Too narrow for its wings
 		const float MaxSpan = UTaxiGraphData::MaxWingspanM(Edge.WidthM);
@@ -532,6 +539,7 @@ namespace ATCTaxiPlanner
 		{
 			UE_LOG(LogATC, Warning, TEXT("Planned route %s: a bend stays tighter than 21 m"), *Spec.Tag.ToString());
 		}
+		ATCTaxiRules::Note(Graph, Plan, Spec.Tag.ToString(), Spec.Type ? Spec.Type->WingspanM : 0.f, false);
 		return Route;
 	}
 
@@ -1386,6 +1394,7 @@ namespace ATCTaxiPlanner
 		{
 			UE_LOG(LogATC, Warning, TEXT("Planned landing route %s: a bend stays tighter than 21 m"), *Spec.Tag.ToString());
 		}
+		ATCTaxiRules::Note(Graph, Plan, Spec.Tag.ToString(), Spec.Type ? Spec.Type->WingspanM : 0.f, true);
 		return Route;
 	}
 

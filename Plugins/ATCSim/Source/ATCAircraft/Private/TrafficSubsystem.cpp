@@ -13,6 +13,7 @@
 #include "TaxiNetworkSubsystem.h"
 #include "TaxiPlanner.h"
 #include "TaxiRoute.h"
+#include "TaxiRules.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
 
@@ -654,6 +655,11 @@ TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, 
 	FTaxiPlanRequest Request;
 	Request.OwnStand = Stand.GetTagName();
 	Request.WingspanM = Type ? Type->WingspanM : 0.f;
+	{
+		FString Ref;
+		Stand.ToString().Split(TEXT("."), nullptr, &Ref, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+		Request.WayIn = ATCTaxiRules::WayInTo(Ref, Request.WingspanM);
+	}
 	int32 Goal = INDEX_NONE;
 	for (int32 Node = 0; Node < Graph->Nodes.Num(); ++Node)
 	{
