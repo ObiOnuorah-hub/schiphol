@@ -25,6 +25,7 @@ namespace
 	constexpr float RoadGap = 300.f;          // standing still: 3 m between bumpers
 	constexpr float RoadDecel = 150.f;        // the brakes of AGroundVehicle::SetStopAt
 	constexpr float RoadCellCm = 2000.f;
+	const FName LvnlRoad(TEXT("lvnl"));        // a road on grass only the LVNL car takes (ATC.BakeRoads)
 
 	struct FKind
 	{
@@ -36,7 +37,7 @@ namespace
 	// the catering come from their depots to the aircraft that need them (UGroundServiceSubsystem), not here
 	const FKind Kinds[] = {
 		{ TEXT("Bestelbus"), 24.f, 1.f }, { TEXT("Auto"), 16.f, 1.f }, { TEXT("Havendienst"), 10.f, 1.f }, { TEXT("Marechaussee"), 7.f, 1.f },
-		{ TEXT("Onderhoud"), 9.f, 0.95f }, { TEXT("FollowMe"), 5.f, 1.f }, { TEXT("Vrachtwagen"), 10.f, 0.8f } };
+		{ TEXT("Onderhoud"), 9.f, 0.95f }, { TEXT("FollowMe"), 5.f, 1.f }, { TEXT("Vrachtwagen"), 10.f, 0.8f }, { TEXT("LVNL"), 4.f, 1.f } };
 	// On a round past three places, not to one place and back
 	bool DoesRounds(FName Model) { return Model == TEXT("Havendienst") || Model == TEXT("Marechaussee") || Model == TEXT("FollowMe"); }
 	const FLinearColor CarColours[] = { { 0.75f, 0.76f, 0.76f }, { 0.02f, 0.02f, 0.022f }, { 0.2f, 0.21f, 0.22f }, { 0.45f, 0.46f, 0.48f },
@@ -204,7 +205,7 @@ void URoadTrafficSubsystem::Setup()
 			for (const int32 EdgeIndex : Edges)
 			{
 				const int32 Next = Roads->Edges[EdgeIndex].A == Here ? Roads->Edges[EdgeIndex].B : Roads->Edges[EdgeIndex].A;
-				if (PartOf[Next] == INDEX_NONE)
+				if (PartOf[Next] == INDEX_NONE && Roads->Edges[EdgeIndex].Kind != LvnlRoad)   // the LVNL roads do not join parts
 				{
 					PartOf[Next] = Part;
 					Open.Add(Next);
@@ -231,6 +232,11 @@ void URoadTrafficSubsystem::Setup()
 		}
 		if (Best == INDEX_NONE)
 		{
+			// A depot far from the buildings (LVNL at Schiphol-Oost): the nearest road there, else the nearest road round the buildings
+			Best = NearestNode(Where, 40000.f);
+		}
+		if (Best == INDEX_NONE)
+		{
 			BestDist = TNumericLimits<double>::Max();
 			for (const int32 Node : HomeNodes)
 			{
@@ -254,6 +260,25 @@ void URoadTrafficSubsystem::Setup()
 	}
 	UE_LOG(LogATC, Display, TEXT("Road traffic: %s; %d junctions, %d dead ends; %d of %d nodes round the buildings"), *Roads->Summary, Members.Num(), Ends,
 		HomeNodes.Num(), NumNodes);
+	// The LVNL round: the road nearest each radar and the tower at the Polderbaan that its home can reach (over the LVNL roads)
+	const TArray<int32>* LvnlHome = DepotHomes.Find(TEXT("LVNL"));
+	auto Place = [this, LvnlHome](const FServicePlace& Each)
+	{
+		int32 Node = NearestNode(FVector(Each.X * 100.f, Each.Y * 100.f, 0.f), 60000.f);
+		Node = LvnlHome && LvnlHome->Num() > 0 && Node != INDEX_NONE && Roads->FindRoute((*LvnlHome)[0], Node).Num() > 0 ? Node : INDEX_NONE;
+		UE_LOG(LogATC, Display, TEXT("Road traffic: LVNL round %s: %s"), Each.Name, Node == INDEX_NONE ? TEXT("no road near")
+			: *FString::Printf(TEXT("road %.0f m from it"), FVector::Dist2D(Roads->Nodes[Node].Location, FVector(Each.X * 100.f, Each.Y * 100.f, 0.f)) / 100.f));
+		return Node;
+	};
+	LvnlRadarNodes.Reset();
+	for (const FServicePlace& Radar : LvnlRadars)
+	{
+		if (const int32 Node = Place(Radar); Node != INDEX_NONE)
+		{
+			LvnlRadarNodes.Add(Node);
+		}
+	}
+	LvnlTowerNode = Place(LvnlTower);
 }
 
 // 15-12-2026 the user: "the vehicles just drive on the taxiways", "around the Schiphol building there are roads". So a road over a
@@ -353,6 +378,11 @@ void URoadTrafficSubsystem::CostTaxiways()
 		}
 		Roads->ExtraSeconds[RoadIndex] = Seconds;
 	}
+	// The roads only the LVNL car takes (on grass in the map, ATC.BakeRoads): 10 hours, so the others never do
+	for (int32 RoadIndex = 0; RoadIndex < Roads->Edges.Num(); ++RoadIndex)
+	{
+		Roads->ExtraSeconds[RoadIndex] += Roads->Edges[RoadIndex].Kind == LvnlRoad ? 36000.f : 0.f;
+	}
 	// The roads round the buildings: the part without a main taxiway crossed that has the most stands near it
 	TArray<FVector2D> Stands;
 	for (const FTaxiGraphNode& Node : Graph->Nodes)
@@ -413,6 +443,26 @@ void URoadTrafficSubsystem::CostTaxiways()
 			}
 		}
 	}
+}
+
+int32 URoadTrafficSubsystem::NearestNode(const FVector& Where, float MaxCm, int32 Part) const
+{
+	int32 Best = INDEX_NONE;
+	double BestDist = FMath::Square(double(MaxCm));
+	for (int32 Node = 0; Node < Roads->Nodes.Num(); ++Node)
+	{
+		if (Roads->Nodes[Node].Edges.Num() == 0 || (Part != INDEX_NONE && PartOf[Node] != Part))
+		{
+			continue;
+		}
+		const double Dist = FVector::DistSquared2D(Roads->Nodes[Node].Location, Where);
+		if (Dist < BestDist)
+		{
+			BestDist = Dist;
+			Best = Node;
+		}
+	}
+	return Best;
 }
 
 UStaticMesh* URoadTrafficSubsystem::Model(FName Name)
@@ -571,7 +621,8 @@ bool URoadTrafficSubsystem::StartTrip(FCar& Car, const TArray<FVector>& Lead)
 	// airport's own cars and the marechaussee on a round past three places, then back home and stay there a while
 	auto DriveTo = [this, &Car, &Lead, NotFirst](int32 Target)
 	{
-		const TArray<FRoadStep> Route = Target != Car.Node && PartOf[Target] == PartOf[Car.Node] ? Roads->FindRoute(Car.Node, Target, NotFirst) : TArray<FRoadStep>();
+		const bool bReach = PartOf[Target] == PartOf[Car.Node] || Car.Model == TEXT("LVNL");   // LVNL also over its own roads
+		const TArray<FRoadStep> Route = Target != Car.Node && bReach ? Roads->FindRoute(Car.Node, Target, NotFirst) : TArray<FRoadStep>();
 		return Route.Num() > 0 && DriveRoute(Car, Lead, Route);
 	};
 	while (Car.Stops.Num() > 0)
@@ -585,6 +636,29 @@ bool URoadTrafficSubsystem::StartTrip(FCar& Car, const TArray<FVector>& Lead)
 	{
 		Car.bOut = false;
 		return true;
+	}
+	// LVNL: two of the radars and then the tower at the Polderbaan (Stops is taken from the back), then home
+	if (Car.Model == TEXT("LVNL") && (LvnlRadarNodes.Num() > 0 || LvnlTowerNode != INDEX_NONE))
+	{
+		TArray<int32> Radars = LvnlRadarNodes;
+		Car.Stops.Reset();
+		if (LvnlTowerNode != INDEX_NONE)
+		{
+			Car.Stops.Add(LvnlTowerNode);
+		}
+		for (int32 Count = 0; Count < 2 && Radars.Num() > 0; ++Count)
+		{
+			Car.Stops.Add(Radars[Random.RandHelper(Radars.Num())]);
+			Radars.Remove(Car.Stops.Last());
+		}
+		Car.bOut = Car.Home != INDEX_NONE;
+		while (Car.Stops.Num() > 0)
+		{
+			if (DriveTo(Car.Stops.Pop()))
+			{
+				return true;
+			}
+		}
 	}
 	for (int32 Try = 0; Try < 10; ++Try)
 	{
@@ -849,8 +923,16 @@ void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<F
 		if (Car.Pause < 0.f)
 		{
 			// At home a while (60 to 240 s), at a stop of a round a moment, at a dead end it has work there
-			Car.Pause = Car.Node == Car.Home && !Car.bOut ? Random.FRandRange(60.f, 240.f) : Car.Stops.Num() > 0 ? Random.FRandRange(1.f, 4.f)
+			// LVNL works a while at a radar or the tower (2 to 5 minutes)
+			Car.Pause = Car.Node == Car.Home && !Car.bOut ? Random.FRandRange(60.f, 240.f)
+				: Car.Model == TEXT("LVNL") && (LvnlRadarNodes.Contains(Car.Node) || Car.Node == LvnlTowerNode) ? Random.FRandRange(120.f, 300.f)
+				: Car.Stops.Num() > 0 ? Random.FRandRange(1.f, 4.f)
 				: Roads->Nodes.IsValidIndex(Car.Node) && Roads->Nodes[Car.Node].Edges.Num() == 1 ? Random.FRandRange(15.f, 70.f) : Random.FRandRange(2.f, 8.f);
+			if (Car.Model == TEXT("LVNL") && (LvnlRadarNodes.Contains(Car.Node) || Car.Node == LvnlTowerNode))
+			{
+				UE_LOG(LogATC, Display, TEXT("Road traffic: LVNL car at %s (%.0f, %.0f m)"), Car.Node == LvnlTowerNode ? TEXT("the tower at the Polderbaan") : TEXT("a radar"),
+					Roads->Nodes[Car.Node].Location.X / 100.f, Roads->Nodes[Car.Node].Location.Y / 100.f);
+			}
 		}
 		Car.Pause -= DeltaTime;
 		if (Car.Pause <= 0.f)

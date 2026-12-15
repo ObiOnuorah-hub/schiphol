@@ -157,6 +157,11 @@ private:
 	TArray<int32> HomeDeadEnds;
 	/** Per model the homes it can have (GroundDepots.h): a dead end near the depot, or its road node. */
 	TMap<FName, TArray<int32>> DepotHomes;
+	/** The road nodes of the LVNL round (GroundDepots.h LvnlRadars), and of the tower at the Polderbaan; INDEX_NONE when no road is near. */
+	TArray<int32> LvnlRadarNodes;
+	int32 LvnlTowerNode = INDEX_NONE;
+	/** The road node nearest Where within MaxCm (of network part Part, or any), or INDEX_NONE. */
+	int32 NearestNode(const FVector& Where, float MaxCm, int32 Part = INDEX_NONE) const;
 	FRandomStream Random;
 	/** Errands that are there, called after the update of all vehicles. */
 	TArray<TFunction<void()>> Arrived;

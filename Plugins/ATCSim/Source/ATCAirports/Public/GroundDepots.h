@@ -26,4 +26,25 @@ inline const FGroundDepot GroundDepots[] = {
 	{ TEXT("Marechaussee"), -610.f, 389.f, TEXT("Marechaussee"), 0 },
 	{ TEXT("Richting Hangar 11"), 1006.f, 807.f, TEXT("Onderhoud"), 0 },
 	{ TEXT("Swissport vracht"), 597.f, 1251.f, TEXT("Vrachtwagen,Bestelbus"), 0 },
+	{ TEXT("LVNL (Stationsplein-ZW)"), 3171.f, 39.f, TEXT("LVNL"), 0 },
 };
+
+/**
+ * The round of the LVNL car (the technical service of air traffic control, 15-12-2026 the user: "an LVNL car that goes to the
+ * radars and to the tower at the Polderbaan"): two of the radars, then the tower at the Polderbaan, then home. OpenStreetMap, map metres.
+ */
+struct FServicePlace
+{
+	const TCHAR* Name;
+	float X;
+	float Y;
+};
+
+inline const FServicePlace LvnlRadars[] = {
+	{ TEXT("Radartoren (Radarterrein Oost)"), 3671.f, 296.f },
+	{ TEXT("Radar noord"), 43.f, -1560.f },
+	{ TEXT("TAR West (Vijfhuizerweg)"), -2803.f, -2142.f },
+	{ TEXT("LVNL zendmasten noordoost"), 3090.f, -2916.f },
+};
+
+inline const FServicePlace LvnlTower = { TEXT("Toren West (Polderbaan)"), -3031.f, -2690.f };

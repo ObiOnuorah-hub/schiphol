@@ -15,6 +15,7 @@
 #include "TimeOfDaySubsystem.h"
 #include "TrafficSubsystem.h"
 #include "WeatherSubsystem.h"
+#include "Algo/AnyOf.h"
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -169,21 +170,48 @@ TArray<FGroundUnit> UGroundServiceSubsystem::PlanUnits(const UAircraftTypeData* 
 	return Units;
 }
 
-AGroundVehicle* UGroundServiceSubsystem::Spawn(EGroundJob Job, bool bWide, int32 Seed, const FVector& Place, float Yaw)
+// Who handles an airline at Schiphol (2026, until the new concession of 28-03-2027): KLM Ground Services for KLM, Transavia
+// and SkyTeam (KLM blue, a third white with the blue logo), dnata for Emirates, the others spread over Swissport, Menzies,
+// Aviapartner and dnata. The result is the end of the model name (Art/Voertuigen/gse_blender.py LIVERIES); "" = KLM blue.
+FString UGroundServiceSubsystem::LiveryOf(const AATCAircraft* Aircraft, int32 Seed)
+{
+	const FString Airline = Aircraft && Aircraft->Identity ? Aircraft->Identity->Callsign.ToString().Left(3) : FString();
+	static const TCHAR* const KlmGroundServices[] = { TEXT("KLM"), TEXT("KLC"), TEXT("TRA"), TEXT("AFR"), TEXT("DAL"), TEXT("KQA"), TEXT("CES"),
+		TEXT("CAL"), TEXT("KAL"), TEXT("AMX"), TEXT("SVA"), TEXT("MEA"), TEXT("GIA"), TEXT("AEA"), TEXT("ROT"), TEXT("VIR"), TEXT("HVN"), TEXT("ARG") };
+	if (Airline.IsEmpty() || Algo::AnyOf(KlmGroundServices, [&Airline](const TCHAR* Each) { return Airline == Each; }))
+	{
+		return Seed % 3 == 0 ? TEXT("Wit") : TEXT("");
+	}
+	if (Airline == TEXT("UAE"))
+	{
+		return TEXT("dnata");
+	}
+	static const TCHAR* const Others[] = { TEXT("Swissport"), TEXT("Menzies"), TEXT("Aviapartner"), TEXT("dnata") };
+	return Others[GetTypeHash(Airline) % UE_ARRAY_COUNT(Others)];
+}
+
+// The model in the livery of the handler, or the KLM one when that livery is not there (yet)
+UStaticMesh* UGroundServiceSubsystem::Variant(const TCHAR* Name, const FString& Livery)
+{
+	UStaticMesh* Mesh = Livery.IsEmpty() ? nullptr : Model(*(FString(Name) + Livery));
+	return Mesh ? Mesh : Model(Name);
+}
+
+AGroundVehicle* UGroundServiceSubsystem::Spawn(EGroundJob Job, bool bWide, int32 Seed, const FVector& Place, float Yaw, const FString& Livery)
 {
 	UStaticMesh* Driving = nullptr;
 	UStaticMesh* Working = nullptr;
 	switch (Job)
 	{
-	case EGroundJob::Tug:         Driving = Model(bWide ? TEXT("Pushback") : TEXT("PushbackKlein")); break;
-	case EGroundJob::Fuel:        Driving = Model(TEXT("Tankwagen")); break;
+	case EGroundJob::Tug:         Driving = Variant(bWide ? TEXT("Pushback") : TEXT("PushbackKlein"), Livery); break;
+	case EGroundJob::Fuel:        Driving = Model(TEXT("Tankwagen")); Working = Model(TEXT("TankwagenWerk")); break;   // working: platform up, hose to the pit
 	case EGroundJob::Catering:
 	case EGroundJob::CateringAft: Driving = Model(TEXT("Catering")); Working = Model(TEXT("CateringHoog")); break;
-	case EGroundJob::Baggage:     Driving = Model(TEXT("Bagage")); break;
-	case EGroundJob::Belt:        Driving = Model(TEXT("Transportband")); break;
-	case EGroundJob::Loader:      Driving = Model(TEXT("Containerlader")); Working = Model(TEXT("ContainerladerHoog")); break;
+	case EGroundJob::Baggage:     Driving = Variant(TEXT("Bagage"), Livery); break;
+	case EGroundJob::Belt:        Driving = Variant(TEXT("Transportband"), Livery); break;
+	case EGroundJob::Loader:      Driving = Variant(TEXT("Containerlader"), Livery); Working = Variant(TEXT("ContainerladerHoog"), Livery); break;
 	case EGroundJob::Follow:      Driving = Model(TEXT("FollowMe")); break;
-	case EGroundJob::Deice:       Driving = Model(TEXT("Deicing")); break;
+	case EGroundJob::Deice:       Driving = Model(TEXT("Deicing")); Working = Model(TEXT("DeicingWerk")); break;   // working: the boom up over the wing
 	default:                      Driving = Model(Seed % 3 == 0 ? TEXT("Onderhoud") : Seed % 3 == 1 ? TEXT("Havendienst") : TEXT("Marechaussee")); break;
 	}
 	if (!Driving)
@@ -235,17 +263,19 @@ void UGroundServiceSubsystem::Serve(AATCAircraft* Aircraft, bool bAtWork)
 	const int32 Seed = int32(GetTypeHash(Stand->StandTag.ToString()) & 0xFFFF);
 	TArray<FGroundUnit> Plan = PlanUnits(Aircraft->AircraftType, Aircraft->AircraftType->IsFreighter(), Seed, IsWinter());
 	const FTransform Origin(FRotator(0.f, Aircraft->GetActorRotation().Yaw, 0.f), Aircraft->GetActorLocation());
+	const FString Livery = LiveryOf(Aircraft, Seed + int32(GetTypeHash(Aircraft->Identity ? Aircraft->Identity->Callsign : NAME_None) & 0xFF));
 	if (!Crew)
 	{
 		Crew = &Crews.AddDefaulted_GetRef();
 		Crew->Stand = Stand;
+		Crew->Livery = Livery;
 		for (FGroundUnit& Unit : Plan)
 		{
 			if (IsDepotJob(Unit.Job) && Depots.Num() > 0)
 			{
 				continue;   // fuel and catering come from their depots
 			}
-			Unit.Vehicle = Spawn(Unit.Job, bWide, Seed, Origin.TransformPosition(Unit.Wait), Origin.Rotator().Yaw + Unit.WaitYaw);
+			Unit.Vehicle = Spawn(Unit.Job, bWide, Seed, Origin.TransformPosition(Unit.Wait), Origin.Rotator().Yaw + Unit.WaitYaw, Livery);
 		}
 	}
 	else
@@ -257,7 +287,9 @@ void UGroundServiceSubsystem::Serve(AATCAircraft* Aircraft, bool bAtWork)
 			{
 				continue;
 			}
-			FGroundUnit* Same = Crew->Units.FindByPredicate([&Unit](const FGroundUnit& Old) { return Old.Job == Unit.Job && Old.Vehicle.IsValid(); });
+			// another handler: its own vehicles come (fuel and catering are the same for everyone)
+			FGroundUnit* Same = Crew->Livery != Livery && Unit.Job != EGroundJob::Fuel && Unit.Job != EGroundJob::Catering && Unit.Job != EGroundJob::CateringAft ? nullptr
+				: Crew->Units.FindByPredicate([&Unit](const FGroundUnit& Old) { return Old.Job == Unit.Job && Old.Vehicle.IsValid(); });
 			if (Same)
 			{
 				Unit.Vehicle = Same->Vehicle;
@@ -265,9 +297,10 @@ void UGroundServiceSubsystem::Serve(AATCAircraft* Aircraft, bool bAtWork)
 			}
 			else
 			{
-				Unit.Vehicle = Spawn(Unit.Job, bWide, Seed, Origin.TransformPosition(Unit.Wait), Origin.Rotator().Yaw + Unit.WaitYaw);
+				Unit.Vehicle = Spawn(Unit.Job, bWide, Seed, Origin.TransformPosition(Unit.Wait), Origin.Rotator().Yaw + Unit.WaitYaw, Livery);
 			}
 		}
+		Crew->Livery = Livery;
 		for (FGroundUnit& Old : Crew->Units)
 		{
 			if (AGroundVehicle* Left = Old.Vehicle.Get())

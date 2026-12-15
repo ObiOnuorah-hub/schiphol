@@ -50,6 +50,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Cmd KLM1023 Hold` | Opdracht: `Pushback`, `Taxi`, `Hold` of `Continue` (+ optioneel tag) |
 | `ATC.TaxiRules` | Hoeveel geplande taxiroutes de regels van de grondkaart volgen (eenrichting A/B, vaste ingangen), met `atc.CheckTaxiRules 1`; `reset` = opnieuw tellen |
 | `ATC.GroundTasks` | De depots van tankwagens en catering: hoeveel er staan, en wat elke rijdende doet (naar welk toestel). `look fuel` of `look catering` = bovenaanzicht van een toestel waar er een werkt |
+| `ATC.VehicleView Pushback 2 20 40` | Camera naast het 2e zichtbare voertuig met model `SM_Veh_Pushback`, 20 m eraf, 40 graden opzij (voor plaatjes); `off` = terug |
 | `ATC.OnTaxiways start` | Meet hoeveel meter de grondvoertuigen lángs een taxibaan rijden; `ATC.OnTaxiways` = de uitslag per model en plek |
 | `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
@@ -396,6 +397,22 @@ toestellen en vracht containerladers. Ze komen als de motoren uit zijn, gaan weg
 Een follow-me-auto brengt A380's, 747's en soms een andere naar de gate. In sneeuw komen de de-icingwagens. Uit: `atc.GroundVehicles 0`.
 Modellen: `Art/Voertuigen`.
 
+**De voertuigen zelf (15-12-2026).** Alle grondvoertuigen zijn in Blender nagebouwd naar foto's van Schiphol (`Art/Voertuigen/gse_blender.py`,
+gedeelde onderdelen in `blender_parts.py`, één kleurentabel `veh_colors.py` voor Blender en Unreal):
+- **KLM-tankwagen** (hydrant-dispenser op een DAF LF, `Tankwagen`, aan het werk `TankwagenWerk`: platform omhoog, slang naar de put),
+  **catering** van KLM Catering Services (bak op een schaar, `CateringHoog` = omhoog bij de deur), **platformbus** 212.
+- **Duwtruck** (towbarless, groot en klein), **bagagetrekker** met drie karren, **transportband**, **containerlader** (`ContainerladerHoog` = beide
+  platforms omhoog met een LD3 erop).
+- **Follow-me** (Amarok met geel-zwarte blokken), **havendienst** (gele Touareg met AUTHORITY en P3), **marechaussee** (donkerblauw met
+  rood-witte strepen), **onderhoudsbus** (KLM Engineering & Maintenance), **de-icing** (lichtgeel, `DeicingWerk` = arm omhoog boven de vleugel),
+  **LVNL** (gele elektrische SUV), grondstroomkar en pion.
+- **Per afhandelaar** (`LiveryOf`): KLM, Transavia en SkyTeam krijgen KLM-voertuigen (blauw, één op de drie wit met het blauwe logo), Emirates
+  dnata, de andere maatschappijen vast Swissport, Menzies, Aviapartner of dnata. Duwtruck, bagage, transportband en containerlader hebben
+  daarom een versie per afhandelaar (`Pushback`, `PushbackWit`, `PushbackSwissport`, ... ). Tanken en catering zijn voor iedereen hetzelfde.
+- **Lak:** `M_Veh_Paint` (kleur, ruwheid, metaal) met wat vuil onderaan de wagen. Het KLM-logo is hetzelfde als op de vliegtuigen.
+- Opnieuw maken: `D:\blender.exe -b --factory-startup --python Art/Voertuigen/gse_blender.py -- Pushback Bagage` (zonder namen: allemaal),
+  plaatjes in `Saved/ATC/gse_<model>_<kant>.png`; daarna `import_vehicles.py` (met `VEH_ONLY=Pushback,Bagage` alleen die).
+
 **Tankwagens en catering uit hun depot (15-12-2026).** Ze staan niet meer bij elke stand, maar geparkeerd naast de weg bij hun depot
 (`GroundDepots.h`, plekken uit OpenStreetMap): AFS Tankdienst (8 tankwagens), het GSE-terrein noord (6) en KLM Catering (10). Is een
 toestel dat binnenkomt 1,5 km van zijn stand, dan rijdt de dichtstbijzijnde vrije al over de wegen rond het gebouw naar de weg bij die stand
@@ -707,10 +724,13 @@ onderhoud, follow-me en vrachtwagens (`atc.RoadVehicles`, standaard 30). Niet op
 - **Ritten (15-12-2026):** elk voertuig heeft een thuis: havendienst en follow-me bij de brandweer, de marechaussee bij haar post, onderhoud
   richting hangar 11, vrachtwagens en bestelbussen bij Swissport vracht (`GroundDepots.h`); een auto heeft zijn eigen parkeerplaats. Van huis
   naar een doodlopend eind rond het gebouw (een loods, een perron, een hek), daar 15 tot 70 s, dan terug naar huis en daar 1 tot 4 minuten.
-  Havendienst, follow-me en marechaussee rijden een ronde langs drie plekken. Tankwagens en catering rijden hier niet meer mee (zie de
+  Havendienst, follow-me en marechaussee rijden een ronde langs drie plekken. De **LVNL**-auto woont bij LVNL (Stationsplein-ZW) en rijdt
+  langs twee radars (Radarterrein Oost, radar noord, TAR West, de zendmasten noordoost) en dan naar de toren bij de Polderbaan (Toren West),
+  werkt bij elk 2 tot 5 minuten en gaat dan naar huis (`LvnlRadars` in `GroundDepots.h`). Tankwagens en catering rijden hier niet meer mee (zie de
   grondvoertuigen hierboven).
   Staat er een 25 s vast, dan rijdt hij 8 s door de anderen heen.
-- **Voertuigen:** in Blender gemodelleerd (`Art/Voertuigen/vehicles_blender.py`, daarna `import_vehicles.py`). Auto's krijgen per stuk een kleur (materiaal-slot `Lak`).
+- **Voertuigen:** in Blender gemodelleerd (`Art/Voertuigen/vehicles_blender.py`: personenauto, kleine auto, SUV, bestelbus, bakwagen; met
+  wielkasten en deurnaden), daarna `import_vehicles.py`. Auto's krijgen per stuk een kleur (materiaal-slot `Lak`).
 
 **Alleen waar de map een weg laat zien.** OSM en de luchtfoto van de map liggen op sommige plekken 3 tot 10 m uit elkaar, en een deel van de
 OSM-wegen is in de map gras. Daarom worden de wegen op het beeld van de map gelegd: elk punt schuift naar het midden van de grijze
@@ -729,6 +749,8 @@ langs een baan, dan gaat alleen dat stuk eruit (zo blijft de Ceintuurbaan naar h
 4. In de editor met `/Game/EHAM/EHAM` open: `ATC.BakeRoads` → `/Game/Airports/EHAM/Data/DA_Roads_EHAM`. Elk punt op het oppervlak van de map
    (de map heeft geen botsing, dus via de driehoeken van de meshes), onder bruggen door en niet eroverheen. `list` = alleen het bestand
    lezen, `all` = ook de wegen over gras. Wat erin ging staat in `Saved/ATC/roads_baked.txt`.
+   De wegen over gras op de kortste weg van LVNL naar de radars en de toren bij de Polderbaan blijven wel (soort `lvnl`, 15-12-2026: 17 stukken,
+   67,6 km in totaal). Alleen de LVNL-auto rijdt daar; voor de anderen kost zo'n weg 10 uur, en ze tellen niet mee voor de delen van het net.
 
 **Let op:** kleuren uit de texture van de terreinfoto kloppen niet met wat je ziet (de map rendert via een virtuele texture), daarom het gerenderde beeld.
 

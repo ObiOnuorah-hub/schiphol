@@ -7,6 +7,9 @@
 #include "EngineUtils.h"
 #include "TimerManager.h"
 #include "HAL/IConsoleManager.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "GameFramework/PlayerController.h"
 
 // ATC.OnTaxiways: which vehicles drive along a taxiway (not across it), and where. 15-12-2026 the user: "the vehicles just
 // drive on the taxiways, which is not meant to be".
@@ -113,4 +116,74 @@ namespace
 					*FString::Join(Each.Value.Taxiways.Array(), TEXT("/")), *FString::Join(Each.Value.Models.Array(), TEXT(" ")));
 			}
 		}));
+}
+
+// ATC.VehicleView <model> [n] [distance m] [angle deg] | off: a camera beside the n-th ground vehicle that shows SM_Veh_<model> now (TankwagenWerk =
+// a fuel truck at work), from the front-left at that angle (0 = straight ahead), for pictures of the models (step 3 of the ground vehicles)
+namespace
+{
+	void VehicleView(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		if (!Player || Args.Num() == 0)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.VehicleView <model> [n] [distance m] [angle deg] | off"));
+			return;
+		}
+		ACameraActor* Camera = nullptr;
+		for (TActorIterator<ACameraActor> It(World); It && !Camera; ++It)
+		{
+			Camera = It->ActorHasTag(TEXT("ATC.VehicleView")) ? *It : nullptr;
+		}
+		if (Args[0] == TEXT("off"))
+		{
+			if (Camera)
+			{
+				Camera->Destroy();
+			}
+			Player->SetViewTargetWithBlend(Player->GetPawn());
+			return;
+		}
+		const FString Wanted = TEXT("SM_Veh_") + Args[0];
+		const int32 N = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 0;
+		const float Distance = (Args.Num() > 2 ? FCString::Atof(*Args[2]) : 16.f) * 100.f;
+		const float Angle = Args.Num() > 3 ? FCString::Atof(*Args[3]) : 40.f;
+		AGroundVehicle* Found = nullptr;
+		int32 Count = 0;
+		for (TActorIterator<AGroundVehicle> It(World); It; ++It)
+		{
+			const UStaticMesh* Mesh = It->Body ? It->Body->GetStaticMesh() : nullptr;
+			if (Mesh && Mesh->GetName() == Wanted && !It->IsHidden() && Count++ == N)
+			{
+				Found = *It;
+				break;
+			}
+		}
+		if (!Found)
+		{
+			UE_LOG(LogATC, Warning, TEXT("ATC.VehicleView: no %d-th %s (%d found)"), N, *Wanted, Count);
+			return;
+		}
+		if (!Camera)
+		{
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			Camera = World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, Params);
+			Camera->Tags.Add(TEXT("ATC.VehicleView"));
+			Camera->GetCameraComponent()->bConstrainAspectRatio = false;
+			Camera->GetCameraComponent()->SetFieldOfView(40.f);
+		}
+		Camera->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		const float Yaw = Found->GetActorRotation().Yaw + Angle;
+		const FVector Target = Found->GetActorLocation() + FVector(0.f, 0.f, 150.f);
+		const FVector Eye = Target + FRotator(0.f, Yaw, 0.f).Vector() * Distance + FVector(0.f, 0.f, 0.42f * Distance);
+		Camera->SetActorLocationAndRotation(Eye, (Target - Eye).Rotation());
+		Camera->AttachToActor(Found, FAttachmentTransformRules::KeepWorldTransform);
+		Player->SetViewTargetWithBlend(Camera);
+		UE_LOG(LogATC, Display, TEXT("ATC.VehicleView: %s %d of %d at (%.0f, %.0f) m"), *Wanted, N, Count, Found->GetActorLocation().X / 100.f, Found->GetActorLocation().Y / 100.f);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs VehicleViewCommand(TEXT("ATC.VehicleView"),
+		TEXT("ATC.VehicleView <model> [n] [distance m] [angle deg] | off: a camera beside the n-th ground vehicle showing SM_Veh_<model> (TankwagenWerk = at work)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&VehicleView));
 }

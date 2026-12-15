@@ -2,6 +2,8 @@
 // every point on the surface of the open map, without the roads the map shows as grass.
 #include "ATCMapSurfaces.h"
 #include "ATCUnits.h"
+#include "GroundDepots.h"
+#include "Algo/Find.h"
 #include "RoadNetworkData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -481,7 +483,96 @@ namespace ATCRoads
 				++Dropped;
 			}
 		}
+		// The LVNL car (15-12-2026 the user: "an LVNL car that goes to the radars and the tower at the Polderbaan"): the roads there lie
+		// on grass in the map. The grass roads on the shortest way from LVNL to each place stay, as Kind "lvnl" (only that car drives there)
+		int32 LvnlRoads = 0;
+		if (Dropped > 0)
+		{
+			auto NearestTo = [&Nodes, &Edges](float X, float Y)
+			{
+				int32 Best = INDEX_NONE;
+				double BestDist = FMath::Square(60000.0);
+				for (const FRoadEdge& Edge : Edges)
+				{
+					for (const int32 Node : { Edge.A, Edge.B })
+					{
+						const double Dist = Nodes.IsValidIndex(Node) ? FVector::DistSquared2D(Nodes[Node].Location, FVector(X * 100.f, Y * 100.f, 0.f)) : BestDist;
+						if (Dist < BestDist)
+						{
+							BestDist = Dist;
+							Best = Node;
+						}
+					}
+				}
+				return Best;
+			};
+			const FGroundDepot* Lvnl = Algo::FindByPredicate(GroundDepots, [](const FGroundDepot& Depot) { return FString(Depot.Models) == TEXT("LVNL"); });
+			const int32 Home = Lvnl ? NearestTo(Lvnl->X, Lvnl->Y) : INDEX_NONE;
+			// Shortest way from home over all roads, a road on grass counted 3 times as long
+			TArray<double> Cost;
+			TArray<int32> Via;
+			Cost.Init(TNumericLimits<double>::Max(), Nodes.Num());
+			Via.Init(INDEX_NONE, Nodes.Num());
+			TArray<TArray<int32>> NodeEdges;
+			NodeEdges.SetNum(Nodes.Num());
+			for (int32 Edge = 0; Edge < Edges.Num(); ++Edge)
+			{
+				if (Nodes.IsValidIndex(Edges[Edge].A) && Nodes.IsValidIndex(Edges[Edge].B))
+				{
+					NodeEdges[Edges[Edge].A].Add(Edge);
+					NodeEdges[Edges[Edge].B].Add(Edge);
+				}
+			}
+			TSet<int32> Open;
+			if (Home != INDEX_NONE)
+			{
+				Cost[Home] = 0.0;
+				Open.Add(Home);
+			}
+			while (Open.Num() > 0)
+			{
+				int32 Here = INDEX_NONE;
+				for (const int32 Node : Open)
+				{
+					Here = Here == INDEX_NONE || Cost[Node] < Cost[Here] ? Node : Here;
+				}
+				Open.Remove(Here);
+				for (const int32 Edge : NodeEdges[Here])
+				{
+					double Length = 0.0;
+					for (int32 Point = 1; Point < Edges[Edge].Points.Num(); ++Point)
+					{
+						Length += FVector::Dist2D(Edges[Edge].Points[Point - 1], Edges[Edge].Points[Point]);
+					}
+					const int32 Next = Edges[Edge].A == Here ? Edges[Edge].B : Edges[Edge].A;
+					const double Through = Cost[Here] + Length * (Drop[Edge] ? 3.0 : 1.0);
+					if (Through < Cost[Next])
+					{
+						Cost[Next] = Through;
+						Via[Next] = Edge;
+						Open.Add(Next);
+					}
+				}
+			}
+			TArray<FServicePlace> Places(LvnlRadars, UE_ARRAY_COUNT(LvnlRadars));
+			Places.Add(LvnlTower);
+			for (const FServicePlace& Place : Places)
+			{
+				for (int32 Node = NearestTo(Place.X, Place.Y); Node != INDEX_NONE && Node != Home && Via[Node] != INDEX_NONE;)
+				{
+					const int32 Edge = Via[Node];
+					if (Drop[Edge])
+					{
+						Drop[Edge] = false;
+						Edges[Edge].Kind = TEXT("lvnl");
+						++LvnlRoads;
+					}
+					Node = Edges[Edge].A == Node ? Edges[Edge].B : Edges[Edge].A;
+				}
+			}
+		}
 		const int32 Parts = Keep(Nodes, Edges, Drop, 3.0);
+		UE_LOG(LogATC, Display, TEXT("ATC.BakeRoads: %d roads on grass kept for the LVNL car"), LvnlRoads);
 		UE_LOG(LogATC, Display, TEXT("ATC.BakeRoads: %d roads on grass left out; %d parts of 3 km or more"), Dropped, Parts);
 		const FString Summary = Describe() + FString::Printf(TEXT(" in %d parts"), Parts);
 		UE_LOG(LogATC, Display, TEXT("ATC.BakeRoads: %s"), *Summary);

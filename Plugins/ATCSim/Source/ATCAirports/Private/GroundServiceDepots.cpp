@@ -33,7 +33,7 @@ namespace
 }
 
 static FAutoConsoleCommandWithWorldAndArgs CmdGroundTasks(TEXT("ATC.GroundTasks"),
-	TEXT("The depots of the fuel trucks and the catering, and what each one does (where it drives to, which aircraft). look [fuel|catering] [n] [height m]: the top view over the n-th aircraft one works at"),
+	TEXT("The depots of the fuel trucks and the catering, and what each one does (where it drives to, which aircraft). look [fuel|catering] [n] [height m | tower [fov]]: the top view over the n-th aircraft one works at, or from the tower"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const UGroundServiceSubsystem* Service = World ? World->GetSubsystem<UGroundServiceSubsystem>() : nullptr;
@@ -47,7 +47,14 @@ static FAutoConsoleCommandWithWorldAndArgs CmdGroundTasks(TEXT("ATC.GroundTasks"
 			const int32 N = Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 0;
 			if (Served.IsValidIndex(N) && GEngine)
 			{
-				GEngine->Exec(World, *FString::Printf(TEXT("ATC.TopView follow %s %s"), *Served[N].ToString(), Args.Num() > 3 ? *Args[3] : TEXT("70")));
+				if (Args.Num() > 3 && Args[3] == TEXT("tower"))
+				{
+					GEngine->Exec(World, *FString::Printf(TEXT("ATC.LookAt %s %s"), *Served[N].ToString(), Args.Num() > 4 ? *Args[4] : TEXT("5")));
+				}
+				else
+				{
+					GEngine->Exec(World, *FString::Printf(TEXT("ATC.TopView follow %s %s"), *Served[N].ToString(), Args.Num() > 3 ? *Args[3] : TEXT("70")));
+				}
 			}
 			else
 			{
@@ -114,7 +121,7 @@ void UGroundServiceSubsystem::SetupDepots()
 				SeenEdges.Add(EdgeIndex, &bSeen);
 				const FRoadEdge& Edge = Roads->Edges[EdgeIndex];
 				const int32 To = Edge.A == From ? Edge.B : Edge.A;
-				if (bSeen || Edge.bTunnel)
+				if (bSeen || Edge.bTunnel || Edge.Kind == TEXT("lvnl"))
 				{
 					continue;
 				}

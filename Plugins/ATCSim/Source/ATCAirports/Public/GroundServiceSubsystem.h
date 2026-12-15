@@ -34,6 +34,7 @@ struct FGroundCrew
 	TWeakObjectPtr<AATCAircraft> Aircraft;
 	FTransform Origin;
 	TArray<FGroundUnit> Units;
+	FString Livery;   // the handler of the aircraft it serves (LiveryOf): its tugs, baggage and loaders
 };
 
 /**
@@ -71,7 +72,9 @@ private:
 	void HandleAircraftEvent(AActor* Actor, FName Callsign, FGameplayTag EventTag, const FString& Detail);
 
 	UStaticMesh* Model(const TCHAR* Name);
-	AGroundVehicle* Spawn(EGroundJob Job, bool bWide, int32 Seed, const FVector& Place, float Yaw);
+	AGroundVehicle* Spawn(EGroundJob Job, bool bWide, int32 Seed, const FVector& Place, float Yaw, const FString& Livery = FString());
+	UStaticMesh* Variant(const TCHAR* Name, const FString& Livery);
+	static FString LiveryOf(const AATCAircraft* Aircraft, int32 Seed);
 	/** The stand's crew, made when an aircraft first stands there. bAtWork: the vehicles already stand around it. */
 	void Serve(AATCAircraft* Aircraft, bool bAtWork);
 	void Leave(AATCAircraft* Aircraft);
