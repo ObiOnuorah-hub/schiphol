@@ -19,6 +19,9 @@ struct FATCSoundParams
 	float ToneLevel = 0.f;
 	/** Seconds to get most of the way to new values (a jet spools up in a few seconds). */
 	float GlideSeconds = 2.f;
+	/** Beats of the noise per second and how deep they are, 0..1: the "wop-wop" of helicopter blades (0 = steady). */
+	float PulseHz = 0.f;
+	float PulseDepth = 0.f;
 
 	bool IsSilent() const { return NoiseLevel <= 0.f && ToneLevel <= 0.f; }
 };

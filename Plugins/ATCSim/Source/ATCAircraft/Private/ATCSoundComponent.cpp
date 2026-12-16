@@ -15,6 +15,8 @@ struct FATCSoundShared
 	std::atomic<float> ToneHz{800.f};
 	std::atomic<float> ToneLevel{0.f};
 	std::atomic<float> GlideSeconds{2.f};
+	std::atomic<float> PulseHz{0.f};
+	std::atomic<float> PulseDepth{0.f};
 
 	void Set(const FATCSoundParams& Params)
 	{
@@ -24,6 +26,8 @@ struct FATCSoundShared
 		ToneHz.store(Params.ToneHz);
 		ToneLevel.store(Params.ToneLevel);
 		GlideSeconds.store(Params.GlideSeconds);
+		PulseHz.store(Params.PulseHz);
+		PulseDepth.store(Params.PulseDepth);
 	}
 };
 
@@ -49,6 +53,9 @@ public:
 		Gust += (Shared->Gusts.load() - Gust) * Glide;
 		ToneFrequency += (Shared->ToneHz.load() - ToneFrequency) * Glide;
 		Tone += (Shared->ToneLevel.load() - Tone) * Glide;
+		PulseFrequency += (Shared->PulseHz.load() - PulseFrequency) * Glide;
+		Pulse += (Shared->PulseDepth.load() - Pulse) * Glide;
+		const float PulseStep = 2.f * PI * PulseFrequency / SampleRate;
 
 		// Gusts: a new random strength every few seconds, reached in about 1.5 s
 		GustTimer -= BlockSeconds;
@@ -78,7 +85,12 @@ public:
 			Phase = Phase > 2.f * PI ? Phase - 2.f * PI : Phase;
 			Wobble = Wobble > 2.f * PI ? Wobble - 2.f * PI : Wobble;
 			const float Whine = FMath::Sin(Phase) + 0.35f * FMath::Sin(2.f * Phase);
-			const float Sample = FMath::Clamp(NoiseGain * Low2 * Makeup + 0.5f * Tone * Whine, -1.f, 1.f);
+			// Blade slap: a short swell of the noise each time a blade passes
+			PulsePhase += PulseStep;
+			PulsePhase = PulsePhase > 2.f * PI ? PulsePhase - 2.f * PI : PulsePhase;
+			const float Beat = FMath::Pow(0.5f + 0.5f * FMath::Cos(PulsePhase), 3.f);
+			const float Slap = 1.f - Pulse + Pulse * 2.2f * Beat;
+			const float Sample = FMath::Clamp(NoiseGain * Slap * Low2 * Makeup + 0.5f * Tone * Whine, -1.f, 1.f);
 			for (int32 Channel = 0; Channel < Channels; ++Channel)
 			{
 				OutAudio[Frame * Channels + Channel] = Sample;
@@ -95,6 +107,7 @@ private:
 	float Noise = 0.f, Cutoff = 400.f, Gust = 0.f, ToneFrequency = 800.f, Tone = 0.f;
 	float GustTimer = 0.f, GustTarget = 0.5f, GustValue = 0.5f;
 	float Low1 = 0.f, Low2 = 0.f, Phase = 0.f, Wobble = 0.f;
+	float PulseFrequency = 0.f, Pulse = 0.f, PulsePhase = 0.f;
 };
 
 UATCSoundComponent::UATCSoundComponent(const FObjectInitializer& ObjectInitializer)

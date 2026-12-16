@@ -65,6 +65,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Traffic` | Alle vliegtuigen met toestand, route, plek en wie ze ophoudt; en wat nog wacht om te spawnen |
 | `ATC.Routes` | Hoeveel routes er zijn: vast en gepland, en geplande routes die niemand meer gebruikt (die horen er niet te zijn: een geplande route gaat weg als het vliegtuig op zijn gate staat of weg is) |
 | `ATC.Flyby` | Vier F-16's in diamond laag over baan 27, nu meteen. Nummer 3 breekt af, komt op 65 m langs de toren (net boven ooghoogte, cockpit naar de toren), klimt weg en sluit weer aan; de leider wiegt met zijn vleugels, de anderen daarna. Vanzelf 5 minuten na de start op Schiphol (`atc.FlybyMinutes 5`, `0` = niet vanzelf). `atc.FlybyLook 3` = het beeld volgt nummer 3 vanuit de cabine, `-3` = ingezoomd van net buiten het glas (foto's), `0` = uit |
+| `ATC.Heli list` / `ec135` / `aw139` | De twee politiehelikopters op Schiphol-Oost: `list` = waar ze zijn en wat ze doen, `ec135` / `aw139` = die vertrekt nu (opstarten, klaring, start). Vanzelf: de EC135 patrouilleert om de 4 tot 20 minuten (`atc.HeliPatrolMinutes 4`, `0` = niet vanzelf), de AW139 vliegt soms een speciale inzet (`atc.HeliSpecialMinutes 9`). `atc.HeliLook 1` / `2` = het beeld volgt de EC135 / AW139 vanuit de toren, `-1` / `-2` = ingezoomd van net buiten het glas, `0` = uit; `atc.HeliLookMeters 40` = hoe ver buiten het glas |
 | `ATC.Spawn Route.EHAM.G4.Rwy24 A320 EZY12AB 900` | Vliegtuig op een route (of `Spawn.EHAM.Rwy36L`): type, callsign, start in m, eindstop; `-` = standaard |
 | `ATC.Despawn EZY12AB` | Vliegtuig weg (`all` = iedereen) |
 | `ATC.Radio 0` | Radioverkeer uit (`1` = aan, zonder getal: de laatste uitzendingen) |
@@ -98,6 +99,7 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.SetupEHAM` | In de open EHAM-map: 26 gates met pushback-, vertrek- en aankomstroute over de gele lijnen, scenario's, en daarna `ATC.SetupEHAMTraffic`. Maakt eerst één keer een kopie in `Saved/Backup_before_ATCSetup` |
 | `ATC.SetupTowerPanels [list]` | Radiolog en strip-paneel op de console in de toren die naar baan 27 kijkt (vrije schermen van het torenmodel). Slaat de map op, kopie eerst in `Saved/Backup_before_TowerPanels` |
 | `ATC.PlaceHotel747 [list]` | De 747 in de tuin van het Corendon Village Hotel (Badhoevedorp) in Corendon-kleuren, op de plek van de echte uit de luchtfoto. Het NCA-model daar wordt verborgen. Nog een keer = opnieuw. Slaat de map op, kopie eerst in `Saved/Backup_before_Corendon` |
+| `ATC.ParkAtHangars [list]` | De geparkeerde modellen uit de map die geen gate zijn (13 bij de pieren) verbergen, en vliegtuigen neerzetten zoals op Google satellite: een 787-9 en een 777 bij Hangar 10, drie Embraers bij gebouw 410, de OrangePride-777 bij Hangar 14, drie 737's bij Hangar 11, 10 zakenjets en 8 propvliegtuigen op het GA-platform van Schiphol-Oost. Nog een keer = opnieuw. Slaat de map op, kopie eerst in `Saved/Backup_before_Hangars` |
 | `ATC.SetupEHAMTraffic` | Alleen het verkeer: spawnpunten, traffic mix, traffic director, GMI-camera's op de torenschermen, radiolog, scenario's `EHAM_Dag`, `EHAM_DagZelf`, `EHAM_Verkeer`. Let op: dit bouwt ook de traffic director opnieuw (daarna `ATC.AddParkedGates`) |
 | `ATC.SetupGMI` | Alleen de GMI-camera's van Schiphol opnieuw, op de schermen van het torenmodel in Toren Centrum. Andere schermen: `ATC.SetupGMI SketchUp_Model13/TWR_Rechts_Mat SketchUp_Model15/CCIS_Mat ...` (in camera-volgorde). Kopie van de map in `Saved/Backup_before_GMI` |
 | `ATC.TowerScreens Tower.EHAM.Centrum 12` | Alle schermen van het torenmodel binnen 12 m van het oog, met naam (`actor/materiaal`), maat, richting en afstand |
@@ -111,7 +113,7 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.AddEndExits [list]` | Elke gate een aankomst op 27 over de laatste afrit aan het einde van de baan (`Route.EHAM.<gate>.End.Arr27`): daar rolt een landing naartoe als zijn andere afritten bezet zijn. Daarna `ATC.CheckRoutes`. Kopie in `Saved/Backup_before_EndExits` |
 | `ATC.ReplaceMapModels <map> <mesh> <verf> [list]` | Zet ons model op de plek van de geparkeerde modellen uit die Datasmith-map die geen gate zijn (bijv. de kapotte KLM 100 jaar 787-10: `787-10_KLM /Game/Aircraft/Fleet/Bodies/SM_Body_B789 /Game/Aircraft/Fleet/Liveries/MI_b789_K100`) |
 | `ATC.BakeTaxiGraph [list]` | Leest het knooppuntennet (`Data/TaxiGraph/EHAM.txt`, gemaakt door `node Tools/Lines/bake.js`) in als `/Game/Airports/EHAM/Data/DA_TaxiGraph_EHAM` (`UTaxiGraphData`), met de hoogte van de grond. Plaatje in `Saved/ATC/taxigraph_asset.png`. Stap 1 van `Docs/Plan_Knooppuntennetwerk.md` |
-| `ATC.BakeStopMarks` | Leest de geverfde stopstrepen van de standplaatsen (`Data/TaxiGraph/EHAM_stopmarks.txt`, gemaakt door `node Tools/Lines/stopmarks.js`) in `DA_TaxiGraph_EHAM`: 646 strepen bij 91 standplaatsen (16-12-2026). Kopie van de oude asset in `Saved/Backup_before_StopMarks_2026-12-16` |
+| `ATC.BakeStopMarks` | Leest de geverfde stopstrepen van de standplaatsen (`Data/TaxiGraph/EHAM_stopmarks.txt`, gemaakt door `node Tools/Lines/stopmarks.js`) in `DA_TaxiGraph_EHAM`: 1048 strepen bij 154 standplaatsen (16-12-2026; eerst 646 bij 91: een lange rechte lijn die ver weg begint en bij de stand eindigt werd overgeslagen). Kopie van de oude asset in `Saved/Backup_before_StopMarks_2026-12-16` |
 | `ATC.BakeLeadOffs` | Leest de geverfde afritlijnen (`Data/TaxiGraph/EHAM_leadoffs.txt`, gemaakt door `node Tools/Lines/leadoffs.js`) in `DA_TaxiGraph_EHAM`: een landing rijdt daar over de gele lijn van de baan af in plaats van een eigen bocht (09-12-2026: 21 van de 71 afritten) |
 | `ATC.AimingPoints` | Meet per baankop hoe ver de grote witte blokken (aiming point) achter de drempel liggen, en zet onderaan de regel voor `TouchdownFromEndM` in `TrafficDirector.cpp` |
 | `ATC.PlanRoutes [deel van een tag]` | Plant elke vaste route opnieuw over `DA_TaxiGraph_EHAM` (`ATCTaxiPlanner::FindRoute`) en zegt hoe ver ze uit elkaar liggen, hoeveel meter elk tegen rechts houden in rijdt; met een filter ook de taxibanen van de geplande route. Plaatjes van de ergste in `Saved/ATC/planroute_*.png`. Stap 2 |
@@ -637,7 +639,7 @@ De console staat ongeveer 3 m achter de standaardplek, achter de pilaar. **In VR
 `ATC.Tower` brengt je terug naar de standaardplek.
 
 ## Tests
-Session Frontend > Automation > `ATCSim` (42 tests), of zonder editor:
+Session Frontend > Automation > `ATCSim` (43 tests), of zonder editor:
 `UnrealEditor-Cmd.exe Import_testing_obi.uproject -ExecCmds="Automation RunTests ATCSim" -TestExit="Automation Test Queue Empty" -nullrhi -FORCELOGFLUSH`
 (`-TestExit` stopt het proces hard; zonder `-FORCELOGFLUSH` mist het eind van de log soms, en lijkt het alsof er tests ontbreken.)
 
@@ -662,9 +664,9 @@ Op de weg: `Roads.Network` (de snelste route over een klein net met een eenricht
 een groot toestel, achteruit wegrijden, de dichtstbijzijnde weg) en `Roads.ParkedCars` (de gebakken parkeerplaatsen: meer dan 20.000 auto's,
 op de grond, geen auto op een andere).
 
-Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot:
+Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot, ATR eerst los:
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
-`SchipholOperations` (zogturbulentie, pieren, piloten), `Lights`, `GroundVehicles` en `RunwayCombination` (welke banen bij welke wind, en dat de
+`SchipholOperations` (zogturbulentie, pieren, piloten), `Lights`, `GroundVehicles`, `PoliceHelicopter` (zie Politiehelikopters) en `RunwayCombination` (welke banen bij welke wind, en dat de
 banen blijven tot de rugwind te groot wordt). `StripPanel` (in `ATCSimTests.cpp`): een vinger op STOP stopt het vliegtuig binnen 60 m, een
 klaring laat het niet gaan, GO wel, ALLES STOP stopt beide. `Clearances`: zonder AUTO wacht een vertrekker op LINE UP en TAKE OFF,
 een landing zonder LAND maakt een doorstart; met AUTO krijgt hij LAND op 4 km en landt hij.
@@ -852,9 +854,36 @@ Op de parkeerplaatsen rond Schiphol (de P-terreinen, hotels, kantoren, Schiphol-
 **Let op:** het materiaal van de auto's (`M_KLM_Paint`, ouder van `MI_Veh_*`) moet *Used with Instanced Static Meshes* aan hebben.
 Anders tekent het spel de auto's grijs (standaardmateriaal), zonder foutmelding op het scherm (alleen in de log).
 
+**Kleine vliegtuigen (16-12-2026).** Zakenjets (Pilatus PC-24, Falcon 50, Citation X), propvliegtuigen (Cessna 208B Caravan,
+Pilatus PC-12, King Air 350, Diamond DA42, Cirrus SR22, TBM 930, Piper PA-28, Tecnam P2006T), de ATR 72-500 en de politiehelikopters
+komen uit FlightGear (GPL v2, makers in `Art/GA/LICENSE.txt`). `Art/GA/ga_flightgear.py` zet ze in Blender om (alleen de buitenkant,
+lakken van FlightGear plus kleurvarianten, losse rotors en wielen met hun draaipunt), `Art/GA/import_ga.py` zet ze in
+`/Game/Airports/GA/<type>_<lak>` (69 lakken). `ATC.ParkAtHangars` zet 10 zakenjets en 8 propvliegtuigen op het GA-platform:
+de kleine op de vakken langs het gras, de grotere op het open platform, overal minstens 8 m van een ander toestel en 26 m van een taxilijn.
+
+**ATR 72 in het verkeer (16-12-2026).** De ATR 72-500 (`AT75`) gaat naar de standplaatsen zoals de E190: code C, Medium, 27,2 × 27,1 m,
+Vr 105-115 kt, naderen met 115 kt, 70 stoelen voor de bus. In de mix als SAS (die vliegt ATR's via SAS Connect), wit zonder namen:
+FlightGear heeft alleen lakken van maatschappijen die niet op Schiphol komen (`Art/GA/atr_wit.py` haalt die namen en logo's weg).
+
 **Kosten (10-12-2026, 1440p, vanuit de toren richting P3):** GPU 5,12 → 5,19 ms, game thread 3,73 → 3,77 ms. Bijna niets, dankzij Nanite.
 
 Parkeerdata: © OpenStreetMap-bijdragers, ODbL.
+
+## Politiehelikopters
+Twee echte types van de Dienst Luchtvaart van de politie, op Schiphol-Oost (16-12-2026): de EC135 P2+ (`Police PXD`, patrouille,
+FLIR-camera en zoeklicht) en de AW139 (`Police PXZ`, donkerblauw, DSI-inzet, wielen klappen in). Modellen uit FlightGear (zie
+`Art/GA/LICENSE.txt`), de Nederlandse lak van de EC135 geschilderd in Blender (`Art/GA/politie_ec135.py`), naar foto's.
+- **Op de grond:** elk een eigen plek naast de H van Schiphol-Oost. Opstarten (rotor 45 s op toeren), vragen om te vertrekken,
+  wachten op de klaring en de readback; de toren houdt hem vast bij landend of startend verkeer dat binnen 40 s dichtbij komt of als de
+  andere helikopter de H gebruikt ("hold position, landing traffic KLM1263").
+- **Vliegen:** opstijgen, 6 s hoveren, op 7 m naar de H, draaien, klimmen en weg. De EC135 draait rondjes boven Schiphol op 700 ft
+  (`s nachts met het zoeklicht op de grond), de AW139 vliegt op 1500 ft naar het zuidoosten en is een tijd weg. Terug: wachten bij het
+  instappunt op de landingsklaring, glijpad van 7 graden, hoveren boven de H, naar de plek en zacht neer (onder 1 m/s).
+- **Als een mens:** de piloot ziet zijn eigen plek en snelheid met wat vertraging, stuurt met kleine correcties bij en heeft last van
+  windvlagen; in de bochten helt hij over in plaats van te remmen. De rotor kantelt mee (neus omlaag bij versnellen). Rotors en wielen
+  draaien echt (EC135 rechtsom van boven, AW139 linksom). Geluid: het geklapper van de bladen.
+- Code: `Source/ATCAirports/.../PoliceHelicopter.*` (`UHelicopterSubsystem` zet ze op EHAM neer). Test:
+  `ATCSim.Airports.PoliceHelicopter` (vertrek, vasthouden voor verkeer, landing op de plek binnen 0,5 m en 3 graden).
 
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).
