@@ -4425,6 +4425,258 @@ namespace ATCSetup
 		TEXT("ATC.PlaceHotel747 [list]: the 747 at the Corendon hotel in Badhoevedorp gets the Corendon livery (replaces the parked NCA model); saves the map"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&PlaceHotel747));
 
+	/** An aircraft parked at a hangar: the middle of the aircraft (lat, lon), its nose bearing (0 = north) and its model. */
+	struct FHangarPlane
+	{
+		const TCHAR* Name;
+		double Lat, Lon, BearingDeg;
+		const TCHAR* ICAO;
+		/** The livery's mesh (or the type's own mesh) and paint whose names contain these; empty paint = the model's own. */
+		const TCHAR* Mesh;
+		const TCHAR* Paint;
+	};
+
+	/**
+	 * ATC.ParkAtHangars [list] (user 16-12-2026: "take away all the aircraft that do nothing at the terminals and leave a few
+	 * parked airliners at the hangars, as on Google"). The map's parked models that are no traffic gate never move (13 at
+	 * piers A, B, D, E and G, with our 787-10 replacements): they are hidden. At the KLM E&M hangars at Schiphol-Oost come
+	 * the aircraft that stand there on the Google satellite picture (16-12-2026), in our fleet models: a 787-9 and a 777 at
+	 * Hangar 10, three Embraers at building 410, the OrangePride 777 at Hangar 14 and three 737s at Hangar 11; business jets
+	 * and propeller aircraft on the GA apron. Running it
+	 * again puts the models back first. Saves the map (copy first in Saved/Backup_before_Hangars).
+	 */
+	void ParkAtHangars(const TArray<FString>& Args)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		const FString MapPackage = TEXT("/Game/EHAM/EHAM");
+		if (!World || World->GetOutermost()->GetName() != MapPackage)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.ParkAtHangars: open %s first"), *MapPackage);
+			return;
+		}
+		const bool bListOnly = Args.Contains(TEXT("list"));
+		const FName PlaneTag(TEXT("Hangars.Parked")), HiddenTag(TEXT("Hangars.Hidden"));
+		static const FHangarPlane Planes[] = {
+			{ TEXT("H10_B789"),  52.302193, 4.789980,  21.0, TEXT("B789"), TEXT("SM_Fleet_B789_KLM"), TEXT("") },
+			{ TEXT("H10_B77W"),  52.302489, 4.791663, 313.0, TEXT("B77W"), TEXT("SM_Fleet_B77W_KLM"), TEXT("") },
+			{ TEXT("G410_E190a"), 52.304108, 4.794264, 351.0, TEXT("E190"), TEXT("SM_Fleet_E190_KLM"), TEXT("") },
+			{ TEXT("G410_E190b"), 52.303642, 4.795566, 230.0, TEXT("E190"), TEXT("SM_Fleet_E190_KLM"), TEXT("") },
+			{ TEXT("G410_E190c"), 52.303468, 4.795873, 230.0, TEXT("E190"), TEXT("SM_Fleet_E190_KLM"), TEXT("") },
+			{ TEXT("H14_B77W_OrangePride"), 52.306078, 4.797263, 168.0, TEXT("B77W"), TEXT("SM_KLM_B77W_OrangePride"), TEXT("") },
+			{ TEXT("H11_B738a"), 52.299403, 4.789826, 320.0, TEXT("B738"), TEXT("SM_Body_B738"), TEXT("MI_b738_KLM") },
+			{ TEXT("H11_B738b"), 52.298943, 4.787284, 312.0, TEXT("B738"), TEXT("SM_Body_B738"), TEXT("MI_b738_KLM") },
+			{ TEXT("H11_B738c"), 52.298517, 4.786694, 310.0, TEXT("B738"), TEXT("SM_Body_B738"), TEXT("MI_b738_KLM") },
+		};
+		// Business jets on the GA apron by the GA terminal (same picture): FlightGear models (GPL, Art/GA), one mesh per livery
+		// (each spot another one), origin in the middle on the ground, nose along +X. A spot 6 m from a service road is left out.
+		struct FBizJet
+		{
+			const TCHAR* Name;
+			double Lat, Lon, BearingDeg;
+			const TCHAR* Model;
+		};
+		static const FBizJet Jets[] = {
+			{ TEXT("GA_K2"), 52.311743, 4.805378, 140.0, TEXT("PC24_Blauw") }, { TEXT("GA_K3"), 52.311366, 4.804895, 310.0, TEXT("PC24_Wit") },
+			{ TEXT("GA_K4"), 52.311143, 4.805566, 130.0, TEXT("FA50_N116GB") }, { TEXT("GA_K5"), 52.310879, 4.804171, 300.0, TEXT("PC24_Oranje") },
+			{ TEXT("GA_J1"), 52.310994, 4.807698, 305.0, TEXT("FA50_MVGIN") }, { TEXT("GA_J2"), 52.310249, 4.807227, 268.0, TEXT("C750_Paars") },
+			{ TEXT("GA_J3"), 52.310019, 4.807414, 308.0, TEXT("C750_Blauw") }, { TEXT("GA_J4"), 52.309856, 4.807216, 310.0, TEXT("PC24_Groen") },
+			{ TEXT("GA_J5"), 52.309714, 4.806841, 300.0, TEXT("FA50_SwissAF") }, { TEXT("GA_J9"), 52.311201, 4.807789, 300.0, TEXT("PC24_Geel") },
+			// Propvliegtuigen (user 16-12-2026: "voeg ook prop vliegtuigen en alles dat je zou kunnen vinden"): the five small
+			// ones on the small stands along the grass (W, nose to the grass), the bigger ones on the open apron; all at least
+			// 8 m from a business jet and 26 m from a taxi line
+			{ TEXT("GA_W1"), 52.311897, 4.804270, 311.4, TEXT("TBM9_Basis") }, { TEXT("GA_W2"), 52.311704, 4.803963, 311.4, TEXT("SR22_blue") },
+			{ TEXT("GA_W3"), 52.311495, 4.803685, 311.4, TEXT("DA42_Basis") }, { TEXT("GA_W4"), 52.311312, 4.803382, 311.4, TEXT("P28A_aeroclub") },
+			{ TEXT("GA_W5"), 52.311092, 4.803095, 311.4, TEXT("P06T_Basis") }, { TEXT("GA_E1"), 52.311187, 4.804675, 310.0, TEXT("PC12_civil3") },
+			{ TEXT("GA_P1"), 52.310917, 4.806857, 310.0, TEXT("B350_Basis") }, { TEXT("GA_P2"), 52.310515, 4.806576, 310.0, TEXT("C208_Wit") },
+		};
+
+		// The models that stand still all day: parked models of the map that are no traffic gate (the director brings those
+		// to life or hides them), and our replacements of them (ATC.ReplaceMapModels). Not the 747 at the Corendon hotel.
+		TSet<const AActor*> GateModels;
+		for (TActorIterator<ATrafficDirector> It(World); It; ++It)
+		{
+			for (const FTrafficGate& Gate : It->Gates)
+			{
+				for (const AActor* Model : Gate.ParkedModels)
+				{
+					GateModels.Add(Model);
+				}
+			}
+		}
+		// A second run: the models come back and the old hangar aircraft go
+		TArray<AActor*> OldPlanes;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->Tags.Contains(PlaneTag))
+			{
+				OldPlanes.Add(*It);
+			}
+			if (It->Tags.Contains(HiddenTag) && !bListOnly)
+			{
+				It->Modify();
+				It->Tags.Remove(HiddenTag);
+				TInlineComponentArray<UMeshComponent*> Components(*It);
+				for (UMeshComponent* Component : Components)
+				{
+					Component->Modify();
+					Component->SetVisibility(true);
+					Component->SetHiddenInGame(false);
+				}
+			}
+		}
+		TArray<AActor*> StandStill;
+		for (const FParkedModel& Parked : FindParkedModels(World))
+		{
+			if (!GateModels.Contains(Parked.Actor) && !Parked.Actor->Tags.Contains(TEXT("Corendon747.Hidden")))
+			{
+				StandStill.Add(Parked.Actor);
+			}
+		}
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			const bool bReplacement = It->Tags.ContainsByPredicate([](const FName& Tag) { return Tag.ToString().StartsWith(TEXT("Replaces.")); });
+			if (bReplacement && !It->IsHidden() && !It->Tags.Contains(HiddenTag))
+			{
+				StandStill.AddUnique(*It);
+			}
+		}
+		for (const AActor* Actor : StandStill)
+		{
+			FVector Origin, Extent;
+			Actor->GetActorBounds(false, Origin, Extent);
+			UE_LOG(LogATC, Display, TEXT("ATC.ParkAtHangars: hide %s at %.0f, %.0f m"), *Actor->GetActorNameOrLabel(), Origin.X / 100.0, Origin.Y / 100.0);
+		}
+
+		// The hangar aircraft: the model of the type (or its livery) whose name matches, main gear on the ground under the photo's
+		// middle of the aircraft moved back by (nose offset - half the length)
+		FGeo Geo;
+		Geo.Latitude = 52.3075170;
+		Geo.Longitude = 4.7624393;
+		Geo.NorthYawDeg = -90.f;
+		struct FPlaced
+		{
+			const TCHAR* Name;
+			UStaticMesh* Mesh;
+			UMaterialInterface* Paint;
+			FTransform Transform;
+		};
+		TArray<FPlaced> Placed;
+		// The ground: the highest thing under a point that is no aircraft
+		FCollisionQueryParams Query(TEXT("ParkAtHangars"), true);
+		Query.AddIgnoredActors(StandStill);
+		Query.AddIgnoredActors(OldPlanes);
+		auto PutOnGround = [World, &Query](FVector& Point)
+		{
+			FHitResult Hit;
+			Point.Z = World->LineTraceSingleByChannel(Hit, FVector(Point.X, Point.Y, 10000.0), FVector(Point.X, Point.Y, -10000.0), ECC_Visibility, Query)
+				? Hit.ImpactPoint.Z : 0.0;
+			return Hit.bBlockingHit ? GetNameSafe(Hit.GetActor()) : FString(TEXT("nothing hit"));
+		};
+		for (const FHangarPlane& Plane : Planes)
+		{
+			const FString TypePath = FString::Printf(TEXT("/Game/Aircraft/%s/DA_AircraftType_%s.DA_AircraftType_%s"), Plane.ICAO, Plane.ICAO, Plane.ICAO);
+			const UAircraftTypeData* Type = LoadObject<UAircraftTypeData>(nullptr, *TypePath);
+			UStaticMesh* Mesh = nullptr;
+			UMaterialInterface* Paint = nullptr;
+			FTransform Offset;
+			if (Type)
+			{
+				for (const FAircraftLivery& Livery : Type->Liveries)
+				{
+					if (Livery.Mesh.ToSoftObjectPath().GetAssetName().Contains(Plane.Mesh)
+						&& (FCString::Strlen(Plane.Paint) == 0 ? Livery.Paint.IsNull() : Livery.Paint.ToSoftObjectPath().GetAssetName().Contains(Plane.Paint)))
+					{
+						Mesh = Livery.Mesh.LoadSynchronous();
+						Paint = Livery.Paint.LoadSynchronous();
+						Offset = Livery.MeshOffset;
+						break;
+					}
+				}
+				if (!Mesh && FCString::Strlen(Plane.Paint) == 0 && Type->Mesh.ToSoftObjectPath().GetAssetName().Contains(Plane.Mesh))
+				{
+					Mesh = Type->Mesh.LoadSynchronous();
+					Offset = Type->MeshOffset;
+				}
+			}
+			if (!Type || !Mesh)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.ParkAtHangars: %s: no %s model %s%s in %s, skipped"), Plane.Name, Plane.ICAO, Plane.Mesh, Plane.Paint, *TypePath);
+				continue;
+			}
+			const FRotator Rotation(0.0, Plane.BearingDeg - 90.0, 0.0);
+			const FVector Middle = Geo.ToMap(FVector2D(Plane.Lat, Plane.Lon));
+			FVector MainGear = Middle - Rotation.Vector() * (Type->GetNoseOffsetCm() - Type->GetLengthCm() / 2.0);
+			const FString Ground = PutOnGround(MainGear);
+			Placed.Add({ Plane.Name, Mesh, Paint, Offset * FTransform(Rotation, MainGear) });
+			UE_LOG(LogATC, Display, TEXT("ATC.ParkAtHangars: %s (%s, %s) main gear at %.1f, %.1f m, ground %.2f m (%s), nose to bearing %.0f"), Plane.Name, Plane.ICAO,
+				*Mesh->GetName(), MainGear.X / 100.0, MainGear.Y / 100.0, MainGear.Z / 100.0, *Ground, Plane.BearingDeg);
+		}
+		for (const FBizJet& Jet : Jets)
+		{
+			const FString MeshPath = FString::Printf(TEXT("/Game/Airports/GA/%s/SM_%s.SM_%s"), Jet.Model, Jet.Model, Jet.Model);
+			UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *MeshPath);
+			if (!Mesh)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.ParkAtHangars: %s: no %s (import it with Art/GA/import_ga.py), skipped"), Jet.Name, *MeshPath);
+				continue;
+			}
+			const FRotator Rotation(0.0, Jet.BearingDeg - 90.0, 0.0);
+			FVector Middle = Geo.ToMap(FVector2D(Jet.Lat, Jet.Lon));
+			const FString Ground = PutOnGround(Middle);
+			Placed.Add({ Jet.Name, Mesh, nullptr, FTransform(Rotation, Middle) });
+			UE_LOG(LogATC, Display, TEXT("ATC.ParkAtHangars: %s (%s) at %.1f, %.1f m, ground %.2f m (%s), nose to bearing %.0f"), Jet.Name, Jet.Model,
+				Middle.X / 100.0, Middle.Y / 100.0, Middle.Z / 100.0, *Ground, Jet.BearingDeg);
+		}
+		if (bListOnly)
+		{
+			UE_LOG(LogATC, Display, TEXT("ATC.ParkAtHangars: %d to hide, %d at the hangars (list only)"), StandStill.Num(), Placed.Num());
+			return;
+		}
+
+		const FString MapFile = FPackageName::LongPackageNameToFilename(MapPackage, FPackageName::GetMapPackageExtension());
+		const FString Backup = FPaths::ProjectSavedDir() / TEXT("Backup_before_Hangars") / FPaths::GetCleanFilename(MapFile);
+		if (!FPaths::FileExists(Backup))
+		{
+			IFileManager::Get().Copy(*Backup, *MapFile);
+		}
+		for (AActor* Old : OldPlanes)
+		{
+			World->EditorDestroyActor(Old, true);
+		}
+		for (AActor* Model : StandStill)
+		{
+			Model->Modify();
+			Model->Tags.AddUnique(HiddenTag);
+			TInlineComponentArray<UMeshComponent*> Components(Model);
+			for (UMeshComponent* Component : Components)
+			{
+				Component->Modify();
+				Component->SetVisibility(false);
+				Component->SetHiddenInGame(true);
+			}
+		}
+		for (const FPlaced& Each : Placed)
+		{
+			AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(Each.Transform.GetLocation(), Each.Transform.Rotator());
+			Actor->SetActorLabel(FString(TEXT("Hangar_")) + Each.Name);
+			Actor->Tags.Add(PlaneTag);
+			Actor->SetActorScale3D(Each.Transform.GetScale3D());
+			UStaticMeshComponent* Mesh = Actor->GetStaticMeshComponent();
+			Mesh->SetStaticMesh(Each.Mesh);
+			if (Each.Paint)
+			{
+				Mesh->SetMaterialByName(TEXT("PAINT"), Each.Paint);
+			}
+			Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+		UEditorLoadingAndSavingUtils::SavePackages({ World->GetOutermost() }, false);
+		UE_LOG(LogATC, Display, TEXT("ATC.ParkAtHangars: %d models hidden, %d aircraft at the hangars, map saved"), StandStill.Num(), Placed.Num());
+	}
+
+	FAutoConsoleCommand ParkAtHangarsCommand(TEXT("ATC.ParkAtHangars"),
+		TEXT("ATC.ParkAtHangars [list]: hide the map's parked models that never move (no traffic gate) and park KLM aircraft at the Schiphol-Oost hangars and business jets on the GA apron, as on the satellite picture; saves the map"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&ParkAtHangars));
+
 	/** The OSM stand under a parked model: its lead-in line within 12 m of the model's middle (a stand point within 30 m). */
 	FString FindStandUnder(const FSite& Site, const FVector& Center)
 	{

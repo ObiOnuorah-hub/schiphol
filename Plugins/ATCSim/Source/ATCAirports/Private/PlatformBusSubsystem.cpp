@@ -161,7 +161,7 @@ int32 UPlatformBusSubsystem::SeatsOf(const UAircraftTypeData* Type)
 		return 0;
 	}
 	static const TMap<FName, int32> Seats = {
-		{ TEXT("E175"), 88 }, { TEXT("E190"), 100 }, { TEXT("E195"), 120 }, { TEXT("A319"), 144 }, { TEXT("A320"), 180 }, { TEXT("A20N"), 180 },
+		{ TEXT("AT75"), 70 }, { TEXT("E175"), 88 }, { TEXT("E190"), 100 }, { TEXT("E195"), 120 }, { TEXT("A319"), 144 }, { TEXT("A320"), 180 }, { TEXT("A20N"), 180 },
 		{ TEXT("A321"), 220 }, { TEXT("A21N"), 220 }, { TEXT("B737"), 149 }, { TEXT("B738"), 186 }, { TEXT("B38M"), 186 }, { TEXT("B739"), 189 },
 		{ TEXT("A332"), 268 }, { TEXT("A333"), 292 }, { TEXT("A339"), 290 }, { TEXT("A359"), 315 }, { TEXT("A35K"), 350 }, { TEXT("B772"), 314 },
 		{ TEXT("B77W"), 408 }, { TEXT("B788"), 248 }, { TEXT("B789"), 294 }, { TEXT("B78X"), 344 }, { TEXT("B744"), 408 }, { TEXT("B748"), 410 },

@@ -1,0 +1,34 @@
+De kleine vliegtuigen van Schiphol (zakenjets en propvliegtuigen op het GA-platform, de ATR 72 van het verkeer en de twee
+politiehelikopters) komen uit FlightGear-vliegtuigen (https://www.flightgear.org), vrij onder de GNU General Public License
+versie 2 (zie COPYING hiernaast). Gedownload op 16-12-2026 van https://mirrors.ibiblio.org/flightgear/ftp/Aircraft-2020/
+(de AW139 van https://github.com/PaoloAmoroso/aw139) en met ga_flightgear.py omgezet (alleen de buitenkant, neus naar +X,
+oorsprong midden op de grond). Eigen werk erbij: de Nederlandse politielak van de EC135 (politie_ec135.py), de witte ATR
+zonder namen (atr_wit.py) en de kleurvarianten.
+
+Zakenjets
+- PC24.glb    Pilatus PC-24 (Pilatus-PC-24.zip): 3D en FDM Emmanuel Baranger, interieur Paolo Amoroso.
+- FA50.glb    Dassault Falcon 50 (Falcon-50.zip): 3D en FDM Emmanuel Baranger, systemen OO-ZVY, 3D-aanvullingen
+              Paolo Amoroso; lak N116GB door Gary Brown.
+- C750.glb    Cessna Citation X (CitationX.zip): Syd Adams.
+
+Propvliegtuigen
+- C208.glb    Cessna 208B Grand Caravan (Cessna-208B.zip): ePilot (FDM, systemen, cockpit, model).
+- PC12.glb    Pilatus PC-12 (Pilatus-PC-12.zip): 3D en FDM Emmanuel Baranger.
+- B350.glb    Beechcraft Super King Air 350 (Beechcraft-King-Air.zip): 3D en FDM Emmanuel Baranger.
+- DA42.glb    Diamond DA42 Twin Star (Diamond-Da42.zip): 3D en FDM Emmanuel Baranger, FDM OO-ZVY, systemen Jeep, MrZac.
+- SR22.glb    Cirrus SR22 (Cirrus-SR22.zip): 3D en FDM Emmanuel Baranger.
+- TBM9.glb    Daher TBM 930 (TBM-930.zip): 3D en FDM Emmanuel Baranger, aanvullingen Paolo Amoroso.
+- P28A.glb    Piper PA-28 Cherokee (Piper-PA-28.zip): 3D en FDM Emmanuel Baranger, systemen 5H1N0B1.
+- P06T.glb    Tecnam P2006T (Tecnam-P2006T.zip): 3D en FDM Emmanuel Baranger, aanvullingen Paolo Amoroso.
+
+Regionaal
+- AT75.glb    ATR 72-500 (ATR-72-500.zip): 3D en FDM Ryan Miller. Lakken American Eagle, Air New Zealand Link en FedEx
+              Feeder uit FlightGear; de witte lak en de kleurvarianten zijn daarvan gemaakt.
+
+Helikopters
+- EC135.glb (+ _Rotor, _Tail)   Airbus Helicopters EC135 (ec135.zip): Heiko Schulz (FDM, 3D, animaties, textures),
+              Maik Justus (FDM), Melchior Franz (Nasal), Oliver Thurau, sanni, f-sig, Sebastian Dietrich, Martien van der
+              Plas (Nederlandse lakken).
+- AW139.glb (+ _Rotor, _Tail, _Gear0..2)   Leonardo AW139 (github.com/PaoloAmoroso/aw139): Paolo Amoroso (3D, lakken,
+              interieur, effecten), gebaseerd op het werk van Heiko Schulz, Maik Justus (FDM), Melchior Franz (Nasal) en
+              LesterBoffo (rotor, lakken, animaties).

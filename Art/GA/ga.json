@@ -1,0 +1,1071 @@
+{
+ "PC24": {
+  "name": "Pilatus PC-24",
+  "group": "Zakenjet",
+  "length": 16.8,
+  "span": 16.94,
+  "height": 5.39,
+  "slots": {
+   "S00": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   },
+   "S01": {
+    "tex": "texture.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   }
+  },
+  "liveries": {
+   "Blauw": {},
+   "Wit": {
+    "texture.png": "Wit__texture.png"
+   },
+   "MarineNationale": {
+    "texture.png": "MarineNationale__texture.png"
+   },
+   "Oranje": {
+    "texture.png": "Oranje__texture.png"
+   },
+   "Groen": {
+    "texture.png": "Groen__texture.png"
+   },
+   "Geel": {
+    "texture.png": "Geel__texture.png"
+   }
+  }
+ },
+ "FA50": {
+  "name": "Dassault Falcon 50",
+  "group": "Zakenjet",
+  "length": 19.01,
+  "span": 19.72,
+  "height": 7.27,
+  "slots": {
+   "S00": {
+    "tex": "texture.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   }
+  },
+  "liveries": {
+   "N116GB": {
+    "texture.png": "N116GB__texture.png"
+   },
+   "MVGIN": {
+    "texture.png": "MVGIN__texture.png"
+   },
+   "Basic": {
+    "texture.png": "Basic__texture.png"
+   },
+   "PetroVZ": {
+    "texture.png": "PetroVZ__texture.png"
+   },
+   "SwissAF": {
+    "texture.png": "SwissAF__texture.png"
+   },
+   "PortAF": {
+    "texture.png": "PortAF__texture.png"
+   },
+   "SpanishAF": {
+    "texture.png": "SpanishAF__texture.png"
+   }
+  }
+ },
+ "C750": {
+  "name": "Cessna Citation X",
+  "group": "Zakenjet",
+  "length": 21.94,
+  "span": 19.64,
+  "height": 6.31,
+  "slots": {
+   "S00": {
+    "tex": "livery1.png",
+    "rgb": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": "livery1.png",
+    "rgb": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "glass": false
+   },
+   "S02": {
+    "tex": null,
+    "rgb": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "glass": false
+   },
+   "S03": {
+    "tex": "livery1.png",
+    "rgb": [
+     0.2,
+     0.2,
+     0.2
+    ],
+    "glass": false
+   },
+   "S04": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   },
+   "S05": {
+    "tex": "livery1.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   }
+  },
+  "liveries": {
+   "Paars": {},
+   "Blauw": {
+    "livery1.png": "Blauw__livery1.png"
+   },
+   "Groen": {
+    "livery1.png": "Groen__livery1.png"
+   },
+   "Oranje": {
+    "livery1.png": "Oranje__livery1.png"
+   }
+  }
+ },
+ "AW139": {
+  "name": "Leonardo AW139",
+  "group": "Helikopter",
+  "length": 13.74,
+  "span": 3.96,
+  "height": 3.94,
+  "slots": {
+   "S00": {
+    "tex": "defaultaw139ext.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   },
+   "S02": {
+    "tex": "aw139ext.png",
+    "rgb": [
+     0.8,
+     0.8,
+     0.8
+    ],
+    "glass": false
+   },
+   "S03": {
+    "tex": "aw139ext.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   },
+   "S04": {
+    "tex": "colors.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   },
+   "S05": {
+    "tex": null,
+    "rgb": [
+     0.2,
+     0.2,
+     0.2
+    ],
+    "glass": false
+   },
+   "S06": {
+    "tex": null,
+    "rgb": [
+     0.14,
+     0.14,
+     0.14
+    ],
+    "glass": false
+   },
+   "S07": {
+    "tex": null,
+    "rgb": [
+     0.56,
+     0.56,
+     0.56
+    ],
+    "glass": false
+   }
+  },
+  "liveries": {
+   "Politie": {
+    "defaultaw139ext.png": "Politie__defaultaw139ext.png"
+   }
+  },
+  "parts": {
+   "Rotor": {
+    "kind": "spin",
+    "rpm": 296,
+    "pivot": [
+     2.4413,
+     -0.0094,
+     3.6233
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ]
+   },
+   "Tail": {
+    "kind": "spin",
+    "rpm": 1550,
+    "pivot": [
+     -6.3797,
+     -0.4264,
+     3.8003
+    ],
+    "axis": [
+     0,
+     -0.9703,
+     0.24192
+    ]
+   },
+   "Searchlight": {
+    "kind": "light",
+    "pivot": [
+     3.6324,
+     1.1877,
+     0.4856
+    ],
+    "axis": [
+     0.5,
+     0,
+     -0.87
+    ]
+   },
+   "Gear0": {
+    "kind": "gear",
+    "angle": 98,
+    "pivot": [
+     5.2123,
+     -0.0094,
+     0.9023
+    ],
+    "axis": [
+     0,
+     -1,
+     0
+    ]
+   },
+   "Gear1": {
+    "kind": "gear",
+    "angle": -90,
+    "pivot": [
+     0.6813,
+     1.3506,
+     0.9793
+    ],
+    "axis": [
+     1,
+     0,
+     0
+    ]
+   },
+   "Gear2": {
+    "kind": "gear",
+    "angle": 90,
+    "pivot": [
+     0.6813,
+     -1.3694,
+     0.9793
+    ],
+    "axis": [
+     1,
+     0,
+     0
+    ]
+   }
+  }
+ },
+ "EC135": {
+  "name": "Airbus Helicopters EC135 P2+",
+  "group": "Helikopter",
+  "length": 10.16,
+  "span": 2.74,
+  "height": 3.98,
+  "slots": {
+   "S00": {
+    "tex": "WhiteDefault.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   },
+   "S02": {
+    "tex": null,
+    "rgb": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "glass": false
+   },
+   "S03": {
+    "tex": null,
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   },
+   "S04": {
+    "tex": "addparts.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   },
+   "S05": {
+    "tex": null,
+    "rgb": [
+     0.42,
+     0.42,
+     0.42
+    ],
+    "glass": false
+   },
+   "S06": {
+    "tex": null,
+    "rgb": [
+     0.558,
+     0.237,
+     0.237
+    ],
+    "glass": false
+   },
+   "S07": {
+    "tex": "Rotorblade.png",
+    "rgb": [
+     1,
+     1,
+     1
+    ],
+    "glass": false
+   },
+   "S08": {
+    "tex": null,
+    "rgb": [
+     0.14,
+     0.14,
+     0.14
+    ],
+    "glass": false
+   },
+   "S09": {
+    "tex": null,
+    "rgb": [
+     0.137,
+     0.137,
+     0.137
+    ],
+    "glass": false
+   }
+  },
+  "liveries": {
+   "Politie": {
+    "WhiteDefault.png": "Politie__WhiteDefault.png"
+   }
+  },
+  "parts": {
+   "Rotor": {
+    "kind": "spin",
+    "rpm": -395,
+    "pivot": [
+     1.7511,
+     -0.0006,
+     3.1539
+    ],
+    "axis": [
+     0.08716,
+     0,
+     0.99619
+    ]
+   },
+   "Tail": {
+    "kind": "spin",
+    "rpm": 3500,
+    "pivot": [
+     -4.089,
+     0.0969,
+     2.2303
+    ],
+    "axis": [
+     0,
+     -1,
+     0
+    ]
+   },
+   "Searchlight": {
+    "kind": "light",
+    "pivot": [
+     4.2581,
+     0.9234,
+     0.4159
+    ],
+    "axis": [
+     0.5,
+     0,
+     -0.87
+    ]
+   }
+  }
+ },
+ "C208": {
+  "name": "Cessna 208B Grand Caravan",
+  "group": "Prop",
+  "length": 12.68,
+  "span": 15.69,
+  "height": 4.53,
+  "slots": {
+   "S00": {
+    "tex": "Default.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": "Default.png",
+    "rgb": [
+     0.076,
+     0.076,
+     0.076
+    ],
+    "glass": false
+   },
+   "S02": {
+    "tex": "prop.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S03": {
+    "tex": "Default-Gear.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S04": {
+    "tex": "Default-Gear.png",
+    "rgb": [
+     0.03,
+     0.03,
+     0.03
+    ],
+    "glass": false
+   },
+   "S05": {
+    "tex": "Default-Gear.png",
+    "rgb": [
+     0.393,
+     0.393,
+     0.393
+    ],
+    "glass": false
+   },
+   "S06": {
+    "tex": "Default-Gear.png",
+    "rgb": [
+     0.084,
+     0.084,
+     0.084
+    ],
+    "glass": false
+   },
+   "S07": {
+    "tex": "Default-Gear.png",
+    "rgb": [
+     0.223,
+     0.16,
+     0.074
+    ],
+    "glass": false
+   },
+   "S08": {
+    "tex": "Default-Cargo.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S09": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   }
+  },
+  "liveries": {
+   "Wit": {},
+   "Blauw": {
+    "Default.png": "Blauw__Default.png"
+   },
+   "CNTYR": {
+    "Default-Gear.png": "CNTYR__Default-Gear.png",
+    "Default.png": "CNTYR__Default.png",
+    "Default-Cargo.png": "CNTYR__Default-Cargo.png"
+   },
+   "CloneAir": {
+    "Default-Gear.png": "CloneAir__Default-Gear.png",
+    "Default.png": "CloneAir__Default.png",
+    "Default-Cargo.png": "CloneAir__Default-Cargo.png"
+   },
+   "FedEx": {
+    "Default-Gear.png": "FedEx__Default-Gear.png",
+    "Default.png": "FedEx__Default.png",
+    "Default-Cargo.png": "FedEx__Default-Cargo.png"
+   },
+   "Mokulele": {
+    "Default-Gear.png": "Mokulele__Default-Gear.png",
+    "Default.png": "Mokulele__Default.png",
+    "Default-Cargo.png": "Mokulele__Default-Cargo.png"
+   },
+   "SSP": {
+    "Default-Gear.png": "SSP__Default-Gear.png",
+    "Default.png": "SSP__Default.png",
+    "Default-Cargo.png": "SSP__Default-Cargo.png"
+   },
+   "SoundsAir": {
+    "Default-Gear.png": "SoundsAir__Default-Gear.png",
+    "Default.png": "SoundsAir__Default.png",
+    "Default-Cargo.png": "SoundsAir__Default-Cargo.png"
+   },
+   "TSC": {
+    "Default-Gear.png": "TSC__Default-Gear.png",
+    "Default.png": "TSC__Default.png",
+    "Default-Cargo.png": "TSC__Default-Cargo.png"
+   }
+  },
+  "parts": {}
+ },
+ "PC12": {
+  "name": "Pilatus PC-12",
+  "group": "Prop",
+  "length": 14.39,
+  "span": 16.21,
+  "height": 4.19,
+  "slots": {
+   "S00": {
+    "tex": "texture.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   }
+  },
+  "liveries": {
+   "Basis": {},
+   "LionsAir": {
+    "texture.png": "LionsAir__texture.png"
+   },
+   "civil1": {
+    "texture.png": "civil1__texture.png"
+   },
+   "civil2": {
+    "texture.png": "civil2__texture.png"
+   },
+   "civil3": {
+    "texture.png": "civil3__texture.png"
+   },
+   "civil4": {
+    "texture.png": "civil4__texture.png"
+   },
+   "civil5": {
+    "texture.png": "civil5__texture.png"
+   },
+   "civil6": {
+    "texture.png": "civil6__texture.png"
+   },
+   "orange": {
+    "texture.png": "orange__texture.png"
+   },
+   "rfds": {
+    "texture.png": "rfds__texture.png"
+   }
+  },
+  "parts": {}
+ },
+ "DA42": {
+  "name": "Diamond DA42 Twin Star",
+  "group": "Prop",
+  "length": 8.55,
+  "span": 13.31,
+  "height": 2.46,
+  "slots": {
+   "S00": {
+    "tex": "texture.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   }
+  },
+  "liveries": {
+   "Basis": {},
+   "Groen": {
+    "texture.png": "Groen__texture.png"
+   },
+   "ASSE": {
+    "texture.png": "ASSE__texture.png"
+   },
+   "Grey": {
+    "texture.png": "Grey__texture.png"
+   },
+   "red": {
+    "texture.png": "red__texture.png"
+   }
+  },
+  "parts": {}
+ },
+ "B350": {
+  "name": "Beechcraft Super King Air 350",
+  "group": "Prop",
+  "length": 14.14,
+  "span": 18.12,
+  "height": 4.36,
+  "slots": {
+   "S00": {
+    "tex": "texture.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   }
+  },
+  "liveries": {
+   "Basis": {},
+   "AG": {
+    "texture.png": "AG__texture.png"
+   },
+   "DCH": {
+    "texture.png": "DCH__texture.png"
+   },
+   "IrishCG": {
+    "texture.png": "IrishCG__texture.png"
+   },
+   "LA": {
+    "texture.png": "LA__texture.png"
+   },
+   "Norlandair": {
+    "texture.png": "Norlandair__texture.png"
+   },
+   "RFDS": {
+    "texture.png": "RFDS__texture.png"
+   },
+   "SAS": {
+    "texture.png": "SAS__texture.png"
+   },
+   "SC": {
+    "texture.png": "SC__texture.png"
+   },
+   "WheelsUp": {
+    "texture.png": "WheelsUp__texture.png"
+   },
+   "airinuit": {
+    "texture.png": "airinuit__texture.png"
+   }
+  },
+  "parts": {}
+ },
+ "SR22": {
+  "name": "Cirrus SR22",
+  "group": "Prop",
+  "length": 7.91,
+  "span": 11.58,
+  "height": 2.71,
+  "slots": {
+   "S00": {
+    "tex": "texture.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   }
+  },
+  "liveries": {
+   "Basis": {},
+   "Rood": {
+    "texture.png": "Rood__texture.png"
+   },
+   "Groen": {
+    "texture.png": "Groen__texture.png"
+   },
+   "arraial": {
+    "texture.png": "arraial__texture.png"
+   },
+   "blue": {
+    "texture.png": "blue__texture.png"
+   }
+  },
+  "parts": {}
+ },
+ "TBM9": {
+  "name": "Daher TBM 930",
+  "group": "Prop",
+  "length": 10.68,
+  "span": 13.32,
+  "height": 4.35,
+  "slots": {
+   "S00": {
+    "tex": "texture.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   }
+  },
+  "liveries": {
+   "Basis": {},
+   "Blauw": {
+    "texture.png": "Blauw__texture.png"
+   },
+   "Groen": {
+    "texture.png": "Groen__texture.png"
+   },
+   "FullWhite": {
+    "texture.png": "FullWhite__texture.png"
+   }
+  },
+  "parts": {}
+ },
+ "P28A": {
+  "name": "Piper PA-28 Cherokee",
+  "group": "Prop",
+  "length": 7.15,
+  "span": 10.52,
+  "height": 2.73,
+  "slots": {
+   "S00": {
+    "tex": "texture.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   }
+  },
+  "liveries": {
+   "Basis": {},
+   "Highibonu": {
+    "texture.png": "Highibonu__texture.png"
+   },
+   "aeroclub": {
+    "texture.png": "aeroclub__texture.png"
+   }
+  },
+  "parts": {}
+ },
+ "P06T": {
+  "name": "Tecnam P2006T",
+  "group": "Prop",
+  "length": 8.68,
+  "span": 11.38,
+  "height": 2.88,
+  "slots": {
+   "S00": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   },
+   "S01": {
+    "tex": "texture.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   }
+  },
+  "liveries": {
+   "Basis": {},
+   "3AMTC": {
+    "texture.png": "3AMTC__texture.png"
+   },
+   "BAFC": {
+    "texture.png": "BAFC__texture.png"
+   },
+   "FullWhite": {
+    "texture.png": "FullWhite__texture.png"
+   },
+   "Grupo7": {
+    "texture.png": "Grupo7__texture.png"
+   },
+   "ITELT": {
+    "texture.png": "ITELT__texture.png"
+   },
+   "TecnamDemo": {
+    "texture.png": "TecnamDemo__texture.png"
+   },
+   "bartolini": {
+    "texture.png": "bartolini__texture.png"
+   },
+   "fey": {
+    "texture.png": "fey__texture.png"
+   },
+   "portonov": {
+    "texture.png": "portonov__texture.png"
+   }
+  },
+  "parts": {}
+ },
+ "AT75": {
+  "name": "ATR 72-500",
+  "group": "Regionaal",
+  "length": 27.17,
+  "span": 27.04,
+  "height": 7.68,
+  "slots": {
+   "S00": {
+    "tex": "EXK.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S01": {
+    "tex": null,
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S02": {
+    "tex": null,
+    "rgb": [
+     0.288,
+     0.288,
+     0.288
+    ],
+    "glass": false
+   },
+   "S03": {
+    "tex": "wheel.png",
+    "rgb": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "glass": false
+   },
+   "S04": {
+    "tex": null,
+    "rgb": [
+     0.8,
+     0.8,
+     0.8
+    ],
+    "glass": false
+   },
+   "S05": {
+    "tex": null,
+    "rgb": [
+     0.012,
+     0.016,
+     0.022
+    ],
+    "glass": true
+   },
+   "S06": {
+    "tex": null,
+    "rgb": [
+     0.086,
+     0.086,
+     0.086
+    ],
+    "glass": false
+   },
+   "S07": {
+    "tex": null,
+    "rgb": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "glass": false
+   }
+  },
+  "liveries": {
+   "Wit": {
+    "EXK.png": "Wit__EXK.png"
+   },
+   "Groen": {
+    "EXK.png": "Groen__EXK.png"
+   },
+   "Oranje": {
+    "EXK.png": "Oranje__EXK.png"
+   },
+   "AmericanEagle": {},
+   "NZLink": {
+    "EXK.png": "NZLink__EXK.png"
+   },
+   "FedExFeeder": {
+    "EXK.png": "FedExFeeder__EXK.png"
+   }
+  },
+  "parts": {}
+ }
+}
