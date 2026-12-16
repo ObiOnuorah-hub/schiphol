@@ -100,7 +100,7 @@ TYPES = {
                                                                 'reardoorR', 'reardoorL', 'reardoor_winR', 'reardoor_winL')},
                   spin=[dict(name='Rotor', path='rotors/rotoranimation.xml', axis=(0, 0, 1), rpm=-395),
                         dict(name='Tail', objects=['Tblade'], center=(8.863155, -0.0975705, 0.8773625), axis=(0, 1, 0), rpm=3500)],
-                  liveries=[('Politie', {'WhiteDefault.png': '../../../_lakken/EC135_Politie.png'}, 0)]),
+                  liveries=[('Politie', {'WhiteDefault.png': '../../../_lakken/EC135_Politie.png', 'Rotorblade.png': '../../../_lakken/EC135_Rotor.png'}, 0)]),
     'AW139': dict(name='Leonardo AW139', group='Helikopter', dir='aw139/aw139-main', model='Models/AW139.xml', base='defaultaw139ext.png',
                   skip=['Emergency_Floats', 'Floats'], keep=['flir', 'searchlight', 'winch', 'crochet', 'raft', 'wire_cutter'],
                   # op de grond: wielen uit, de veren half ingedrukt door het gewicht (user: "net wat lager ... net als op de foto")
@@ -116,7 +116,7 @@ TYPES = {
                              center=(-2.771, 0, -1.281), axis=(0, 1, 0), angle=98),
                         dict(name='Gear1', objects=['wheelL', 'lowerstrutl', 'upperstrutl'], center=(1.76, -1.36, -1.124), axis=(-1, 0, 0), angle=-90),
                         dict(name='Gear2', objects=['wheelR', 'lowerstrutr', 'upperstrutr'], center=(1.76, 1.36, -1.124), axis=(-1, 0, 0), angle=90)],
-                  liveries=[('Politie', {'defaultaw139ext.png': 'Liveries/dutchpolaw139ext.png'}, 0)]),
+                  liveries=[('Politie', {'defaultaw139ext.png': '../../../_lakken/AW139_Politie.png'}, 0)]),
 }
 # delen die nooit mee moeten (stukjes van de naam van een deel of een bestand, kleine letters)
 SKIP = ['interior', 'cockpit', 'flightdeck', 'panel', 'instrument', 'pilot', 'light', 'shadow', 'effect', 'wake', 'crank', 'hud', 'marker',

@@ -1,12 +1,16 @@
-# De lak van de politie-EC135 (PH-PXD, user 16-12-2026: "Dutch Police livery"; foto's van planespotters.net/helis.com als
-# voorbeeld): FlightGear heeft geen Nederlandse lak, dus dit script schildert hem op de witte textuur van het model, op basis
-# van waar iets op de heli zit (niet met de hand op de textuur):
-# - blauw (politieblauw) de staartboom, fenestron, vin, het achterlijf en alles boven de deuren (dak en motorkap);
-# - wit de cabine en de neus; grijs de ski's;
-# - de politiestriping (blauw en oranje schuine banen met wit ertussen) op de onderkant van de neus;
-# - POLITIE op de achterdeur en de Nederlandse vlag op de vin.
-# De kleuren gaan maal de oude textuur (naden en panelen blijven) en worden in een nieuwe textuur gebakken:
-# Saved/Download_Zakenjets/_lakken/EC135_Politie.png. Daarna: ga_flightgear.py -- EC135 (die gebruikt hem als lak "Politie").
+# De lak van de politie-EC135 (PH-PXB/PXD; user 16-12-2026: "Dutch Police livery", daarna "Is duits zelfs / Maak het beter").
+# Voorbeeld: de foto van PH-PXB op heliradar.nl ("EC135 tegenover AW139"), daaruit gemeten:
+# - fel politieblauw (foto ~ #1c3ecd): dak, motorkap, staartboom, vin en fenestron; achter de cabine loopt de grens met een
+#   bocht omlaag van de bovenkant van de ramen naar de onderkant van de staartboom;
+# - wit: de hele onderkant, ook het achterlijf onder de motor (dat was eerst blauw en maakte hem Duits), de cabine en de neus;
+# - de Nederlandse politiestriping onder het voorste raam tot de neus: bovenaan een rij schuine blauwe blokjes, daaronder
+#   schuine rode strepen (foto ~ #e13226), wit ertussen, schuin naar voren omhoog (/ met de neus rechts);
+# - POLITIE (donkerblauw, klein) op de schuifdeur onder het raam, de Nederlandse vlag op de vin, donkere ski's;
+# - de rotorbladen donkergrijs (de FlightGear-bladen zijn turquoise): EC135_Rotor.png.
+# FlightGear heeft geen Nederlandse lak, dus dit script schildert hem op de witte textuur van het model, op basis van waar
+# iets op de heli zit (niet met de hand op de textuur). De kleuren gaan maal de oude textuur (naden en panelen blijven) en
+# worden in een nieuwe textuur gebakken: Saved/Download_Zakenjets/_lakken/EC135_Politie.png. Daarna: ga_flightgear.py -- EC135
+# (die gebruikt hem als lak "Politie").
 # Draaien: D:\blender.exe -b -P politie_ec135.py
 import os
 import sys
@@ -18,11 +22,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ga_flightgear as ga   # noqa: E402
 
-BLUE = (0.012, 0.045, 0.32)       # politieblauw (sRGB #1d3fa0 ongeveer)
-ORANGE = (0.95, 0.20, 0.02)       # striping-oranje
+BLUE = (0.0044, 0.0545, 0.578)    # politieblauw (lineair; sRGB #0e42c8: foto #1c3ecd, iets minder rood omdat Unreal het paarsiger maakt)
+RED = (0.78, 0.035, 0.018)        # striping-rood (foto #e13226)
 WHITE = (0.85, 0.85, 0.85)
-SKID = (0.30, 0.31, 0.32)
+TEXT = (0.004, 0.012, 0.12)       # POLITIE: donkerblauw
+SKID = (0.05, 0.05, 0.055)
 OUT = os.path.join(ga.WORK, 'EC135_Politie.png')
+ROTOR = os.path.join(ga.WORK, 'EC135_Rotor.png')
 
 
 def text_image(text, name, color, width=1024, height=256):
@@ -105,7 +111,8 @@ def side_decal(nt, pos, image, xc, zc, w, h, both=True):
 def paint(nt, original):
     """De kleur van de lak op een punt van de heli (x vooruit, y links, z omhoog, m; zie de maten van ga_flightgear)."""
     n = nt.nodes
-    pos = n.new('ShaderNodeNewGeometry').outputs['Position']
+    geo = n.new('ShaderNodeNewGeometry')
+    pos = geo.outputs['Position']
     sep = n.new('ShaderNodeSeparateXYZ')
     nt.links.new(pos, sep.inputs[0])
     X, Y, Z = sep.outputs['X'], sep.outputs['Y'], sep.outputs['Z']
@@ -136,26 +143,44 @@ def paint(nt, original):
             nt.links.new(fac, m.inputs['Factor'])
         return m.outputs[2]
 
-    # blauw: achter de cabine (x < 1.0, met een schuine rand naar beneden) of boven de deuren (z > 2.2)
-    behind = math('LESS_THAN', math('MULTIPLY_ADD', Z, -0.35, X), 0.55)
-    above = math('GREATER_THAN', Z, 2.2)
-    blue = math('MAXIMUM', behind, above)
+    def ramp(v, a, b, lo, hi):
+        """lo bij v <= a, hi bij v >= b, met een zachte S-bocht ertussen."""
+        m = n.new('ShaderNodeMapRange')
+        m.interpolation_type = 'SMOOTHSTEP'
+        m.clamp = True
+        nt.links.new(v, m.inputs['Value'])
+        for key, val in (('From Min', a), ('From Max', b), ('To Min', lo), ('To Max', hi)):
+            m.inputs[key].default_value = val
+        return m.outputs['Result']
+
+    def between(v, lo, hi):
+        return math('MULTIPLY', math('GREATER_THAN', v, lo), math('LESS_THAN', v, hi))
+
+    # blauw boven een grens: op de cabine de bovenkant van de ramen (z 2.18); achter de cabine een bocht omlaag naar de
+    # onderkant van de staartboom (z 1.75 bij x 0); de boom, vin en fenestron (x < -0.6) helemaal. Daaronder wit.
+    blue = math('MAXIMUM', math('GREATER_THAN', Z, ramp(X, 0.0, 1.5, 1.75, 2.18)), math('LESS_THAN', X, -0.6))
     color = mix(blue, WHITE, BLUE)
-    # striping: onder op de neus (x > 3.85, z < 1.3), banen van 0.30 m schuin naar achter omhoog: blauw, wit, oranje, wit
-    band = math('FRACT', math('MULTIPLY', math('ADD', X, math('MULTIPLY', Z, 0.75)), 1.0 / 0.60))
-    orange = math('LESS_THAN', band, 0.42)
-    gap = math('MAXIMUM', math('LESS_THAN', math('ABSOLUTE', math('SUBTRACT', band, 0.46)), 0.04),
-               math('GREATER_THAN', band, 0.96))
-    stripe_color = mix(orange, BLUE, ORANGE)
-    stripe_color = mix(gap, stripe_color, WHITE)
-    on_nose = math('MULTIPLY', math('GREATER_THAN', X, 3.85), math('LESS_THAN', Z, 1.3))
-    on_nose = math('MULTIPLY', on_nose, math('GREATER_THAN', Z, 0.62))
-    color = mix(on_nose, color, stripe_color)
-    # ski's en treden grijs
+    # striping onder het voorste raam tot de neus. s loopt dwars over de schuine strepen (/ met de neus rechts:
+    # x - 0.6 z), t is de diepte onder de onderkant van het raam (z 1.24, naar de neus toe iets lager).
+    # Bovenaan een rij blauwe blokjes (t 0.02-0.27), daaronder rode strepen (t 0.19-0.62) die een halve baan verschoven
+    # staan, zodat ze in het midden tussen de blauwe blokjes vallen; om de 0.30 m, wit ertussen.
+    t = math('SUBTRACT', ramp(X, 4.0, 4.9, 1.24, 1.14), Z)
+    s = math('SUBTRACT', math('MULTIPLY_ADD', Z, -0.6, X), 2.51)
+    phase = math('FRACT', math('MULTIPLY', s, 1.0 / 0.30))
+    # alleen op de zijkanten (niet over de voorkant van de neus en onder de buik door)
+    ny = n.new('ShaderNodeSeparateXYZ')
+    nt.links.new(geo.outputs['Normal'], ny.inputs[0])
+    side = math('GREATER_THAN', math('ABSOLUTE', ny.outputs['Y']), 0.3)
+    band = math('MULTIPLY', math('MULTIPLY', math('GREATER_THAN', s, 0.0), math('LESS_THAN', X, 4.65)), side)
+    blue_block = math('MULTIPLY', between(t, 0.02, 0.27), math('LESS_THAN', phase, 0.5))
+    red_stripe = math('MULTIPLY', between(t, 0.19, 0.62), between(phase, 0.55, 0.97))
+    color = mix(math('MULTIPLY', band, math('MULTIPLY', red_stripe, math('GREATER_THAN', Z, 0.6))), color, RED)
+    color = mix(math('MULTIPLY', band, blue_block), color, BLUE)
+    # ski's en treden donker
     skid = math('LESS_THAN', Z, 0.55)
     color = mix(skid, color, SKID)
-    # teksten en vlag
-    c, a = side_decal(nt, pos, TEXTS['politie'], 2.45, 1.15, 1.25, 0.31)
+    # POLITIE klein op de schuifdeur, net onder het raam (achter de striping)
+    c, a = side_decal(nt, pos, TEXTS['politie'], 2.62, 1.08, 0.78, 0.195)
     color = mix(math('MULTIPLY', a, math('LESS_THAN', Z, 2.15)), color, c)
     # (geen registratie: op de motorkap en de staartboom delen links en rechts hetzelfde stuk textuur, dan staat hij er
     # gespiegeld doorheen; op de deuren niet, daar staat POLITIE)
@@ -165,8 +190,8 @@ def paint(nt, original):
     third = math('MULTIPLY', math('SUBTRACT', Z, 3.05), 1.0 / 0.5 * 3.0)
     flag = mix(math('LESS_THAN', third, 1.0), mix(math('LESS_THAN', third, 2.0), (0.68, 0.02, 0.04), WHITE), (0.02, 0.06, 0.35))
     color = mix(fin, color, flag)
-    # maal de helderheid van de oude textuur: naden, panelen en zwarte vlakken blijven, de gekleurde strepen van de
-    # standaardlak (rood, lichtblauw) niet
+    # maal de helderheid van de oude textuur: naden, panelen en zwarte vlakken blijven, de gekleurde golven van de
+    # standaardlak (rood, turquoise) niet: gekleurd (verzadigd) telt als wit
     hsv = n.new('ShaderNodeSeparateColor')
     hsv.mode = 'HSV'
     nt.links.new(original, hsv.inputs[0])
@@ -175,20 +200,13 @@ def paint(nt, original):
     mul.blend_type = 'MULTIPLY'
     mul.inputs['Factor'].default_value = 1.0
     nt.links.new(color, mul.inputs[6])
-    bright = n.new('ShaderNodeMath')
-    bright.operation = 'MINIMUM'
-    bright.inputs[1].default_value = 1.0
-    boost = n.new('ShaderNodeMath')
-    boost.operation = 'MULTIPLY'
-    boost.inputs[1].default_value = 1.18
-    nt.links.new(hsv.outputs[2], boost.inputs[0])
-    nt.links.new(boost.outputs[0], bright.inputs[0])
-    nt.links.new(bright.outputs[0], mul.inputs[7])
+    bright = math('MINIMUM', math('MULTIPLY_ADD', hsv.outputs[2], 1.18, math('MULTIPLY', hsv.outputs[1], 1.2)), 1.0)
+    nt.links.new(bright, mul.inputs[7])
     return mul.outputs[2]
 
 
 ga.clear()
-TEXTS = {'politie': text_image('POLITIE', 'politie', BLUE)}
+TEXTS = {'politie': text_image('POLITIE', 'politie', TEXT)}
 pieces, pivots, size, slots = ga.build('EC135')
 target = bpy.data.images.new('EC135_Politie', 2048, 1024, alpha=True)
 target.filepath_raw = OUT
@@ -228,3 +246,22 @@ target.pixels.foreach_set(px)
 bpy.ops.object.bake(type='EMIT', margin=6, use_clear=False)
 target.save()
 print('GA politielak', OUT, [p.name for p in baked])
+
+# de rotorbladen: het turquoise van de FlightGear-bladen wordt donkergrijs (alleen de bladen, bovenste deel van de textuur;
+# de gele tippen en de kleurvakjes van de naaf blijven)
+blade = bpy.data.images.load(os.path.join(ga.DL, ga.TYPES['EC135']['dir'], 'Models', 'rotors', 'Rotorblade.png'))
+bw, bh = blade.size
+bp = np.empty(bw * bh * 4, dtype=np.float32)
+blade.pixels.foreach_get(bp)
+bp = bp.reshape(bh, bw, 4)
+top = bp[int(bh * 0.55):]                                  # de rijen tellen van onder naar boven
+teal = (top[..., 1] - top[..., 0] > 0.08) & (top[..., 2] - top[..., 0] > 0.08)
+grey = top[..., :3].mean(axis=2) * 0.45
+for k, f in enumerate((1.0, 1.0, 1.05)):
+    top[..., k] = np.where(teal, grey * f, top[..., k])
+rotor = bpy.data.images.new('EC135_Rotor', bw, bh, alpha=True)
+rotor.pixels.foreach_set(bp.ravel())
+rotor.filepath_raw = ROTOR
+rotor.file_format = 'PNG'
+rotor.save()
+print('GA rotorbladen', ROTOR, int(teal.sum()), 'pixels grijs')

@@ -871,8 +871,10 @@ Parkeerdata: © OpenStreetMap-bijdragers, ODbL.
 
 ## Politiehelikopters
 Twee echte types van de Dienst Luchtvaart van de politie, op Schiphol-Oost (16-12-2026): de EC135 P2+ (`Police PXD`, patrouille,
-FLIR-camera en zoeklicht) en de AW139 (`Police PXZ`, donkerblauw, DSI-inzet, wielen klappen in). Modellen uit FlightGear (zie
-`Art/GA/LICENSE.txt`), de Nederlandse lak van de EC135 geschilderd in Blender (`Art/GA/politie_ec135.py`), naar foto's.
+FLIR-camera en zoeklicht) en de AW139 (`Police PXZ`, helemaal blauw, DSI-inzet, wielen klappen in). Modellen uit FlightGear (zie
+`Art/GA/LICENSE.txt`), de lak naar foto's: de EC135 geschilderd in Blender (`Art/GA/politie_ec135.py`: fel politieblauw boven,
+wit onder, de blauw-rode politiestriping op de neus, POLITIE op de deur), bij de AW139 het donkere navy van FlightGear vervangen
+door hetzelfde politieblauw (`Art/GA/politie_aw139.py`).
 - **Op de grond:** elk een eigen plek naast de H van Schiphol-Oost. Opstarten (rotor 45 s op toeren), vragen om te vertrekken,
   wachten op de klaring en de readback; de toren houdt hem vast bij landend of startend verkeer dat binnen 40 s dichtbij komt of als de
   andere helikopter de H gebruikt ("hold position, landing traffic KLM1263").

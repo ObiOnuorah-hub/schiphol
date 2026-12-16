@@ -2,7 +2,8 @@ De kleine vliegtuigen van Schiphol (zakenjets en propvliegtuigen op het GA-platf
 politiehelikopters) komen uit FlightGear-vliegtuigen (https://www.flightgear.org), vrij onder de GNU General Public License
 versie 2 (zie COPYING hiernaast). Gedownload op 16-12-2026 van https://mirrors.ibiblio.org/flightgear/ftp/Aircraft-2020/
 (de AW139 van https://github.com/PaoloAmoroso/aw139) en met ga_flightgear.py omgezet (alleen de buitenkant, neus naar +X,
-oorsprong midden op de grond). Eigen werk erbij: de Nederlandse politielak van de EC135 (politie_ec135.py), de witte ATR
+oorsprong midden op de grond). Eigen werk erbij: de Nederlandse politielak van de EC135 (politie_ec135.py, met grijze
+rotorbladen), het politieblauw van de AW139 (politie_aw139.py, op de FlightGear-lak dutchpolaw139ext.png), de witte ATR
 zonder namen (atr_wit.py) en de kleurvarianten.
 
 Zakenjets
