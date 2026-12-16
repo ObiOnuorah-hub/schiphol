@@ -193,6 +193,22 @@ struct FTaxiGraphRunway
 };
 
 /**
+ * A painted nose-gear stop mark of a stand (Tools/Lines/stopmarks.js, ATC.BakeStopMarks): where a short bar crosses its
+ * lead-in line. A stand has one per aircraft size (user 16-12-2026: "the nose gear must stop exactly at the stop marking").
+ */
+USTRUCT(BlueprintType)
+struct FTaxiStopMark
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FName Stand;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	FVector Location = FVector::ZeroVector;
+};
+
+/**
  * A painted lead-off line from a runway's centre line onto an exit (Tools/Lines/leadoffs.js, ATC.BakeLeadOffs): where the
  * network made up a curve from the centre line to the yellow line (the line stopped at the runway edge in the bake) and the
  * paint goes on all the way to the centre line. Landings follow it instead of the made-up curve (user 09-12-2026).
@@ -246,6 +262,17 @@ public:
 	/** The painted lead-off lines of the exits (FTaxiLeadOff). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
 	TArray<FTaxiLeadOff> LeadOffs;
+
+	/** The painted nose-gear stop marks of the stands (FTaxiStopMark). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Taxi graph")
+	TArray<FTaxiStopMark> StopMarks;
+
+	/**
+	 * The painted stop marks on a stand's lead-in line through End along Direction (from 40 m before to 25 m past End,
+	 * within 1.5 m of it), only the row around End (at most 8 m apart): cm from End along Direction, the outermost first.
+	 * Empty: the stand has none.
+	 */
+	TArray<float> FindStopMarks(const FVector& End, const FVector& Direction) const;
 
 	/** The painted lead-off line of an exit edge driven that way (off the centre line of its runway); null when it has none. */
 	const FTaxiLeadOff* FindLeadOff(int32 Edge, bool bReverse) const;

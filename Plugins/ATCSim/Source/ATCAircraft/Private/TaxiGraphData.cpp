@@ -2,6 +2,47 @@
 #include "Engine/World.h"
 #include "Misc/PackageName.h"
 
+TArray<float> UTaxiGraphData::FindStopMarks(const FVector& End, const FVector& Direction) const
+{
+	TArray<float> Marks;
+	const FVector2D Along = FVector2D(Direction).GetSafeNormal();
+	if (Along.IsNearlyZero())
+	{
+		return Marks;
+	}
+	for (const FTaxiStopMark& Mark : StopMarks)
+	{
+		const FVector2D Offset(Mark.Location - End);
+		const float At = float(Offset | Along);
+		if (At > -4000.f && At < 2500.f && FMath::Abs(float(Offset ^ Along)) < 150.f)
+		{
+			Marks.Add(At);
+		}
+	}
+	if (Marks.Num() == 0)
+	{
+		return Marks;
+	}
+	Marks.Sort();
+	// Only the row of marks at the end of the line: from the one nearest to End outwards and inwards while they lie at most
+	// 8 m apart (a bar of another line further out is not one of them)
+	int32 Anchor = 0;
+	for (int32 Index = 1; Index < Marks.Num(); ++Index)
+	{
+		Anchor = FMath::Abs(Marks[Index]) < FMath::Abs(Marks[Anchor]) ? Index : Anchor;
+	}
+	int32 First = Anchor, Last = Anchor;
+	while (First > 0 && Marks[First] - Marks[First - 1] <= 800.f)
+	{
+		--First;
+	}
+	while (Last < Marks.Num() - 1 && Marks[Last + 1] - Marks[Last] <= 800.f)
+	{
+		++Last;
+	}
+	return TArray<float>(Marks.GetData() + First, Last - First + 1);
+}
+
 const FTaxiLeadOff* UTaxiGraphData::FindLeadOff(int32 Edge, bool bReverse) const
 {
 	if (!Edges.IsValidIndex(Edge) || Edges[Edge].Kind != ETaxiEdgeKind::Exit)

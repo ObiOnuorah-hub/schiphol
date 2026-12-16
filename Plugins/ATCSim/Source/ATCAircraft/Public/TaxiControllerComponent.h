@@ -210,6 +210,12 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "ATC|Taxi")
 	FOnRouteFinished OnRouteFinished;
 
+	/**
+	 * Where a type stops on a stand whose lead-in line ends at End going Direction (its main gear, cm past End): its nose
+	 * gear on its painted stop mark (UTaxiGraphData::FindStopMarks, the tails in one line), else ParkingShift.
+	 */
+	static float ParkingExtraCm(const UWorld* World, const FVector& End, const FVector& Direction, const UAircraftTypeData* Type);
+
 private:
 	bool TryTransition(ETaxiState NewState);
 	static bool CanTransition(ETaxiState From, ETaxiState To);
@@ -223,6 +229,9 @@ private:
 	/** Braking it plans with: a little under what it can do, so it never needs a hard stop. */
 	float GetPlannedDecelCms2() const;
 
+	/** The highest speed that still stops smoothly within RoomCm braking at DecelCms2 (planned a second early). */
+	static float StopCurve(float DecelCms2, float RoomCm, float SpeedCms);
+
 	/**
 	 * Speed that still stops the nose the separation distance short of the aircraft ahead, and before the end of the
 	 * reserved stretch; BIG_NUMBER when the path is clear. OutStopRoomCm: how much room that leaves to stop in.
@@ -233,6 +242,7 @@ private:
 	void UpdateClaim(float LookAheadCm, float SeparationCm);
 
 	float GetNoseOffsetCm() const;
+
 	float GetLengthCm() const;
 
 	UPROPERTY(Transient)

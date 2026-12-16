@@ -343,6 +343,58 @@ namespace ATCTaxiGraph
 		TEXT("ATC.BakeLeadOffs: the painted lead-off lines of Data/TaxiGraph/EHAM_leadoffs.txt (Tools/Lines/leadoffs.js) into DA_TaxiGraph_EHAM"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&BakeLeadOffs));
 
+	/**
+	 * ATC.BakeStopMarks: the painted nose-gear stop marks of Data/TaxiGraph/EHAM_stopmarks.txt (node Tools/Lines/stopmarks.js)
+	 * into DA_TaxiGraph_EHAM (FTaxiStopMark), the rest of the asset as it is. Heights from the nearest node.
+	 */
+	void BakeStopMarks(const TArray<FString>& Args)
+	{
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ATCSim"));
+		const FString File = (Plugin ? Plugin->GetBaseDir() : FString()) / TEXT("Data/TaxiGraph/EHAM_stopmarks.txt");
+		TArray<FString> Lines;
+		UTaxiGraphData* Graph = LoadObject<UTaxiGraphData>(nullptr, TEXT("/Game/Airports/EHAM/Data/DA_TaxiGraph_EHAM.DA_TaxiGraph_EHAM"));
+		if (!FFileHelper::LoadFileToStringArray(Lines, *File) || !Graph)
+		{
+			UE_LOG(LogATC, Error, TEXT("ATC.BakeStopMarks: %s"), !Graph ? TEXT("no DA_TaxiGraph_EHAM (ATC.BakeTaxiGraph)") : *FString::Printf(TEXT("%s not found (node Tools/Lines/stopmarks.js)"), *File));
+			return;
+		}
+		TArray<FTaxiStopMark> Marks;
+		int32 Stands = 0, Bad = 0;
+		for (const FString& Line : Lines)
+		{
+			TArray<FString> Parts;
+			Line.ParseIntoArray(Parts, TEXT(" "));
+			if (Parts.Num() < 3 || Parts[0] != TEXT("stopmarks"))
+			{
+				continue;
+			}
+			const int32 Count = FCString::Atoi(*Parts[2]);
+			if (Count < 1 || Parts.Num() < 3 + 2 * Count)
+			{
+				++Bad;
+				continue;
+			}
+			++Stands;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				FTaxiStopMark& Mark = Marks.AddDefaulted_GetRef();
+				Mark.Stand = FName(*Parts[1]);
+				Mark.Location = FVector(FCString::Atod(*Parts[3 + 2 * Index]), FCString::Atod(*Parts[4 + 2 * Index]), 0.0);
+				const int32 Node = Graph->NearestNode(Mark.Location, 6000.f);
+				Mark.Location.Z = Node != INDEX_NONE ? Graph->Nodes[Node].Location.Z : 0.0;
+			}
+		}
+		Graph->Modify();
+		Graph->StopMarks = MoveTemp(Marks);
+		Graph->MarkPackageDirty();
+		UEditorLoadingAndSavingUtils::SavePackages({ Graph->GetPackage() }, false);
+		UE_LOG(LogATC, Display, TEXT("ATC.BakeStopMarks: %d painted stop marks of %d stands in DA_TaxiGraph_EHAM (%d bad lines)"), Graph->StopMarks.Num(), Stands, Bad);
+	}
+
+	FAutoConsoleCommand BakeStopMarksCommand(TEXT("ATC.BakeStopMarks"),
+		TEXT("ATC.BakeStopMarks: the painted nose-gear stop marks of Data/TaxiGraph/EHAM_stopmarks.txt (Tools/Lines/stopmarks.js) into DA_TaxiGraph_EHAM"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&BakeStopMarks));
+
 	/** Distance (2D) from a point to a line of points. */
 	double DistanceToLine(const FVector& Point, const TArray<FVector>& Line)
 	{

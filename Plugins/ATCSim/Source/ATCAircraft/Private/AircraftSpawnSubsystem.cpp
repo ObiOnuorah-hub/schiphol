@@ -361,6 +361,13 @@ AATCAircraft* UAircraftSpawnSubsystem::TrySpawn(const FAircraftSpawnRequest& InR
 	return Aircraft;
 }
 
+namespace
+{
+	/** A landing waits in the stack until the one ahead of it on its runway has been down this long (behind a heavy or super: the second). */
+	const float LeaderDownSeconds = 26.f;
+	const float LeaderDownHeavySeconds = 45.f;
+}
+
 bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, ATaxiRoute* Route, float StartCm, AActor*& OutBlocker, const ATaxiRoute* Approach)
 {
 	const UATCSimSettings* Settings = GetDefault<UATCSimSettings>();
@@ -395,10 +402,21 @@ bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, 
 		return FMath::Max(Floor, Miles * 25.7f);
 	};
 	RecentLandings.RemoveAll([Now](const FRecentLanding& Recent) { return Now - Recent.Time >= 200.f || !Recent.Aircraft.IsValid(); });
-	for (const FRecentLanding& Recent : RecentLandings)
+	// And not before the one ahead has been down a while (16-12-2026): it is off the runway before this one is 500 m from
+	// touchdown (70 s after it appears), instead of this one going around. Here a landing is 85 s on the runway on average,
+	// a heavy up to 106 s (its exit is further on and slower)
+	for (FRecentLanding& Recent : RecentLandings)
 	{
+		const AATCAircraft* Leader = Cast<AATCAircraft>(Recent.Aircraft.Get());
+		if (Leader && Recent.DownAt < 0.f && (Leader->IsOnRunway() || !Leader->IsLanding()))
+		{
+			Recent.DownAt = Leader->IsOnRunway() ? Now : Now - 30.f;   // not seen before it rolled off its rollout: about 30 s ago
+		}
+		const bool bHeavy = Leader && Leader->AircraftType && Leader->AircraftType->WakeCategory >= EWakeCategory::Heavy;
+		const bool bNotDownLongEnough = Leader && !Leader->IsGoingAround()
+			&& (Recent.DownAt < 0.f ? Leader->IsLanding() : Now - Recent.DownAt < (bHeavy ? LeaderDownHeavySeconds : LeaderDownSeconds));
 		if ((Direction | Recent.Direction) > 0.98f && FMath::Abs(FVector::CrossProduct(Direction, Recent.Start - Start).Z) < 10000.f
-			&& Now - Recent.Time < WakeSeconds(Cast<AATCAircraft>(Recent.Aircraft.Get()), Request.Type))
+			&& (Now - Recent.Time < WakeSeconds(Leader, Request.Type) || bNotDownLongEnough))
 		{
 			OutBlocker = Recent.Aircraft.Get();
 			return true;

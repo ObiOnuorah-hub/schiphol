@@ -12,6 +12,8 @@ class UAircraftTypeData;
 class UTrafficMixData;
 class UStaticMeshComponent;
 struct FStreamableHandle;
+struct FTaxiGraphRunway;
+class UTaxiGraphData;
 
 /** A gate in the traffic program: its stand, how arrivals get there and where departures go. */
 USTRUCT(BlueprintType)
@@ -318,6 +320,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "s"))
 	float LandingRunwaySeconds = 120.f;
 
+	/** No crossing clearance while a landing on that runway is closer than this on final (and nothing on the runway itself). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "m"))
+	float CrossingFinalM = 5000.f;
+
+	/** No takeoff or line-up clearance while a landing on that runway is closer than this on final. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "m"))
+	float DepartureFinalM = 8000.f;
+
+	/** AUTO: a landing whose runway is still taken this close to touchdown goes around. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "m"))
+	float LandingGoAroundM = 500.f;
+
 	UFUNCTION(BlueprintCallable, Category = "ATC|Traffic")
 	void StartTraffic();
 
@@ -326,6 +340,12 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "ATC|Traffic")
 	bool IsRunning() const { return bRunning; }
+
+	/** The runway of the taxi graph with this end (36L); null when it has none. */
+	static const FTaxiGraphRunway* FindGraphRunway(const UTaxiGraphData* Graph, const FString& End);
+
+	/** Its body (nose, middle, tail) over the runway strip (half width + 10 m, 30 m past the ends) and below 30 m. */
+	static bool IsOverRunway(const AATCAircraft* Aircraft, const FTaxiGraphRunway& Runway);
 
 	/** One line per gate and the runway queue, for ATC.TrafficDirector status. */
 	FString Describe() const;
@@ -541,6 +561,28 @@ private:
 
 	/** Runway designator ("36L") -> time from which the next departure or crossing may use it. */
 	TMap<FString, float> RunwayFreeAt;
+
+	/**
+	 * Why its runway (designators, both ways) is not free for Self now (user 16-12-2026, "realistic runway crossing"): an
+	 * aircraft on it (its body over the strip, on the ground or below 30 m), a landing on final for it within FinalM, or one
+	 * that was cleared onto it and has not left it again (RunwayUsers). Empty: free.
+	 */
+	FString RunwayBusy(const TArray<FString>& Runways, const AATCAircraft* Self, float FinalM);
+
+	/** Cleared to cross a runway or to take off from it: its runways, since when, and whether it has been on them. Out once it has left them again. */
+	struct FRunwayUser
+	{
+		TArray<FString> Runways;
+		float Since = 0.f;
+		bool bEntered = false;
+	};
+	TMap<FName, FRunwayUser> RunwayUsers;
+
+	/** Since when it waits at a stop bar for its runway clearance (AUTO): the one that waits longest goes first. */
+	TMap<FName, float> HoldingSince;
+
+	/** The last runway conflict reason logged per aircraft (once per reason, not every retry). */
+	TMap<FName, FString> RunwayWaitLogged;
 
 	/** The last departure cleared on a runway: when, and how heavy. */
 	struct FLastDeparture

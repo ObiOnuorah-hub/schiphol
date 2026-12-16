@@ -52,6 +52,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.GroundTasks` | De depots van tankwagens en catering: hoeveel er staan, en wat elke rijdende doet (naar welk toestel). `look fuel` of `look catering` = bovenaanzicht van een toestel waar er een werkt |
 | `ATC.VehicleView Pushback 2 20 40` | Camera naast het 2e zichtbare voertuig met model `SM_Veh_Pushback`, 20 m eraf, 40 graden opzij (voor plaatjes); `off` = terug |
 | `ATC.RightOfWay start` | Telt hoe vaak een voertuig vóór een taxiënd vliegtuig staat of rijdt (zijn volgende 4 s), per model en plek; `ATC.RightOfWay` = de uitslag |
+| `ATC.GroundCheck start` | Meet hoe de vliegtuigen stoppen en rijden: neuswiel op de stopstreep van de stand, neus bij de stopstreep van een baan, hard remmen of optrekken (boven 1,5 m/s2, tot 25 kt), trillen als hij stilstaat, twee op één baan terwijl er één snel gaat, hoe lang een landing op de baan blijft en hoe lang ze bij een stopstreep wachten. `ATC.GroundCheck` = de uitslag |
 | `ATC.OnTaxiways start` | Meet hoeveel meter de grondvoertuigen lángs een taxibaan rijden; `ATC.OnTaxiways` = de uitslag per model en plek |
 | `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
@@ -110,6 +111,7 @@ Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | `ATC.AddEndExits [list]` | Elke gate een aankomst op 27 over de laatste afrit aan het einde van de baan (`Route.EHAM.<gate>.End.Arr27`): daar rolt een landing naartoe als zijn andere afritten bezet zijn. Daarna `ATC.CheckRoutes`. Kopie in `Saved/Backup_before_EndExits` |
 | `ATC.ReplaceMapModels <map> <mesh> <verf> [list]` | Zet ons model op de plek van de geparkeerde modellen uit die Datasmith-map die geen gate zijn (bijv. de kapotte KLM 100 jaar 787-10: `787-10_KLM /Game/Aircraft/Fleet/Bodies/SM_Body_B789 /Game/Aircraft/Fleet/Liveries/MI_b789_K100`) |
 | `ATC.BakeTaxiGraph [list]` | Leest het knooppuntennet (`Data/TaxiGraph/EHAM.txt`, gemaakt door `node Tools/Lines/bake.js`) in als `/Game/Airports/EHAM/Data/DA_TaxiGraph_EHAM` (`UTaxiGraphData`), met de hoogte van de grond. Plaatje in `Saved/ATC/taxigraph_asset.png`. Stap 1 van `Docs/Plan_Knooppuntennetwerk.md` |
+| `ATC.BakeStopMarks` | Leest de geverfde stopstrepen van de standplaatsen (`Data/TaxiGraph/EHAM_stopmarks.txt`, gemaakt door `node Tools/Lines/stopmarks.js`) in `DA_TaxiGraph_EHAM`: 646 strepen bij 91 standplaatsen (16-12-2026). Kopie van de oude asset in `Saved/Backup_before_StopMarks_2026-12-16` |
 | `ATC.BakeLeadOffs` | Leest de geverfde afritlijnen (`Data/TaxiGraph/EHAM_leadoffs.txt`, gemaakt door `node Tools/Lines/leadoffs.js`) in `DA_TaxiGraph_EHAM`: een landing rijdt daar over de gele lijn van de baan af in plaats van een eigen bocht (09-12-2026: 21 van de 71 afritten) |
 | `ATC.AimingPoints` | Meet per baankop hoe ver de grote witte blokken (aiming point) achter de drempel liggen, en zet onderaan de regel voor `TouchdownFromEndM` in `TrafficDirector.cpp` |
 | `ATC.PlanRoutes [deel van een tag]` | Plant elke vaste route opnieuw over `DA_TaxiGraph_EHAM` (`ATCTaxiPlanner::FindRoute`) en zegt hoe ver ze uit elkaar liggen, hoeveel meter elk tegen rechts houden in rijdt; met een filter ook de taxibanen van de geplande route. Plaatjes van de ergste in `Saved/ATC/planroute_*.png`. Stap 2 |
@@ -204,7 +206,7 @@ Scenario's: `Spawns` (tijd, spawnpunt of route, aantal, interval) en `bStartTraf
   zijn die ook bezet, dan rolt hij door tot het einde van de baan en gaat hij daar eraf (01-12-2026, routes `Route.EHAM.<gate>.End.Arr27`
   van `ATC.AddEndExits`). Pas als ook dat einde bezet is maakt hij een doorstart en verlaat hij het circuit.
 - **Wachtstapel.** Een landing verschijnt pas op final als een afrit nu vrij te maken is (niemand erop, niemand die er langer op wacht)
-  en de vorige landing op die baan 75 s eerder kwam. Hoogstens 5 min, daarna komt hij toch (`MaxHoldingSeconds`,
+  en de vorige landing op die baan 75 s eerder kwam en al 26 s neer is (na een heavy 45 s; 16-12-2026). Hoogstens 5 min, daarna komt hij toch (`MaxHoldingSeconds`,
   `LandingSpacingSeconds`).
 - **Parallelle banen.** Een route met `Alternatives` krijgt de baan zonder tegenliggers, anders de rechter (`bKeepRightOnParallelTaxiways`).
 - **Instellen:** `TaxiSeparationM`, `TrafficLookAheadM`, `WingtipClearanceM`, `LandingHeadStartSeconds`, `MaxHoldingSeconds` en
@@ -222,7 +224,8 @@ zie *Alle standplaatsen* hieronder). Laat een gewone dag zien:
 2. Na de turnaround (4–8 min, ingekort) volgt pushback naar het noorden, oosten, zuiden of westen.
 3. Daarna taxiën ze naar 36L of 24, krijgen hun lijn-op-klaring en starten echt: aanloop, rotatie bij VR, klimmen.
 - Vrije gates passen bij het type: E, F, G en de hoge D-nummers zijn voor wide-bodies.
-- Een collega geeft de klaringen, met één vertrek per baan per 80 s; kruisingen wachten op een vrije baan. Met `ATC.TrafficDirector auto 0` of scenario `EHAM_DagZelf` geef je ze zelf.
+- Een collega geeft de klaringen, met één vertrek per baan per 80 s; kruisingen en starts wachten tot de baan echt vrij is en wie het
+  langst wacht gaat eerst (zie *Stoppen, parkeren en de baan oversteken*). Met `ATC.TrafficDirector auto 0` of scenario `EHAM_DagZelf` geef je ze zelf.
 - Bij de start staat er ook al een vertrekker in de rij voor 36L en voor 24 (`bDeparturesAtStart`): de eerste starts komen na een paar minuten.
 - **De geparkeerde vliegtuigen van de map rijden mee.** Een gate met `ParkedModels` krijgt bij de start altijd een vliegtuig van hetzelfde
   type en dezelfde maatschappij (`ParkedType`, `ParkedAirline`); het model zelf wordt verborgen. Ze vertrekken verspreid over het eerste uur
@@ -378,6 +381,32 @@ van een platformlijn die meer dan 120 m van elke standplaats ligt (`UTaxiGraphDa
 **W achter 36C (16-12-2026).** W tussen Z en de de-icing platforms is alleen voor verkeer naar die platforms. Binnen 250 m ervan kost W
 3 keer de lengte (`NearEmptyApron`). Zo rijden de landingen van 18R rechtdoor over Z en door de buitenbocht naar de stopstreep,
 zoals op de foto (eerst 74 van de 143 binnendoor over W, nu alle 74 over Z).
+
+**Stoppen, parkeren en de baan oversteken (16-12-2026).** Alles wat er al was blijft; dit komt erbij.
+- **Neuswiel op de stopstreep.** `node Tools/Lines/stopmarks.js` haalt de korte gele strepen dwars over de lead-in-lijn uit de verf
+  (156 van de 183 standplaatsen, 1044 strepen). `ATC.BakeStopMarks` zet ze in `DA_TaxiGraph_EHAM`. Een vliegtuig stopt met zijn
+  neuswiel precies op een streep (`UTaxiControllerComponent::ParkingExtraCm`), het hoofdgestel blijft het draaipunt. Welke streep: de
+  staarten op één lijn achter op de stand. Het kortste type (A320) op de buitenste streep, een langer type zoveel dieper, de langste op de
+  binnenste. Alleen de rij strepen rond het eind van de lijn telt (hooguit 8 m uit elkaar). Ook de vliegtuigen die bij de start al staan.
+  Een standplaats zonder strepen: zoals eerst (`ParkingShift`).
+- **Rustig stoppen.** De remcurve plant de stop 1 s eerder (`StopCurve`). Eerst kwam hij met 4 kt bij de streep en stond hij ineens stil,
+  nu remt hij rustig af tot 0,4 kt op de streep. Ook achter ander verkeer en voor het eind van zijn reservering.
+- **Baan oversteken en opstijgen (AUTO).** Naast de tijden (`RunwayFreeAt`) kijkt de collega nu echt naar de baan
+  (`ATrafficDirector::RunwayBusy`): niemand op de baan (romp boven de baan en lager dan 30 m), geen landing dichterbij dan 5 km
+  (oversteek, `CrossingFinalM`) of 8 km (start, `DepartureFinalM`), en niemand anders die al toestemming kreeg en nog niet van de baan
+  af is. Pas als de hele romp eraf is, is de baan weer vrij.
+- **Landingen.** De landingsklaring komt pas als de baan leeg is en de landing ervoor neer is. Is de baan 500 m voor de touchdown nog
+  bezet, dan maakt hij een doorstart (`LandingGoAroundM`). Een landing wacht in de stapel tot de vorige op zijn baan 26 s neer is,
+  na een heavy 45 s (`LeaderDownSeconds`): een landing staat hier gemiddeld 81 s op de baan, een heavy op een verre afrit tot 115 s.
+- **Wie het langst wacht gaat eerst** bij de stopstrepen van een baan (eerst wachtte een 747 8 minuten terwijl vier latere gingen).
+- **Meten:** `ATC.GroundCheck start`, na een tijdje `ATC.GroundCheck`. Gemeten 16-12-2026, 40 min speltijd (eerst / nu):
+  - neuswiel op de stopstreep: 21 van de 40 geparkeerde vliegtuigen staan op een stand met strepen, alle 21 precies erop (0,00 m);
+  - stopstreep van een baan: de neus stopt gemiddeld 0,09 m ervoor, nooit erover;
+  - bij de stopstreep: eerst met 4 kt erheen en dan ineens stil, nu rustig tot 0,4 kt;
+  - hard optrekken (boven 1,5 m/s2): 0; hard remmen: 34, waarvan 2 keer vanaf 12 kt door verkeer dat laat in beeld komt
+    (2,4 tot 2,9 m/s2), de rest het laatste stukje onder 4 kt; trillen als hij stilstaat: 0;
+  - twee op één baan terwijl er één snel gaat, of iemand op de baan met een landing op 1 km: 6 / 0; doorstarts: 3 / 0;
+  - overlappingen en deadlocks: 0; 23 landingen en 23 starts; langste wachttijd bij een stopstreep 460 s / 218 s (een rij van 4 starts).
 
 **Hele route vanaf de gate (stap C).** Zodra een vertrek bij de gate staat (bij de start, of als een aankomst geparkeerd is), plant de director
 zijn hele weg: pushback, taxi, stopstreep en opstellen (`PrePlan`, één per kwart seconde). Bij `Depart` wordt alleen opnieuw gepland

@@ -4,6 +4,7 @@
 #include "AircraftTypeData.h"
 #include "ATCSimSettings.h"
 #include "ATCUnits.h"
+#include "TaxiGraphData.h"
 #include "TaxiNetworkSubsystem.h"
 #include "TrafficSubsystem.h"
 #include "Components/SplineComponent.h"
@@ -48,6 +49,32 @@ void UTaxiControllerComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+float UTaxiControllerComponent::ParkingExtraCm(const UWorld* World, const FVector& End, const FVector& Direction, const UAircraftTypeData* Type)
+{
+	if (!Type)
+	{
+		return 0.f;
+	}
+	// Without painted stop marks: the main gear on End (ParkingShift further for a short nose)
+	const UTaxiGraphData* Graph = World ? UTaxiGraphData::ForWorld(World) : nullptr;
+	const TArray<float> Marks = Graph ? Graph->FindStopMarks(End, Direction) : TArray<float>();
+	if (Marks.Num() == 0)
+	{
+		return Type->GetParkingShiftCm();
+	}
+	// With them: the tails in one line at the back of the stand. The shortest type (its tail 32 m behind its nose gear) on
+	// the outermost mark, a longer one that much deeper in, at most the deepest; its nose gear exactly on the mark nearest to that
+	const float ShortestTailCm = 3200.f;
+	const float TailCm = Type->GetLengthCm() - (Type->GetNoseOffsetCm() - Type->GetWheelbaseCm());
+	const float Wanted = FMath::Min(Marks[0] + FMath::Max(TailCm - ShortestTailCm, 0.f), Marks.Last());
+	float Mark = Marks[0];
+	for (const float Each : Marks)
+	{
+		Mark = FMath::Abs(Each - Wanted) < FMath::Abs(Mark - Wanted) ? Each : Mark;
+	}
+	return Mark - Type->GetWheelbaseCm();
+}
+
 float UTaxiControllerComponent::GetNoseOffsetCm() const
 {
 	return AircraftType ? AircraftType->GetNoseOffsetCm() : 1560.f + 0.12f * 3950.f;
@@ -80,6 +107,15 @@ float UTaxiControllerComponent::GetDecelerationCms2() const
 float UTaxiControllerComponent::GetLateralAccelCms2() const
 {
 	return AircraftType ? AircraftType->GetMaxLateralAccelCms2() : 28.f;
+}
+
+float UTaxiControllerComponent::StopCurve(float DecelCms2, float RoomCm, float SpeedCms)
+{
+	// The speed that still stops in RoomCm at DecelCms2, the stop planned a second early: the brakes lag a little behind
+	// (UAircraftMovementComponent::UpdateSpeed), so without that it reached the line at 4 kt and stood still at once. Now
+	// the braking eases off over the last metre and it rolls onto the line at a walking pace (16-12-2026, "smooth stopping")
+	const float LeadSeconds = 1.f;
+	return FMath::Sqrt(2.f * DecelCms2 * FMath::Max(RoomCm - SpeedCms * LeadSeconds, 0.f));
 }
 
 float UTaxiControllerComponent::GetPlannedDecelCms2() const
@@ -207,8 +243,10 @@ bool UTaxiControllerComponent::StartTaxiOnLane(ATaxiRoute* NewRoute, ATaxiRoute*
 	const float StartDistance = StartDistanceCm >= 0.f ? FMath::Min(StartDistanceCm, Route->GetLength())
 		: UAircraftMovementComponent::GetDistanceClosestTo(Route->Spline, GetOwner()->GetActorLocation());
 	Movement->SetPath(Route->Spline, ETravelDirection::Forward, true, StartDistance);
-	// Onto a stand: up to where its nose belongs
-	Movement->EndExtraCm = EndDistance < 0.f && AircraftType && Route->RouteTag.ToString().Contains(TEXT(".Arr")) ? AircraftType->GetParkingShiftCm() : 0.f;
+	// Onto a stand: up to where its nose belongs, the nose gear on its painted stop mark (user 16-12-2026)
+	Movement->EndExtraCm = EndDistance < 0.f && AircraftType && Route->RouteTag.ToString().Contains(TEXT(".Arr"))
+		? UTaxiControllerComponent::ParkingExtraCm(GetWorld(), Route->GetLocationAt(Route->GetLength()), Route->Spline->GetDirectionAtDistanceAlongSpline(Route->GetLength(), ESplineCoordinateSpace::World), AircraftType)
+		: 0.f;
 	TrafficAhead = nullptr;
 	CachedBlocker = nullptr;
 	CachedGap = BIG_NUMBER;
@@ -444,7 +482,7 @@ float UTaxiControllerComponent::GetTrafficSpeedLimit(float DeltaTime, float& Out
 	}
 	AActor* Blocker = CachedBlocker.Get();
 	const float Gap = CachedGap - (Movement->Distance - CachedAtDistance);
-	float Limit = Blocker ? FMath::Sqrt(2.f * Decel * FMath::Max(Gap - Separation, 0.f)) : BIG_NUMBER;
+	float Limit = Blocker ? StopCurve(Decel, Gap - Separation, Movement->Speed) : BIG_NUMBER;
 	if (Blocker)
 	{
 		OutStopRoomCm = Gap - Separation;
@@ -454,7 +492,7 @@ float UTaxiControllerComponent::GetTrafficSpeedLimit(float DeltaTime, float& Out
 	const float Reserved = Authority - (Movement->Distance + GetNoseOffsetCm());
 	if (Authority < BIG_NUMBER)
 	{
-		Limit = FMath::Min(Limit, FMath::Sqrt(2.f * Decel * FMath::Max(Reserved - 200.f, 0.f)));
+		Limit = FMath::Min(Limit, StopCurve(Decel, Reserved - 200.f, Movement->Speed));
 		OutStopRoomCm = FMath::Min(OutStopRoomCm, Reserved - 200.f);
 	}
 
@@ -556,7 +594,7 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 	const bool bHasStop = Stops.IsValidIndex(NextStopIndex) && Stops[NextStopIndex].Distance < End - StopToleranceCm;
 	const float StopDistance = bHasStop ? Stops[NextStopIndex].Distance : End;
 	const float Remaining = FMath::Max(StopDistance - D, 0.f);
-	Target = FMath::Min(Target, FMath::Sqrt(2.f * GetPlannedDecelCms2() * Remaining));
+	Target = FMath::Min(Target, StopCurve(GetPlannedDecelCms2(), Remaining, Movement->Speed));
 	// Onto the stand: 5 kt over the last part, a walking pace at the end
 	if (!bHasStop && Remaining < DockingLengthCm && Route->RouteTag.ToString().Contains(TEXT(".Arr")))
 	{

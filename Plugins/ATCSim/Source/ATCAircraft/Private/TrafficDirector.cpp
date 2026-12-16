@@ -140,6 +140,123 @@ int32 ATrafficDirector::ChooseRunwayCombination(const TArray<FRunwayCombination>
 	return Best;
 }
 
+const FTaxiGraphRunway* ATrafficDirector::FindGraphRunway(const UTaxiGraphData* Graph, const FString& End)
+{
+	if (Graph)
+	{
+		for (const FTaxiGraphRunway& Runway : Graph->Runways)
+		{
+			if (Runway.EndA.ToString() == End || Runway.EndB.ToString() == End)
+			{
+				return &Runway;
+			}
+		}
+	}
+	return nullptr;
+}
+
+bool ATrafficDirector::IsOverRunway(const AATCAircraft* Aircraft, const FTaxiGraphRunway& Runway)
+{
+	const FVector Location = Aircraft->GetActorLocation();
+	const FVector2D A(Runway.A), B(Runway.B);
+	const double Length = FVector2D::Distance(A, B);
+	const FVector2D Along = (B - A).GetSafeNormal();
+	if (Length < 100.0)
+	{
+		return false;
+	}
+	const double Ground = FMath::Lerp(Runway.A.Z, Runway.B.Z, FMath::Clamp((FVector2D(Location) - A) | Along, 0.0, Length) / Length);
+	if (Location.Z - Ground > 3000.0)
+	{
+		return false;
+	}
+	const FVector Forward = Aircraft->GetActorForwardVector();
+	const float Nose = Aircraft->GetNoseOffsetCm();
+	const float Body = Aircraft->AircraftType ? Aircraft->AircraftType->GetLengthCm() : 4000.f;
+	for (const float Offset : { Nose, Nose - 0.5f * Body, Nose - Body })
+	{
+		const FVector2D Point = FVector2D(Location + Forward * Offset) - A;
+		const double At = Point | Along;
+		if (At > -3000.0 && At < Length + 3000.0 && FMath::Abs(Point ^ Along) < Runway.HalfWidthCm + 1000.0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+FString ATrafficDirector::RunwayBusy(const TArray<FString>& Runways, const AATCAircraft* Self, float FinalM)
+{
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	if (!Traffic || !Graph)
+	{
+		return FString();
+	}
+	auto Ours = [&Runways](const FString& Runway)
+	{
+		return Runways.ContainsByPredicate([&Runway](const FString& Each) { return Each == Runway || OtherWay(Each) == Runway; });
+	};
+	auto OverAny = [Graph](const AATCAircraft* Aircraft, const TArray<FString>& Ends)
+	{
+		for (const FString& End : Ends)
+		{
+			const FTaxiGraphRunway* Strip = FindGraphRunway(Graph, End);
+			if (Strip && IsOverRunway(Aircraft, *Strip))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	const FName SelfCallsign = Self ? Self->Identity->Callsign : NAME_None;
+
+	// The ones cleared onto a runway before: out once they have been on it and left it again (after 3 minutes at the latest)
+	for (auto It = RunwayUsers.CreateIterator(); It; ++It)
+	{
+		const AATCAircraft* User = Cast<AATCAircraft>(Traffic->FindAircraft(It.Key()));
+		const bool bOver = User && OverAny(User, It.Value().Runways);
+		It.Value().bEntered |= bOver;
+		if (!User || (It.Value().bEntered && !bOver) || Now() - It.Value().Since > 180.f)
+		{
+			It.RemoveCurrent();
+		}
+	}
+	for (const TPair<FName, FRunwayUser>& Pair : RunwayUsers)
+	{
+		if (Pair.Key != SelfCallsign && Pair.Value.Runways.ContainsByPredicate(Ours))
+		{
+			return FString::Printf(TEXT("%s is cleared onto it"), *Pair.Key.ToString());
+		}
+	}
+	TArray<FString> Ends = Runways;
+	for (const FString& Runway : Runways)
+	{
+		Ends.AddUnique(OtherWay(Runway));
+	}
+	for (AActor* Actor : Traffic->GetAllAircraft())
+	{
+		const AATCAircraft* Other = Cast<AATCAircraft>(Actor);
+		if (!Other || Other == Self || Other->IsGoingAround())
+		{
+			continue;
+		}
+		if (OverAny(Other, Ends))
+		{
+			return FString::Printf(TEXT("%s is on it"), *Other->Identity->Callsign.ToString());
+		}
+		// On final for it, still in the air
+		const ATaxiRoute* Landing = Other->IsLanding() && !Other->IsOnRunway() ? Other->GetLandingRoute() : nullptr;
+		const FString Tag = Landing ? Landing->RouteTag.ToString() : FString();
+		const int32 Arr = Tag.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+		if (Arr != INDEX_NONE && Ours(Tag.Mid(Arr + 4)) && Other->GetLandingToGoM() < FinalM)
+		{
+			return FString::Printf(TEXT("%s is on final, %.1f km out"), *Other->Identity->Callsign.ToString(), Other->GetLandingToGoM() / 1000.f);
+		}
+	}
+	return FString();
+}
+
 bool ATrafficDirector::IsSameRunwayOtherWay(const FString& A, const FString& B)
 {
 	auto Side = [](const FString& Runway) { return Runway.Len() > 2 ? Runway[2] : TEXT(' '); };
@@ -1567,11 +1684,17 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 	}
 
 	// "Holding point 36L" uses runway 36L; "Runway crossing 18R/36L" both of its directions. One user at a time
-	FString Designators = StopName;
-	Designators.RemoveFromStart(TEXT("Holding point "));
-	Designators.RemoveFromStart(TEXT("Runway crossing "));
-	TArray<FString> Runways;
-	Designators.ParseIntoArray(Runways, TEXT("/"));
+	auto RunwaysOf = [](const FString& Stop)
+	{
+		FString Designators = Stop;
+		Designators.RemoveFromStart(TEXT("Holding point "));
+		Designators.RemoveFromStart(TEXT("Runway crossing "));
+		TArray<FString> Ends;
+		Designators.ParseIntoArray(Ends, TEXT("/"));
+		return Ends;
+	};
+	const TArray<FString> Runways = RunwaysOf(StopName);
+	const float Since = HoldingSince.FindOrAdd(Callsign, Now());
 	const bool bDeparture = StopName.StartsWith(TEXT("Holding point"));
 	const EWakeCategory Wake = Aircraft->AircraftType ? Aircraft->AircraftType->WakeCategory : EWakeCategory::Medium;
 	float FreeAt = 0.f;
@@ -1615,9 +1738,55 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 			FreeAt - Now() + 1.f, false);
 		return;
 	}
+	// And what is really there now (16-12-2026): nothing on it, no landing close on final, nobody else cleared onto it
+	const FString Busy = RunwayBusy(Runways, Aircraft, bDeparture ? DepartureFinalM : CrossingFinalM);
+	if (!Busy.IsEmpty())
+	{
+		if (RunwayWaitLogged.FindRef(Callsign) != Busy)
+		{
+			RunwayWaitLogged.Add(Callsign, Busy);
+			UE_LOG(LogATC, Log, TEXT("%s: %s waits at %s: %s"), *GetName(), *Callsign.ToString(), *StopName, *Busy);
+		}
+		FTimerHandle Handle;
+		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign, StopName]() { TryClear(Callsign, StopName); }), 2.f, false);
+		return;
+	}
+	// First come, first served (16-12-2026: a 747 waited almost 8 minutes at holding point 24 while four that came later
+	// went): one that waits longer at a stop bar of this runway goes first. Not for ever: after 10 minutes it no longer counts
+	for (auto It = HoldingSince.CreateIterator(); It; ++It)
+	{
+		const AATCAircraft* Other = It.Key() != Callsign ? Cast<AATCAircraft>(Traffic->FindAircraft(It.Key())) : nullptr;
+		const FString OtherStop = Other ? Other->TaxiController->GetWaitingStopName() : FString();
+		if (It.Key() != Callsign && OtherStop.IsEmpty())
+		{
+			It.RemoveCurrent();   // gone, or on its way
+			continue;
+		}
+		if (!Other || It.Value() >= Since || Now() - It.Value() > 600.f)
+		{
+			continue;
+		}
+		const TArray<FString> OtherRunways = RunwaysOf(OtherStop);
+		if (OtherRunways.ContainsByPredicate([&Runways](const FString& End) { return Runways.Contains(End) || Runways.Contains(OtherWay(End)); }))
+		{
+			const FString Why = FString::Printf(TEXT("%s waits longer"), *It.Key().ToString());
+			if (RunwayWaitLogged.FindRef(Callsign) != Why)
+			{
+				RunwayWaitLogged.Add(Callsign, Why);
+				UE_LOG(LogATC, Log, TEXT("%s: %s waits at %s: %s"), *GetName(), *Callsign.ToString(), *StopName, *Why);
+			}
+			FTimerHandle Handle;
+			GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign, StopName]() { TryClear(Callsign, StopName); }), 2.f, false);
+			return;
+		}
+	}
+	HoldingSince.Remove(Callsign);
+	RunwayWaitLogged.Remove(Callsign);
+	RunwayUsers.Add(Callsign, { Runways, Now(), false });
 	for (const FString& Runway : Runways)
 	{
-		RunwayFreeAt.Add(Runway, Now() + (bDeparture ? DepartureIntervalSeconds : 45.f));
+		// A crossing keeps it closed itself (RunwayUsers) until it is across: only a short gap here
+		RunwayFreeAt.Add(Runway, Now() + (bDeparture ? DepartureIntervalSeconds : 15.f));
 		if (bDeparture)
 		{
 			FLastDeparture& Last = LastDepartures.FindOrAdd(Runway);
@@ -1755,15 +1924,36 @@ void ATrafficDirector::UpdateClearances()
 			const float ToGoM = Aircraft->GetLandingToGoM();
 			if (bAutoClearances && ToGoM < 4000.f)
 			{
-				GiveClearance(Aircraft);
+				// Only onto a runway with nothing on it and no landing ahead of it still to come down (16-12-2026); still taken
+				// close to touchdown: a missed approach
+				const FString Tag = Aircraft->GetLandingRoute() ? Aircraft->GetLandingRoute()->RouteTag.ToString() : FString();
+				const int32 Arr = Tag.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+				const FString Busy = Arr != INDEX_NONE ? RunwayBusy({ Tag.Mid(Arr + 4) }, Aircraft, ToGoM) : FString();
+				if (Busy.IsEmpty())
+				{
+					GiveClearance(Aircraft);
+				}
+				else if (ToGoM < LandingGoAroundM)
+				{
+					UE_LOG(LogATC, Display, TEXT("%s: %s goes around, runway %s not free: %s"), *GetName(), *Aircraft->Identity->Callsign.ToString(), *Tag.Mid(Arr + 4), *Busy);
+					Aircraft->GoAround(TEXT("runway occupied"));
+				}
 			}
 			else if (!bAutoClearances && ToGoM < 1000.f)
 			{
 				Aircraft->GoAround(TEXT("no landing clearance"));
 			}
 		}
-		else if (bAutoClearances && (Pending == EATCClearance::Pushback || Pending == EATCClearance::Taxi
-			|| (Pending == EATCClearance::Takeoff && Aircraft->IsLinedUpWaiting())))
+		else if (bAutoClearances && Pending == EATCClearance::Takeoff && Aircraft->IsLinedUpWaiting())
+		{
+			// Lined up: off when nothing else is on its runway or close on final (16-12-2026)
+			const FString* Runway = DepartingTo.Find(Aircraft->Identity->Callsign);
+			if (!Runway || RunwayBusy({ *Runway }, Aircraft, DepartureFinalM).IsEmpty())
+			{
+				GiveClearance(Aircraft);
+			}
+		}
+		else if (bAutoClearances && (Pending == EATCClearance::Pushback || Pending == EATCClearance::Taxi))
 		{
 			GiveClearance(Aircraft);
 		}

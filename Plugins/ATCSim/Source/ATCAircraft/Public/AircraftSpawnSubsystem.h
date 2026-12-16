@@ -178,6 +178,8 @@ private:
 		FVector Direction = FVector::ForwardVector;
 		float Time = 0.f;
 		TWeakObjectPtr<AActor> Aircraft;
+		/** When it touched down (-1: not yet seen on the runway). */
+		float DownAt = -1.f;
 	};
 	TArray<FRecentLanding> RecentLandings;
 

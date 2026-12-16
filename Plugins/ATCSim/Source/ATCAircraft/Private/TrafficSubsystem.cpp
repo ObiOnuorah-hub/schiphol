@@ -184,7 +184,7 @@ AATCAircraft* UTrafficSubsystem::SpawnAircraft(TSubclassOf<AATCAircraft> Aircraf
 	FTransform Parking = Stand->GetParkingTransform();
 	if (Type)
 	{
-		Parking.AddToTranslation(Parking.GetUnitAxis(EAxis::X) * Type->GetParkingShiftCm());
+		Parking.AddToTranslation(Parking.GetUnitAxis(EAxis::X) * UTaxiControllerComponent::ParkingExtraCm(GetWorld(), Parking.GetLocation(), Parking.GetUnitAxis(EAxis::X), Type));
 	}
 	NewAircraft->FinishSpawning(Parking);
 	Stand->SetOccupant(NewAircraft);
