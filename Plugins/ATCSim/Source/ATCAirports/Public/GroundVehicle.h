@@ -9,6 +9,22 @@ class UStaticMesh;
 class UStaticMeshComponent;
 
 /**
+ * Where a moving aircraft is and goes: its footprint (tail to nose) and its own line ahead (the spline it follows, so round
+ * the bends too). Aircraft have the right of way: no vehicle may be on this (user 16-12-2026).
+ */
+struct ATCAIRPORTS_API FAircraftWay
+{
+	FVector Tail = FVector::ZeroVector, Nose = FVector::ZeroVector;
+	TArray<FVector> Ahead;
+	float HalfSpan = 0.f;
+
+	/** The way of Aircraft over the next AheadCm; false when it stands (under 25 cm/s), takes off or has no footprint. */
+	bool Make(const AATCAircraft* Aircraft, float AheadCm);
+	/** How far Point is from the way, sideways (cm). */
+	float DistanceTo(const FVector& Point) const;
+};
+
+/**
  * A vehicle on the platform (tug, fuel truck, catering ...). Drives a line of points with rounded corners, speeds up and
  * brakes smoothly, slows down in bends and stops for moving aircraft. Standing still it costs nothing (no tick).
  */

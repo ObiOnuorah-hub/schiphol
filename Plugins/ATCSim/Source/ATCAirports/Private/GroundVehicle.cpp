@@ -4,6 +4,7 @@
 #include "ATCAircraft.h"
 #include "ATCUnits.h"
 #include "TrafficSubsystem.h"
+#include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -147,36 +148,84 @@ float AGroundVehicle::FindAlong(const FVector& Location, float From, float To) c
 	return Best;
 }
 
+bool FAircraftWay::Make(const AATCAircraft* Aircraft, float AheadCm)
+{
+	Ahead.Reset();
+	if (!Aircraft || !Aircraft->Movement || Aircraft->IsTakingOff() || Aircraft->Movement->Speed < 25.f)
+	{
+		return false;
+	}
+	Aircraft->GetFootprint(Tail, Nose, HalfSpan);
+	if (HalfSpan <= 0.f)
+	{
+		return false;
+	}
+	const UAircraftMovementComponent* Movement = Aircraft->Movement;
+	const FVector Lead = Movement->bNoseAlongTravel ? Nose : Tail;
+	const USplineComponent* Spline = Movement->Path;
+	if (!Spline)
+	{
+		// No line: straight on
+		Ahead = { Lead, Lead + (Movement->bNoseAlongTravel ? Nose - Tail : Tail - Nose).GetSafeNormal2D() * AheadCm };
+		return true;
+	}
+	// Its line from the front end (nose, or tail when pushed) on: the main gear is at Distance
+	const float Sign = Movement->Direction == ETravelDirection::Forward ? 1.f : -1.f;
+	const float Length = Spline->GetSplineLength();
+	const float From = float(FVector::Dist2D(Lead, UAircraftMovementComponent::PointOn(Spline, Movement->Distance)));
+	Ahead.Add(Lead);
+	for (float Step = From; Step <= From + AheadCm; Step += 500.f)
+	{
+		const float At = Movement->Distance + Sign * Step;
+		if (At < 0.f || At > Length)
+		{
+			break;   // the end of its line (a stand, a hold): no further
+		}
+		Ahead.Add(UAircraftMovementComponent::PointOn(Spline, At));
+	}
+	return true;
+}
+
+float FAircraftWay::DistanceTo(const FVector& Point) const
+{
+	const FVector Flat(Point.X, Point.Y, 0.f);
+	auto Segment = [&Flat](const FVector& A, const FVector& B)
+	{
+		return FMath::PointDistToSegment(Flat, FVector(A.X, A.Y, 0.f), FVector(B.X, B.Y, 0.f));
+	};
+	float Best = Segment(Tail, Nose);
+	for (int32 Index = 1; Index < Ahead.Num(); ++Index)
+	{
+		Best = FMath::Min(Best, Segment(Ahead[Index - 1], Ahead[Index]));
+	}
+	return Best;
+}
+
 bool AGroundVehicle::MustWait() const
 {
-	// Aircraft have the right of way: nothing that moves may be on, or about to come over, the next metres of its line
+	// Aircraft have the right of way: nothing that moves may be on, or about to come over, the next metres of its way
+	// (its own line, round the bends; user 16-12-2026: "the aircraft always has right of way over a small vehicle")
 	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	if (!Traffic)
 	{
 		return false;
 	}
 	const float Reach = 1400.f + Speed * Speed / 300.f;
+	FAircraftWay Way;
 	for (AActor* Actor : Traffic->GetAllAircraft())
 	{
 		const AATCAircraft* Aircraft = Cast<AATCAircraft>(Actor);
-		if (!Aircraft || Aircraft == Towed.Get() || Aircraft->IsTakingOff() || Aircraft->Movement->Speed < 25.f
-			|| FVector::DistSquared2D(Aircraft->GetActorLocation(), GetActorLocation()) > FMath::Square(15000.f))
+		if (!Aircraft || Aircraft == Towed.Get() || FVector::DistSquared2D(Aircraft->GetActorLocation(), GetActorLocation()) > FMath::Square(20000.f)
+			|| !Way.Make(Aircraft, 1500.f + Aircraft->Movement->Speed * 12.f))
 		{
 			continue;
 		}
-		FVector Tail, Nose;
-		float HalfSpan = 0.f;
-		Aircraft->GetFootprint(Tail, Nose, HalfSpan);
-		// Where it goes: ahead of the nose when it taxis, behind the tail when it is pushed
-		const FVector Axis = (Nose - Tail).GetSafeNormal();
-		const float Ahead = 1500.f + Aircraft->Movement->Speed * 10.f;
-		Aircraft->Movement->bNoseAlongTravel ? Nose += Axis * Ahead : Tail -= Axis * Ahead;
 		for (float D = Distance; D <= FMath::Min(Distance + Reach, Along.Last()); D += 300.f)
 		{
-			if (FMath::PointDistToSegment(At(D), Tail, Nose) < HalfSpan + 400.f)
+			if (Way.DistanceTo(At(D)) < Way.HalfSpan + 500.f)
 			{
 				// Already over the edge: then on and out of it, not stand still in front of its wing
-				return FMath::PointDistToSegment(GetActorLocation(), Tail, Nose) > HalfSpan + 400.f;
+				return Way.DistanceTo(GetActorLocation()) > Way.HalfSpan + 500.f;
 			}
 		}
 	}

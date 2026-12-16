@@ -221,6 +221,7 @@ bool UTaxiGraphData::OnEmptyApron(int32 Edge) const
 	if (EdgeOnEmptyApron.Num() != Edges.Num())
 	{
 		EdgeOnEmptyApron.Init(false, Edges.Num());
+		EdgeNearEmptyApron.Init(false, Edges.Num());
 		// Where the stands are: every node on a lead-in line
 		TArray<FVector2D> Stands;
 		for (const FTaxiGraphNode& Node : Nodes)
@@ -253,7 +254,15 @@ bool UTaxiGraphData::OnEmptyApron(int32 Edge) const
 		{
 			const FVector2D At = Middle(Index);
 			EdgeOnEmptyApron[Index] = Empty.ContainsByPredicate([&At](const FVector2D& Point) { return FVector2D::DistSquared(Point, At) < FMath::Square(3000.0); });
+			EdgeNearEmptyApron[Index] = EdgeOnEmptyApron[Index]
+				|| Empty.ContainsByPredicate([&At](const FVector2D& Point) { return FVector2D::DistSquared(Point, At) < FMath::Square(25000.0); });
 		}
 	}
 	return EdgeOnEmptyApron.IsValidIndex(Edge) && EdgeOnEmptyApron[Edge];
+}
+
+bool UTaxiGraphData::NearEmptyApron(int32 Edge) const
+{
+	OnEmptyApron(Edge);
+	return EdgeNearEmptyApron.IsValidIndex(Edge) && EdgeNearEmptyApron[Edge];
 }

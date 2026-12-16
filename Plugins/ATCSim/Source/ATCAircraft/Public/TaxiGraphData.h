@@ -300,10 +300,16 @@ public:
 	 */
 	bool OnEmptyApron(int32 Edge) const;
 
+	/** Whether the middle of an edge lies within 250 m of such a platform (worked out with OnEmptyApron). */
+	bool NearEmptyApron(int32 Edge) const;
+
 private:
 	/** RunwayUnder of every edge, worked out on first use. */
 	mutable TArray<FName> EdgeRunways;
 
 	/** OnEmptyApron of every edge, worked out on first use. */
 	mutable TArray<bool> EdgeOnEmptyApron;
+
+	/** NearEmptyApron of every edge, worked out with EdgeOnEmptyApron. */
+	mutable TArray<bool> EdgeNearEmptyApron;
 };

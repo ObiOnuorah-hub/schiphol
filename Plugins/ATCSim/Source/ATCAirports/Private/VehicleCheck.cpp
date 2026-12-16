@@ -1,4 +1,7 @@
 #include "GroundVehicle.h"
+#include "ATCAircraft.h"
+#include "AircraftMovementComponent.h"
+#include "TrafficSubsystem.h"
 #include "ATCUnits.h"
 #include "TaxiGraphData.h"
 #include "Components/StaticMeshComponent.h"
@@ -114,6 +117,120 @@ namespace
 				}
 				UE_LOG(LogATC, Display, TEXT("ATC.OnTaxiways:   at %5d %5d m: %5.0f m on %s by %s"), Each.Key.X * 100 + 50, Each.Key.Y * 100 + 50, Each.Value.Metres,
 					*FString::Join(Each.Value.Taxiways.Array(), TEXT("/")), *FString::Join(Each.Value.Models.Array(), TEXT(" ")));
+			}
+		}));
+}
+
+// ATC.RightOfWay: how often a ground vehicle is in front of a taxiing aircraft (on the next metres of its way). 16-12-2026 the
+// user: "when aircraft come along the taxiway in front of a small vehicle, the aircraft always has right of way".
+namespace
+{
+	struct FRightOfWay
+	{
+		FTimerHandle Timer;
+		float Interval = 0.5f;
+		int32 Samples = 0;
+		/** Per model: how many times (per sample) one stood or drove in front of a taxiing aircraft; of those standing. */
+		TMap<FString, int32> InFront, Standing;
+		/** The vehicles already told about (standing in a way). */
+		TSet<FString> Told;
+		/** Per place (100 m squares): how many times, and which models. */
+		TMap<FIntPoint, TPair<int32, TSet<FString>>> Places;
+	};
+	FRightOfWay Way;
+
+	void SampleWay(TWeakObjectPtr<UWorld> WeakWorld)
+	{
+		UWorld* World = WeakWorld.Get();
+		const UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+		if (!Traffic)
+		{
+			return;
+		}
+		++Way.Samples;
+		FAircraftWay Path;
+		for (AActor* Actor : Traffic->GetAllAircraft())
+		{
+			const AATCAircraft* Aircraft = Cast<AATCAircraft>(Actor);
+			if (!Aircraft || Aircraft->IsLanding() || !Aircraft->Movement || Aircraft->Movement->Speed < 100.f || !Aircraft->Movement->bNoseAlongTravel
+				|| !Path.Make(Aircraft, 1000.f + Aircraft->Movement->Speed * 4.f))
+			{
+				continue;   // standing, pushed back, or on the runway; its way: the next 4 seconds
+			}
+			const FVector Nose = Path.Nose;
+			for (TActorIterator<AGroundVehicle> It(World); It; ++It)
+			{
+				const AGroundVehicle* Vehicle = *It;
+				const FString Model = ModelOf(Vehicle);
+				if (Vehicle->IsAttached() || Model == TEXT("FollowMe") || Vehicle->IsHidden())
+				{
+					continue;   // its own tug, the follow-me that leads it, one in a tunnel
+				}
+				const FVector Location = Vehicle->GetActorLocation();
+				if (FVector::DistSquared2D(Location, Nose) > FMath::Square(30000.f) || Path.DistanceTo(Location) > Path.HalfSpan + 200.f
+					|| FMath::PointDistToSegment(Location, Path.Tail, Path.Nose) < Path.HalfSpan)
+				{
+					continue;   // not in its way, or beside the fuselage (at work at a standing one: it moves, but just)
+				}
+				Way.InFront.FindOrAdd(Model)++;
+				if (FMath::Abs(Vehicle->GetSpeed()) < 50.f)
+				{
+					Way.Standing.FindOrAdd(Model)++;
+					bool bTold = false;
+					Way.Told.Add(Vehicle->GetName(), &bTold);
+					if (!bTold)
+					{
+						UE_LOG(LogATC, Display, TEXT("ATC.RightOfWay: %s %s stands %.0f m from the way of %s (half span %.0f m) at (%.0f, %.0f) m, %s"), *Model, *Vehicle->GetName(),
+							Path.DistanceTo(Location) / 100.f, *Aircraft->GetName(), Path.HalfSpan / 100.f, Location.X / 100.f, Location.Y / 100.f,
+							Vehicle->IsDriving() ? *FString::Printf(TEXT("on its way (%.0f of %.0f m)"), Vehicle->GetDistance() / 100.f, Vehicle->GetPathLength() / 100.f) : TEXT("parked"));
+					}
+				}
+				TPair<int32, TSet<FString>>& Place = Way.Places.FindOrAdd(FIntPoint(FMath::FloorToInt(Location.X / 10000.f), FMath::FloorToInt(Location.Y / 10000.f)));
+				++Place.Key;
+				Place.Value.Add(Model);
+			}
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs RightOfWayCommand(TEXT("ATC.RightOfWay"),
+		TEXT("ATC.RightOfWay [start | stop]: how often a ground vehicle is in front of a taxiing aircraft (its next 4 s), by model and place; without arguments the count so far"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (!World)
+			{
+				return;
+			}
+			if (Args.Num() > 0 && (Args[0] == TEXT("start") || Args[0] == TEXT("stop")))
+			{
+				World->GetTimerManager().ClearTimer(Way.Timer);
+				Way = FRightOfWay();
+				if (Args[0] == TEXT("start"))
+				{
+					World->GetTimerManager().SetTimer(Way.Timer, FTimerDelegate::CreateStatic(&SampleWay, TWeakObjectPtr<UWorld>(World)), Way.Interval, true);
+					UE_LOG(LogATC, Display, TEXT("ATC.RightOfWay: counting every %.1f s"), Way.Interval);
+				}
+				return;
+			}
+			int32 All = 0;
+			FString By;
+			Way.InFront.ValueSort([](int32 A, int32 B) { return A > B; });
+			for (const TPair<FString, int32>& Each : Way.InFront)
+			{
+				All += Each.Value;
+				By += FString::Printf(TEXT("%s%s %d (%d standing)"), By.IsEmpty() ? TEXT("") : TEXT(", "), *Each.Key, Each.Value, Way.Standing.FindRef(Each.Key));
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.RightOfWay: %d times a vehicle in front of a taxiing aircraft in %d samples (%.1f s each)%s%s"), All, Way.Samples, Way.Interval,
+				By.IsEmpty() ? TEXT("") : TEXT(": "), *By);
+			Way.Places.ValueSort([](const TPair<int32, TSet<FString>>& A, const TPair<int32, TSet<FString>>& B) { return A.Key > B.Key; });
+			int32 Shown = 0;
+			for (const TPair<FIntPoint, TPair<int32, TSet<FString>>>& Each : Way.Places)
+			{
+				if (Shown++ >= 15)
+				{
+					break;
+				}
+				UE_LOG(LogATC, Display, TEXT("ATC.RightOfWay:   at %5d %5d m: %d times, %s"), Each.Key.X * 100 + 50, Each.Key.Y * 100 + 50, Each.Value.Key,
+					*FString::Join(Each.Value.Value.Array(), TEXT(" ")));
 			}
 		}));
 }

@@ -521,10 +521,13 @@ void UGroundServiceSubsystem::ReleaseTug(AATCAircraft* Aircraft)
 
 void UGroundServiceSubsystem::StartFollowMe(AATCAircraft* Aircraft)
 {
-	// The biggest ones and now and then another stranger are led in
-	const bool bSuper = Aircraft->AircraftType && (Aircraft->AircraftType->WakeCategory == EWakeCategory::Super || Aircraft->AircraftType->ICAOType == TEXT("B744"));
+	// The A380 is always led in, a 747 one in three (user 16-12-2026: "not every 747 needs a follow-me"), now and then another stranger
+	const bool bSuper = Aircraft->AircraftType && Aircraft->AircraftType->WakeCategory == EWakeCategory::Super;
+	const bool bJumbo = Aircraft->AircraftType && (Aircraft->AircraftType->ICAOType == TEXT("B744") || Aircraft->AircraftType->ICAOType == TEXT("B748"));
 	const bool bHome = Aircraft->Identity->Callsign.ToString().StartsWith(TEXT("KL")) || Aircraft->Identity->Callsign.ToString().StartsWith(TEXT("TRA"));
-	if (CVarGroundVehicles.GetValueOnGameThread() == 0 || !Aircraft->TaxiController->Route || (!bSuper && (bHome || GetTypeHash(Aircraft->Identity->Callsign) % 8 != 0)) || FollowMes.Num() >= 3)
+	const uint32 Hash = GetTypeHash(Aircraft->Identity->Callsign);
+	const bool bLed = bSuper || (bJumbo ? Hash % 3 == 0 : !bHome && Hash % 8 == 0);
+	if (CVarGroundVehicles.GetValueOnGameThread() == 0 || !Aircraft->TaxiController->Route || !bLed || FollowMes.Num() >= 3)
 	{
 		return;
 	}

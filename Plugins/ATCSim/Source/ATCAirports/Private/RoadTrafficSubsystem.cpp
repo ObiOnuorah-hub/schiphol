@@ -3,6 +3,7 @@
 #include "TaxiGraphData.h"
 #include "GroundDepots.h"
 #include "Algo/AnyOf.h"
+#include "Algo/Count.h"
 #include "GroundVehicle.h"
 #include "ATCAircraft.h"
 #include "AircraftMovementComponent.h"
@@ -15,6 +16,9 @@
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
+
+static TAutoConsoleVariable<int32> CVarBrightOnTaxiways(TEXT("atc.BrightOnTaxiways"), 1,
+	TEXT("Only the bright vehicles (havendienst, follow-me, LVNL) take a road over a taxiway or runway; 0 = every vehicle. At the start of play"));
 
 static TAutoConsoleVariable<int32> CVarRoadVehicles(TEXT("atc.RoadVehicles"), 30,
 	TEXT("Vehicles on the roads of the airport (only inside the fence); 0 = none. Set it before Play, or ATC.Roads <number> while playing"));
@@ -177,7 +181,10 @@ void URoadTrafficSubsystem::Setup()
 		ClusterRadius.Add(Radius + 900.f);
 	}
 	ClusterHolder.Init(INDEX_NONE, Members.Num());
-	// The parts of the network, with their nodes and dead ends (a trip stays in its part)
+	bBrightOnly = CVarBrightOnTaxiways.GetValueOnGameThread() != 0;
+	CostTaxiways();
+	// The parts of the network, with their nodes and dead ends (a trip stays in its part; not over a taxiway: only the bright
+	// vehicles go there, and they find their way over the whole network)
 	PartOf.Init(INDEX_NONE, NumNodes);
 	PartNodes.Reset();
 	PartDeadEnds.Reset();
@@ -205,7 +212,7 @@ void URoadTrafficSubsystem::Setup()
 			for (const int32 EdgeIndex : Edges)
 			{
 				const int32 Next = Roads->Edges[EdgeIndex].A == Here ? Roads->Edges[EdgeIndex].B : Roads->Edges[EdgeIndex].A;
-				if (PartOf[Next] == INDEX_NONE && Roads->Edges[EdgeIndex].Kind != LvnlRoad)   // the LVNL roads do not join parts
+				if (PartOf[Next] == INDEX_NONE && Roads->Edges[EdgeIndex].Kind != LvnlRoad && !Roads->TaxiwayRoad[EdgeIndex])   // nor the LVNL roads
 				{
 					PartOf[Next] = Part;
 					Open.Add(Next);
@@ -213,7 +220,31 @@ void URoadTrafficSubsystem::Setup()
 			}
 		}
 	}
-	CostTaxiways();
+	// The parts as they are over the taxiways too (an errand to a remote stand, SendErrand)
+	OpenPartOf.Init(INDEX_NONE, NumNodes);
+	for (int32 Start = 0, NumParts = 0; Start < NumNodes; ++Start)
+	{
+		if (OpenPartOf[Start] != INDEX_NONE)
+		{
+			continue;
+		}
+		TArray<int32> Open = { Start };
+		OpenPartOf[Start] = NumParts;
+		while (Open.Num() > 0)
+		{
+			const int32 Here = Open.Pop();
+			for (const int32 EdgeIndex : Roads->Nodes[Here].Edges)
+			{
+				const int32 Next = Roads->Edges[EdgeIndex].A == Here ? Roads->Edges[EdgeIndex].B : Roads->Edges[EdgeIndex].A;
+				if (OpenPartOf[Next] == INDEX_NONE && Roads->Edges[EdgeIndex].Kind != LvnlRoad)
+				{
+					OpenPartOf[Next] = NumParts;
+					Open.Add(Next);
+				}
+			}
+		}
+		++NumParts;
+	}
 	// The homes: per depot a dead end round the buildings within 250 m of it (a yard, a dock), else its own road node
 	DepotHomes.Reset();
 	for (const FGroundDepot& Depot : GroundDepots)
@@ -265,7 +296,7 @@ void URoadTrafficSubsystem::Setup()
 	auto Place = [this, LvnlHome](const FServicePlace& Each)
 	{
 		int32 Node = NearestNode(FVector(Each.X * 100.f, Each.Y * 100.f, 0.f), 60000.f);
-		Node = LvnlHome && LvnlHome->Num() > 0 && Node != INDEX_NONE && Roads->FindRoute((*LvnlHome)[0], Node).Num() > 0 ? Node : INDEX_NONE;
+		Node = LvnlHome && LvnlHome->Num() > 0 && Node != INDEX_NONE && Roads->FindRoute((*LvnlHome)[0], Node, INDEX_NONE, true).Num() > 0 ? Node : INDEX_NONE;
 		UE_LOG(LogATC, Display, TEXT("Road traffic: LVNL round %s: %s"), Each.Name, Node == INDEX_NONE ? TEXT("no road near")
 			: *FString::Printf(TEXT("road %.0f m from it"), FVector::Dist2D(Roads->Nodes[Node].Location, FVector(Each.X * 100.f, Each.Y * 100.f, 0.f)) / 100.f));
 		return Node;
@@ -290,6 +321,9 @@ void URoadTrafficSubsystem::CostTaxiways()
 {
 	const int32 NumNodes = Roads->Nodes.Num();
 	Roads->ExtraSeconds.Init(0.f, Roads->Edges.Num());
+	Roads->TaxiwayRoad.Init(false, Roads->Edges.Num());
+	CrossesTaxiway.Init(false, Roads->Edges.Num());
+	TaxiwayTrips.Reset();
 	bHome.Init(false, NumNodes);
 	HomeNodes.Reset();
 	HomeDeadEnds.Reset();
@@ -367,6 +401,7 @@ void URoadTrafficSubsystem::CostTaxiways()
 				bLine = true;
 				continue;
 			}
+			CrossesTaxiway[RoadIndex] = true;
 			bool bAlreadyIn = false;
 			Names.Add(Name, &bAlreadyIn);
 			if (!bAlreadyIn)
@@ -377,7 +412,10 @@ void URoadTrafficSubsystem::CostTaxiways()
 			}
 		}
 		Roads->ExtraSeconds[RoadIndex] = Seconds;
+		Roads->TaxiwayRoad[RoadIndex] = bBrightOnly && CrossesTaxiway[RoadIndex];
 	}
+	UE_LOG(LogATC, Display, TEXT("Road traffic: %d roads cross a taxiway or runway: %s"), Algo::CountIf(CrossesTaxiway, [](bool b) { return b; }),
+		bBrightOnly ? TEXT("only for havendienst, follow-me and LVNL") : TEXT("for everyone (atc.BrightOnTaxiways 0)"));
 	// The roads only the LVNL car takes (on grass in the map, ATC.BakeRoads): 10 hours, so the others never do
 	for (int32 RoadIndex = 0; RoadIndex < Roads->Edges.Num(); ++RoadIndex)
 	{
@@ -411,7 +449,7 @@ void URoadTrafficSubsystem::CostTaxiways()
 			{
 				const FRoadEdge& Edge = Roads->Edges[EdgeIndex];
 				const int32 Next = Edge.A == Here ? Edge.B : Edge.A;
-				if (Roads->ExtraSeconds[EdgeIndex] < MainSeconds && Zone[Next] == INDEX_NONE)
+				if (Roads->ExtraSeconds[EdgeIndex] < MainSeconds && !Roads->TaxiwayRoad[EdgeIndex] && Zone[Next] == INDEX_NONE)
 				{
 					Zone[Next] = NumZones;
 					Open.Add(Next);
@@ -621,8 +659,8 @@ bool URoadTrafficSubsystem::StartTrip(FCar& Car, const TArray<FVector>& Lead)
 	// airport's own cars and the marechaussee on a round past three places, then back home and stay there a while
 	auto DriveTo = [this, &Car, &Lead, NotFirst](int32 Target)
 	{
-		const bool bReach = PartOf[Target] == PartOf[Car.Node] || Car.Model == TEXT("LVNL");   // LVNL also over its own roads
-		const TArray<FRoadStep> Route = Target != Car.Node && bReach ? Roads->FindRoute(Car.Node, Target, NotFirst) : TArray<FRoadStep>();
+		const bool bReach = PartOf[Target] == PartOf[Car.Node] || IsBright(Car.Model);   // the bright ones over the whole network
+		const TArray<FRoadStep> Route = Target != Car.Node && bReach ? Roads->FindRoute(Car.Node, Target, NotFirst, MayCross(Car)) : TArray<FRoadStep>();
 		return Route.Num() > 0 && DriveRoute(Car, Lead, Route);
 	};
 	while (Car.Stops.Num() > 0)
@@ -671,7 +709,7 @@ bool URoadTrafficSubsystem::StartTrip(FCar& Car, const TArray<FVector>& Lead)
 		{
 			continue;
 		}
-		const TArray<FRoadStep> Route = Roads->FindRoute(Car.Node, Target, NotFirst);
+		const TArray<FRoadStep> Route = Roads->FindRoute(Car.Node, Target, NotFirst, MayCross(Car));
 		float Length = 0.f;
 		for (const FRoadStep& Step : Route)
 		{
@@ -696,6 +734,10 @@ bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, c
 	if (!Vehicle || Route.Num() == 0)
 	{
 		return false;
+	}
+	if (Algo::AnyOf(Route, [this](const FRoadStep& Step) { return CrossesTaxiway.IsValidIndex(Step.Edge) && CrossesTaxiway[Step.Edge]; }))
+	{
+		TaxiwayTrips.FindOrAdd(Vehicle->Body->GetStaticMesh() ? Vehicle->Body->GetStaticMesh()->GetFName() : NAME_None)++;
 	}
 	struct FFeature
 	{
@@ -862,8 +904,9 @@ void URoadTrafficSubsystem::Release(FCar& Car)
 	}
 }
 
-bool URoadTrafficSubsystem::AircraftNear(const FVector& Point, float Radius) const
+float URoadTrafficSubsystem::AircraftNear(const FVector& Point, float Radius) const
 {
+	float Widest = -1.f;
 	for (const FPlane& Plane : Planes)
 	{
 		if (Plane.Speed < 30.f)
@@ -873,7 +916,8 @@ bool URoadTrafficSubsystem::AircraftNear(const FVector& Point, float Radius) con
 		const float Dist = float(FMath::PointDistToSegment(Point, Plane.Tail, Plane.Nose));
 		if (Dist < Plane.HalfSpan + 2500.f)
 		{
-			return true;   // over the road or close to it
+			Widest = FMath::Max(Widest, Plane.HalfSpan);   // over the road or close to it
+			continue;
 		}
 		// Coming this way: within reach of the next few seconds
 		if (Dist < Radius + Plane.Speed * 8.f)
@@ -882,11 +926,11 @@ bool URoadTrafficSubsystem::AircraftNear(const FVector& Point, float Radius) con
 			const FVector ToPoint = (Point - Plane.Location).GetSafeNormal2D();
 			if ((Travel | ToPoint) > -0.2f || Dist < 6000.f)
 			{
-				return true;
+				Widest = FMath::Max(Widest, Plane.HalfSpan);
 			}
 		}
 	}
-	return false;
+	return Widest;
 }
 
 void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<FIntPoint, TArray<int32>>& Grid)
@@ -1038,21 +1082,23 @@ void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<F
 		break;
 	}
 
-	// Aircraft have right of way where the road crosses a taxiway or apron line
+	// Aircraft have right of way where the road crosses a taxiway or apron line: wait clear of its wing (half its span and
+	// 6 m from the line, at least 12 m; user 16-12-2026: "the aircraft always has right of way over a small vehicle")
 	for (const float Crossing : Car.Crossings)
 	{
-		const float Line = Crossing - Half - 1200.f;
-		if (Distance > Line + 50.f)
+		if (Distance > Crossing - Half - 1200.f + 50.f)
 		{
 			continue;   // already over the line: go on
 		}
-		if (Line - Distance > Brake + 3000.f)
+		if (Crossing - Half - 4600.f - Distance > Brake + 3000.f)
 		{
-			break;
+			break;   // the widest wing (an A380) still far
 		}
-		if (AircraftNear(Vehicle->PointAt(Crossing), 12000.f))
+		const float HalfSpan = AircraftNear(Vehicle->PointAt(Crossing), 12000.f);
+		const float Line = Crossing - Half - FMath::Max(1200.f, HalfSpan + 600.f);
+		if (HalfSpan >= 0.f && Distance <= Line + 50.f)
 		{
-			Limit(Line, 4);
+			Limit(Line, 4);   // past its line already (under where the wing comes): on and over, not stand there
 		}
 		break;
 	}
@@ -1166,9 +1212,25 @@ bool URoadTrafficSubsystem::SendErrand(AGroundVehicle* Vehicle, const TArray<FVe
 		return false;
 	}
 	const int32 Part = PartOf[Roads->Edges[JoinEdge].A];
-	if (!Roads->FindNearest(Approach[0], ExitEdge, ExitAlong, [this, Part](int32 Edge) { return PartOf[Roads->Edges[Edge].A] == Part; }))
+	if (!Roads->FindNearest(Approach[0], ExitEdge, ExitAlong, [this, Part](int32 Edge) { return PartOf[Roads->Edges[Edge].A] == Part && !Roads->TaxiwayRoad[Edge]; }))
 	{
 		return false;
+	}
+	// Only the bright vehicles take a road over a taxiway (atc.BrightOnTaxiways). Is its work beyond one (a remote stand: no road
+	// on this side within 100 m of it), then the road over the taxiway after all, rather than straight over the apron
+	bool bOverTaxiway = !bBrightOnly;
+	if (!bOverTaxiway && FVector::Dist2D(PointOnLine(Roads->Edges[ExitEdge].Points, ExitAlong), Approach[0]) > 10000.f)
+	{
+		const int32 OpenPart = OpenPartOf[Roads->Edges[JoinEdge].A];
+		int32 Edge = INDEX_NONE;
+		float Along = 0.f;
+		if (Roads->FindNearest(Approach[0], Edge, Along, [this, OpenPart](int32 Each) { return OpenPartOf[Roads->Edges[Each].A] == OpenPart; })
+			&& FVector::Dist2D(PointOnLine(Roads->Edges[Edge].Points, Along), Approach[0]) < FVector::Dist2D(PointOnLine(Roads->Edges[ExitEdge].Points, ExitAlong), Approach[0]) - 5000.f)
+		{
+			ExitEdge = Edge;
+			ExitAlong = Along;
+			bOverTaxiway = true;
+		}
 	}
 	// The shortest way: each way along the road it joins (not against a one-way road), each way along the one it leaves.
 	// Against the way it faces when it joins, or the way it must go when it leaves: much longer (no U-turn on the spot)
@@ -1209,7 +1271,7 @@ bool URoadTrafficSubsystem::SendErrand(AGroundVehicle* Vehicle, const TArray<FVe
 			else
 			{
 				const FRoadStep First{ JoinEdge, bJoinForward }, Last{ ExitEdge, bExitForward };
-				const TArray<FRoadStep> Middle = Roads->FindRoute(Roads->EndOf(First), Roads->StartOf(Last), JoinEdge);
+				const TArray<FRoadStep> Middle = Roads->FindRoute(Roads->EndOf(First), Roads->StartOf(Last), JoinEdge, bOverTaxiway);
 				if (Middle.Num() == 0 && Roads->EndOf(First) != Roads->StartOf(Last))
 				{
 					continue;
@@ -1311,8 +1373,18 @@ FString URoadTrafficSubsystem::Describe() const
 	{
 		Errands += Car.bErrand ? 1 : 0;
 	}
-	return FString::Printf(TEXT("%d vehicles (%d on an errand: buses): %d driving (%.0f km/h on average), waiting for a vehicle ahead %d, a junction %d, a stop %d, an aircraft %d; %d at work; %d in a tunnel; %d junctions taken"),
-		Cars.Num(), Errands, Driving, Cars.Num() > 0 ? SpeedSum / Cars.Num() * 0.036f : 0.f, Why[1], Why[2], Why[3], Why[4], Why[5], Hidden, Held);
+	FString Crossed;
+	for (const TPair<FName, int32>& Each : TaxiwayTrips)
+	{
+		Crossed += FString::Printf(TEXT("%s%s %d"), Crossed.IsEmpty() ? TEXT("") : TEXT(", "), *Each.Key.ToString().Replace(TEXT("SM_Veh_"), TEXT("")), Each.Value);
+	}
+	return FString::Printf(TEXT("%d vehicles (%d on an errand: buses): %d driving (%.0f km/h on average), waiting for a vehicle ahead %d, a junction %d, a stop %d, an aircraft %d; %d at work; %d in a tunnel; %d junctions taken; routes over a taxiway: %s"),
+		Cars.Num(), Errands, Driving, Cars.Num() > 0 ? SpeedSum / Cars.Num() * 0.036f : 0.f, Why[1], Why[2], Why[3], Why[4], Why[5], Hidden, Held, Crossed.IsEmpty() ? TEXT("none") : *Crossed);
+}
+
+bool URoadTrafficSubsystem::IsBright(FName Model)
+{
+	return Model == TEXT("Havendienst") || Model == TEXT("FollowMe") || Model == TEXT("LVNL");
 }
 
 void URoadTrafficSubsystem::Show(float Seconds) const

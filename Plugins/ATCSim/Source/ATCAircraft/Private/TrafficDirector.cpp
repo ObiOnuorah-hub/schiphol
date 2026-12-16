@@ -30,7 +30,7 @@
 #include "TimerManager.h"
 
 static TAutoConsoleVariable<FString> CVarRunways(TEXT("atc.Runways"), TEXT(""),
-	TEXT("Runway combination of the traffic: empty = the rotation (or the wind), else its name (EHAM: 27/24, 18R/24, Mixed, 18R/36C, 06/36L, 18L/24)"));
+	TEXT("Runway combination of the traffic: empty = the rotation (or the wind), else its name (EHAM: 27/24, 18R/24, 18R/18L, Mixed, 18R/36C, 06/36L)"));
 
 static TAutoConsoleVariable<int32> CVarPeakHour(TEXT("atc.PeakHour"), -1,
 	TEXT("Peak hour (land 18R and 18C, depart 24 and 18L, more landings): -1 (default) by the clock (the director's PeakHours), 1 always, 0 never"));
@@ -44,7 +44,8 @@ ATrafficDirector::ATrafficDirector()
 	// Schiphol's real configurations, one after the other (user 08-12-2026). The gates depart from 24 or 36L in the map's own
 	// plan; the map says where they go instead. A landing runway never gets departures the other way (18R = 36L, 06 = 24).
 	// The order: none lands where the one before departs the other way, so every change is at once (06/36L after 18R/36C:
-	// after 18L/24 the departures for 24 kept 06 free for its whole 5 minutes, live run 08-12-2026)
+	// after a combination departing from 24 the departures kept 06 free for its whole 5 minutes, live run 08-12-2026).
+	// Nothing lands on 18L (user 16-12-2026: "no aircraft land on runway 18L"; the Aalsmeerbaan is for departures there)
 	auto Add = [this](const TCHAR* Name, const TCHAR* Arrival, TMap<FString, FString> Departures)
 	{
 		FRunwayCombination& Combination = RunwayCombinations.AddDefaulted_GetRef();
@@ -54,10 +55,12 @@ ATrafficDirector::ATrafficDirector()
 	};
 	Add(TEXT("27/24"), TEXT("27"), { { TEXT("36L"), TEXT("24") } });
 	Add(TEXT("18R/24"), TEXT("18R"), { { TEXT("36L"), TEXT("24") } });
+	// Land on the Polderbaan, depart from the Aalsmeerbaan 18L (user 16-12-2026: "18L also as a departure runway, with landings on
+	// the Polderbaan, as a phase")
+	Add(TEXT("18R/18L"), TEXT("18R"), { { TEXT("36L"), TEXT("18L") }, { TEXT("24"), TEXT("18L") } });
 	Add(TEXT("Mixed"), TEXT("18R"), { { TEXT("36L"), TEXT("36C") } });   // departures 24 and 36C
 	Add(TEXT("18R/36C"), TEXT("18R"), { { TEXT("24"), TEXT("36C") }, { TEXT("36L"), TEXT("36C") } });
 	Add(TEXT("06/36L"), TEXT("06"), { { TEXT("24"), TEXT("36L") } });
-	Add(TEXT("18L/24"), TEXT("18L"), { { TEXT("36L"), TEXT("24") } });
 	// The peak hour (user 09-12-2026): landings on 18R and 18C in turn, departures from 24 and the Aalsmeerbaan 18L. Only in
 	// the peak hours, never in the rotation
 	Add(TEXT("Peak"), TEXT("18R"), { { TEXT("36L"), TEXT("18L") } });
@@ -237,7 +240,7 @@ void ATrafficDirector::UpdateRunwayCombination()
 			: *FString::Printf(TEXT("wind %03.0f/%.0f kt"), Traffic ? Traffic->WindFromDeg : 0.f, Traffic ? Traffic->WindSpeedKt : 0.f));
 	}
 	// The departures change at once, the landings once no departure goes the other way on their new runway any more (it was
-	// a departure runway before: 18L/24 -> 06/36L lands on 18L until the last one for 24 is gone)
+	// a departure runway before: 18R/24 -> 06/36L lands on 18R until the last one for 24 is gone)
 	const FString Wanted = GetRunwayCombination() ? GetRunwayCombination()->Arrival : FString();
 	if (Wanted != ArrivalRunway)
 	{

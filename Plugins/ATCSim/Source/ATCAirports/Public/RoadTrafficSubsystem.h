@@ -129,10 +129,20 @@ private:
 		const TArray<FVector>& Tail = TArray<FVector>());
 	UStaticMesh* Model(FName Name);
 	void UpdateCar(int32 Index, float DeltaTime, const TMap<FIntPoint, TArray<int32>>& Grid);
-	bool AircraftNear(const FVector& Point, float Radius) const;
+	/** The half span (cm) of a moving aircraft over or coming to Point; below 0: none. */
+	float AircraftNear(const FVector& Point, float Radius) const;
 	void Release(FCar& Car);
-	/** The taxiways each road crosses (URoadNetworkData::ExtraSeconds) and the roads round the buildings (bHome). */
+	/** The taxiways each road crosses (URoadNetworkData::ExtraSeconds, TaxiwayRoad) and the roads round the buildings (bHome). */
 	void CostTaxiways();
+	/** Yellow, with a beacon: havendienst, follow-me, LVNL. Only they cross a taxiway (atc.BrightOnTaxiways). */
+	static bool IsBright(FName Model);
+	bool MayCross(const FCar& Car) const { return !bBrightOnly || IsBright(Car.Model); }
+	/** atc.BrightOnTaxiways at the start of play. */
+	bool bBrightOnly = true;
+	/** Per road: it crosses a taxiway or runway with a name (also with atc.BrightOnTaxiways 0, to count). */
+	TArray<bool> CrossesTaxiway;
+	/** Per model: how many routes went over a taxiway (ATC.Roads). */
+	TMap<FName, int32> TaxiwayTrips;
 
 	UPROPERTY(Transient)
 	TObjectPtr<URoadNetworkData> Roads;
@@ -149,6 +159,8 @@ private:
 	TArray<int32> ClusterHolder;
 	/** Per node its part of the network (a road on grass in the map may have cut it in parts); per part its nodes and dead ends. */
 	TArray<int32> PartOf;
+	/** The same, with the roads over a taxiway (only an errand to a remote stand takes one: SendErrand). */
+	TArray<int32> OpenPartOf;
 	TArray<TArray<int32>> PartNodes;
 	TArray<TArray<int32>> PartDeadEnds;
 	/** The roads round the terminal and the piers (no main taxiway crossed to get there): the trips start and end here. */

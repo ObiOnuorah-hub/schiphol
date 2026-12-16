@@ -60,7 +60,7 @@ int32 URoadNetworkData::Rank(FName Kind)
 	return Kind == Residential || Kind == Unclassified || Kind == LivingStreet ? 1 : 0;
 }
 
-TArray<FRoadStep> URoadNetworkData::FindRoute(int32 From, int32 To, int32 NotFirst) const
+TArray<FRoadStep> URoadNetworkData::FindRoute(int32 From, int32 To, int32 NotFirst, bool bBright) const
 {
 	TArray<FRoadStep> Route;
 	if (!Nodes.IsValidIndex(From) || !Nodes.IsValidIndex(To) || From == To)
@@ -96,7 +96,7 @@ TArray<FRoadStep> URoadNetworkData::FindRoute(int32 From, int32 To, int32 NotFir
 		const float Junction = Nodes[Here.Node].Edges.Num() >= 3 ? 3.f : 0.f;
 		for (const int32 EdgeIndex : Nodes[Here.Node].Edges)
 		{
-			if (Here.Node == From && EdgeIndex == NotFirst)
+			if ((Here.Node == From && EdgeIndex == NotFirst) || (!bBright && TaxiwayRoad.IsValidIndex(EdgeIndex) && TaxiwayRoad[EdgeIndex]))
 			{
 				continue;
 			}

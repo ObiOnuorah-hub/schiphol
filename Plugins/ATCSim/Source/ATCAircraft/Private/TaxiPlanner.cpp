@@ -66,6 +66,9 @@ namespace ATCTaxiPlanner
 		return false;
 	}
 
+	/** The taxiway between Z and the de-icing pads south of 36C. */
+	const FName DeIcingLink(TEXT("W"));
+
 	float StepCost(const UTaxiGraphData& Graph, const FTaxiPlanRequest& Request, int32 EdgeIndex, bool bReverse, const TSet<int32>& OwnLeadIn)
 	{
 		const FTaxiGraphEdge& Edge = Graph.Edges[EdgeIndex];
@@ -118,6 +121,12 @@ namespace ATCTaxiPlanner
 		if (Graph.OnEmptyApron(EdgeIndex))
 		{
 			Factor *= FMath::Max(1.f, CVarEmptyApronFactor.GetValueOnAnyThread());
+		}
+		// W south of 36C is the way to and from the de-icing pads; through traffic follows Z round the outer bend (user
+		// 16-12-2026, with a photo: "this line behind runway 36C like this"; the 18R landings cut through over W)
+		else if (Edge.Taxiway == DeIcingLink && Graph.NearEmptyApron(EdgeIndex))
+		{
+			Factor *= 3.f;
 		}
 		// Keep right: on the wrong one of a pair of taxiways a metre counts double. Against the one-way of A and B (the
 		// chart's standard routing; 11-12-2026 the A-apron departures drove up to 270 m against A to reach B): 20 times

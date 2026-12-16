@@ -360,7 +360,7 @@ namespace ATCCommands
 			UE_LOG(LogATC, Warning, TEXT("ATC.CheckPlanned landings: no traffic, traffic director or taxi network here"));
 			return;
 		}
-		TArray<FString> Ends = { TEXT("27"), TEXT("06"), TEXT("18C"), TEXT("18R"), TEXT("18L") };
+		TArray<FString> Ends = { TEXT("27"), TEXT("06"), TEXT("18C"), TEXT("18R") };
 		if (Args.Num() > 1 && Args[1] != TEXT("all") && Args[1] != TEXT("show") && Args[1] != TEXT("points"))
 		{
 			Ends = { Args[1] };

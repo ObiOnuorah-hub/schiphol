@@ -51,6 +51,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.TaxiRules` | Hoeveel geplande taxiroutes de regels van de grondkaart volgen (eenrichting A/B, vaste ingangen), met `atc.CheckTaxiRules 1`; `reset` = opnieuw tellen |
 | `ATC.GroundTasks` | De depots van tankwagens en catering: hoeveel er staan, en wat elke rijdende doet (naar welk toestel). `look fuel` of `look catering` = bovenaanzicht van een toestel waar er een werkt |
 | `ATC.VehicleView Pushback 2 20 40` | Camera naast het 2e zichtbare voertuig met model `SM_Veh_Pushback`, 20 m eraf, 40 graden opzij (voor plaatjes); `off` = terug |
+| `ATC.RightOfWay start` | Telt hoe vaak een voertuig vóór een taxiënd vliegtuig staat of rijdt (zijn volgende 4 s), per model en plek; `ATC.RightOfWay` = de uitslag |
 | `ATC.OnTaxiways start` | Meet hoeveel meter de grondvoertuigen lángs een taxibaan rijden; `ATC.OnTaxiways` = de uitslag per model en plek |
 | `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
@@ -290,16 +291,17 @@ ze over de lead-in-lijn binnen en zijn alle gates opnieuw gebouwd.
 
 ## Banen: elke 5 minuten een andere combinatie
 Er is geen weer, dus de director wisselt zelf de banen (08-12-2026): elke 5 minuten de volgende combinatie
-(`ATrafficDirector::RunwayCombinations`, echte Schiphol-combinaties). Zo krijgt elke baan verkeer.
+(`ATrafficDirector::RunwayCombinations`, echte Schiphol-combinaties). Zo krijgt elke baan verkeer. Op 18L landt niemand
+(16-12-2026: de Aalsmeerbaan is daar alleen om te starten).
 
 | Combinatie | Landen | Starten |
 |---|---|---|
 | 27/24 (begin) | 27 | 24 |
 | 18R/24 | 18R | 24 |
+| 18R/18L | 18R | 18L |
 | Mixed | 18R | 24 en 36C |
 | 18R/36C | 18R | 36C |
 | 06/36L | 06 | 36L |
-| 18L/24 | 18L | 24 |
 | Piek (alleen in de spits) | 18R en 18C om en om | 24 en 18L |
 
 De gates starten in de kaart van 24 of 36L. De combinatie zegt waar ze nu heen gaan (bv. 18R/36C: 24 → 36C en 36L → 36C).
@@ -373,6 +375,9 @@ tot 15 m naast de lijn. Nu lijnt 24 op bij de drempel via S7E (soms tot 300 m me
 **Lege platforms.** Een platform zonder standplaatsen (de de-icing platforms ten zuiden van 36C) kost 4 keer de lengte (`atc.EmptyApronFactor`).
 Zo rijden ze over de buitenste taxibaan eromheen, niet schuin over het platform. Een lijn telt als "leeg platform" als hij binnen 30 m ligt
 van een platformlijn die meer dan 120 m van elke standplaats ligt (`UTaxiGraphData::OnEmptyApron`).
+**W achter 36C (16-12-2026).** W tussen Z en de de-icing platforms is alleen voor verkeer naar die platforms. Binnen 250 m ervan kost W
+3 keer de lengte (`NearEmptyApron`). Zo rijden de landingen van 18R rechtdoor over Z en door de buitenbocht naar de stopstreep,
+zoals op de foto (eerst 74 van de 143 binnendoor over W, nu alle 74 over Z).
 
 **Hele route vanaf de gate (stap C).** Zodra een vertrek bij de gate staat (bij de start, of als een aankomst geparkeerd is), plant de director
 zijn hele weg: pushback, taxi, stopstreep en opstellen (`PrePlan`, één per kwart seconde). Bij `Depart` wordt alleen opnieuw gepland
@@ -394,7 +399,10 @@ baan en in de lucht. De lamp zelf maak je met `ATC.CreateAircraftLights`.
 
 **Grondvoertuigen** (`UGroundServiceSubsystem`, `AGroundVehicle`): per stand een duwtruck, tankwagen, catering, transportband en bagage, bij grote
 toestellen en vracht containerladers. Ze komen als de motoren uit zijn, gaan weg als de deuren dichtgaan en wachten op rijdende vliegtuigen.
-Een follow-me-auto brengt A380's, 747's en soms een andere naar de gate. In sneeuw komen de de-icingwagens. Uit: `atc.GroundVehicles 0`.
+**Vliegtuig gaat altijd voor (16-12-2026).** Een voertuig rijdt niet op de weg van een rijdend vliegtuig: zijn romp en de komende
+15 m + 12 s van zijn eigen lijn, dus ook door de bocht (`FAircraftWay`, `AGroundVehicle::MustWait`). Staat het er al op, dan rijdt het
+door en eruit. `ATC.RightOfWay start` telt hoe vaak er toch een voertuig vóór een taxiënd vliegtuig staat.
+Een follow-me-auto brengt elke A380, één op de drie 747's en soms een andere naar de gate. In sneeuw komen de de-icingwagens. Uit: `atc.GroundVehicles 0`.
 Modellen: `Art/Voertuigen`.
 
 **De voertuigen zelf (15-12-2026).** Alle grondvoertuigen zijn in Blender nagebouwd naar foto's van Schiphol (`Art/Voertuigen/gse_blender.py`,
@@ -714,6 +722,9 @@ onderhoud, follow-me en vrachtwagens (`atc.RoadVehicles`, standaard 30). Niet op
 - **Rechts houden:** elk voertuig rijdt 1,7 m rechts van het midden (op een smalle dienstweg 1,1 m), op eenrichtingswegen in het midden.
 - **Afstand houden:** remt voor wie voor hem rijdt (ook vliegtuigen en andere grondvoertuigen), 3 m tussenruimte.
 - **Kruisingen:** één voertuig tegelijk op een kruising. Wie van een kleinere weg komt, stopt eerst even.
+- **Alleen fel over een taxibaan (16-12-2026):** een weg over een taxibaan of baan met een naam is alleen voor havendienst, follow-me en
+  LVNL (geel, zwaailicht). De rest blijft aan zijn kant (`URoadNetworkData::TaxiwayRoad`, `atc.BrightOnTaxiways 0` = iedereen). Een bus,
+  tankwagen of catering naar een verre opstelplaats zonder weg aan deze kant (binnen 100 m) neemt die weg toch, liever dan dwars over het platform.
 - **Taxibanen:** waar een weg een taxibaan kruist, wacht het voertuig 12 m ervoor zolang er een vliegtuig binnen 120 m is.
 - **Tunnels:** onder de taxibanen door is een voertuig onzichtbaar. De hellingen naar de tunnels (tot -6 m) volgen de map.
 - **Rond het gebouw (15-12-2026):** een weg over een taxibaan kost in de routeplanner extra tijd: over een hoofdtaxibaan (alleen letters:
