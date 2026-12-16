@@ -24,8 +24,10 @@ function find(line, at) {
   const seen = new Set();
   for (let k = 1; k < line.length; k++) {
     const p = line[k - 1], q = line[k];
-    if (Math.hypot(p[0] - at[0], p[1] - at[1]) > 60) continue;
     const sl = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, t = [(q[0] - p[0]) / sl, (q[1] - p[1]) / sl];
+    // Skip segments that stay more than 60 m away (a long straight edge can start far away and still end at the stand)
+    const w = Math.max(0, Math.min(sl, (at[0] - p[0]) * t[0] + (at[1] - p[1]) * t[1]));
+    if (Math.hypot(p[0] + t[0] * w - at[0], p[1] + t[1] * w - at[1]) > 60) continue;
     grid.query((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, sl / 2 + 5, i => {
       if (seen.has(i)) return;
       const b = bars[i];
@@ -37,8 +39,10 @@ function find(line, at) {
       const v = ((b.a[0] - p[0]) * t[1] - (b.a[1] - p[1]) * t[0]) / den;      // along the bar
       const len = Math.hypot(b.b[0] - b.a[0], b.b[1] - b.a[1]);
       if (u < -0.3 || u > sl + 0.3 || v < -1.2 || v > len + 1.2) return;   // the bar reaches the line (a half may stop beside it)
+      const m = [p[0] + t[0] * u, p[1] + t[1] * u];
+      if (Math.hypot(m[0] - at[0], m[1] - at[1]) > 60) return;
       seen.add(i);
-      out.push([p[0] + t[0] * u, p[1] + t[1] * u]);
+      out.push(m);
     });
   }
   // One per bar: the two halves of a bar meet the line at the same place
