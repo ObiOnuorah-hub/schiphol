@@ -495,6 +495,8 @@ float UTaxiControllerComponent::GetTrafficSpeedLimit(float DeltaTime, float& Out
 		Limit = FMath::Min(Limit, StopCurve(Decel, Reserved - 200.f, Movement->Speed));
 		OutStopRoomCm = FMath::Min(OutStopRoomCm, Reserved - 200.f);
 	}
+	LastTrafficRoomCm = Blocker ? Gap - Separation : BIG_NUMBER;
+	LastReservedRoomCm = Authority < BIG_NUMBER ? Reserved - 200.f : BIG_NUMBER;
 
 	// Report only traffic that is close enough to matter, not everything within look-ahead
 	AActor* Relevant = Blocker && Gap < Separation + 10000.f ? Blocker : nullptr;

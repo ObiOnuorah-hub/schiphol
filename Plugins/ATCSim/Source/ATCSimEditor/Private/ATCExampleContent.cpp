@@ -739,7 +739,8 @@ namespace ATCExample
 		const FHandlingRow Rows[] = {
 			//  type   Vr             pitch        deg/s  roll (m)         climb  cushion flare  float        nose  down  steer jerk  roll  taxi  acc   dec   lat
 			{ E190, V2(125, 145), V2(12, 15), 3.0f, V2(950, 1250),  8.0f, 0.15f,  8.5f, V2(0, 20),   1.0f, 2.2f, 0.30f, 0.60f, 6.0f, 25.f, 0.55f, 1.00f, 0.31f },
-			{ AT75, V2(105, 115), V2(8, 10),  3.0f, V2(900, 1200),  7.0f, 0.10f,  6.0f, V2(0, 20),   1.0f, 2.2f, 0.28f, 0.60f, 6.0f, 20.f, 0.60f, 1.00f, 0.31f },
+			// The ATR taxis like the E190 (17-12-2026: at 20 kt it was 94 s on the runway, 13 s longer than an E190, and the next landing came within 1 km)
+			{ AT75, V2(105, 115), V2(8, 10),  3.0f, V2(900, 1200),  7.0f, 0.10f,  6.0f, V2(0, 20),   1.0f, 2.2f, 0.28f, 0.60f, 6.0f, 25.f, 0.60f, 1.00f, 0.31f },
 			{ A320, V2(135, 155), V2(10, 12), 2.6f, V2(1300, 1600), 7.0f, 0.35f, 10.5f, V2(0, 40),   1.5f, 1.7f, 0.42f, 0.50f, 5.5f, 25.f, 0.50f, 0.95f, 0.29f },
 			{ B738, V2(135, 155), V2(10, 12), 2.6f, V2(1350, 1700), 7.0f, 0.35f, 10.5f, V2(0, 40),   1.5f, 1.7f, 0.42f, 0.50f, 5.5f, 25.f, 0.50f, 0.95f, 0.29f },
 			{ B788, V2(145, 165), V2(10, 12), 2.3f, V2(1700, 2000), 7.5f, 0.60f, 13.0f, V2(10, 70),  2.0f, 1.3f, 0.60f, 0.38f, 4.2f, 23.f, 0.42f, 0.85f, 0.26f },

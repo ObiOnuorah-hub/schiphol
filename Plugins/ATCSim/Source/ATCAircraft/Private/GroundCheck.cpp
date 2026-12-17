@@ -171,8 +171,20 @@ namespace
 				if (Change < -150.f)
 				{
 					++Check.HardBrakes;
-					LogOnce(TEXT("braking"), FString::Printf(TEXT("%s brakes %.1f m/s2 from %.0f kt at (%.0f, %.0f) m"), *Callsign.ToString(), -Change / 100.f, Seen.Speed / ATCUnits::KnotsToCms,
-						Location.X / 100.f, Location.Y / 100.f));
+					// What it stops for: the traffic ahead, or the end of its reservation (and who holds the next piece)
+					AActor* Ahead = nullptr;
+					AActor* Holder = nullptr;
+					float TrafficRoom = BIG_NUMBER, ReservedRoom = BIG_NUMBER;
+					Aircraft->TaxiController->GetStopReason(Ahead, TrafficRoom, Holder, ReservedRoom);
+					auto Who = [](AActor* Actor)
+					{
+						const AATCAircraft* Other = Cast<AATCAircraft>(Actor);
+						return Other ? Other->Identity->Callsign.ToString() : GetNameSafe(Actor);
+					};
+					auto Meters = [](float Cm) { return Cm < BIG_NUMBER ? FString::Printf(TEXT("%.1f"), Cm / 100.f) : FString(TEXT("-")); };
+					LogOnce(TEXT("braking"), FString::Printf(TEXT("%s brakes %.1f m/s2 from %.0f kt at (%.0f, %.0f) m; traffic %s room %s m, reservation room %s m (next piece %s)"),
+						*Callsign.ToString(), -Change / 100.f, Seen.Speed / ATCUnits::KnotsToCms, Location.X / 100.f, Location.Y / 100.f,
+						*Who(Ahead), *Meters(TrafficRoom), *Meters(ReservedRoom), *Who(Holder)));
 				}
 				else if (Change > 150.f)
 				{

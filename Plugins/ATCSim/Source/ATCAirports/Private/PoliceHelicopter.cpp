@@ -34,7 +34,7 @@ namespace
 	TAutoConsoleVariable<float> CVarHeliLookMeters(TEXT("atc.HeliLookMeters"), 40.f,
 		TEXT("How much is in the picture across with atc.HeliLook -1/-2 (m): 40 the helicopter, a few hundred its searchlight on the ground too"));
 
-	constexpr double Gravity = 981.0;
+	constexpr double HeliGravity = 981.0;
 	constexpr double HoverCheckCm = 150.0;     // the hover check just after lifting
 	constexpr double TaxiHeightCm = 700.0;     // hover taxi over the strip (over the other helicopter's spot)
 	constexpr double ClimbHoverCm = 1500.0;    // straight up from the H before it goes forward (buildings around)
@@ -70,14 +70,14 @@ namespace
 		return Kinds[Kind == EPoliceHeli::AW139 ? 1 : 0];
 	}
 
-	double Smooth(double X)
+	double HeliSmooth(double X)
 	{
 		X = FMath::Clamp(X, 0.0, 1.0);
 		return X * X * (3.0 - 2.0 * X);
 	}
 
 	/** Ornstein-Uhlenbeck, like the flyby: drifts at random and is always pulled back to 0. */
-	float Wander(float Value, float Sigma, float Tau, float Dt, FRandomStream& Random)
+	float HeliWander(float Value, float Sigma, float Tau, float Dt, FRandomStream& Random)
 	{
 		const float U1 = FMath::Max(Random.FRand(), 1e-6f);
 		const float Gauss = FMath::Sqrt(-2.f * FMath::Loge(U1)) * FMath::Cos(2.f * PI * Random.FRand());
@@ -437,10 +437,10 @@ FVector APoliceHelicopter::Towards(const FVector& Target, float MaxSpeed, float 
 void APoliceHelicopter::Fly(const FVector& DesiredVelocity, float MaxAccelH, float Dt)
 {
 	// Gusty air: stronger with speed and height, little near the ground
-	const float Air = float(0.4 + 0.6 * Smooth((Location.Z - Pad.Z) / 3000.0));
-	Gust.X = Wander(Gust.X, 30.f * Air, 1.5f, Dt, Random);
-	Gust.Y = Wander(Gust.Y, 30.f * Air, 1.3f, Dt, Random);
-	Gust.Z = Wander(Gust.Z, 22.f * Air, 1.1f, Dt, Random);
+	const float Air = float(0.4 + 0.6 * HeliSmooth((Location.Z - Pad.Z) / 3000.0));
+	Gust.X = HeliWander(Gust.X, 30.f * Air, 1.5f, Dt, Random);
+	Gust.Y = HeliWander(Gust.Y, 30.f * Air, 1.3f, Dt, Random);
+	Gust.Z = HeliWander(Gust.Z, 22.f * Air, 1.1f, Dt, Random);
 
 	// He sees where he is and how fast he goes a moment late, and corrects towards what he wants
 	const float Late = FMath::Min(Dt / Reaction, 1.f);
@@ -487,7 +487,7 @@ void APoliceHelicopter::Step(float Dt)
 	const float Track = Speed > 1.0 ? float(FMath::RadiansToDegrees(FMath::Atan2(Velocity.Y, Velocity.X))) : Yaw;
 	// The nose: where the pilot wants it in a hover, along the way it flies when it goes forward
 	auto Heading = [&](float HoverYaw) {
-		const float W = float(Smooth((Speed - 600.0) / 1200.0));
+		const float W = float(HeliSmooth((Speed - 600.0) / 1200.0));
 		TurnTowards(HoverYaw + FMath::FindDeltaAngleDegrees(HoverYaw, Track) * W, 25.f, Dt);
 	};
 	auto Clear = [&](const TCHAR* Holding) -> bool {
@@ -636,7 +636,7 @@ void APoliceHelicopter::Step(float Dt)
 			LightTarget = Location + FRotator(0.0, Yaw, 0.0).Vector() * 30000.0 - FVector(0.0, 0.0, Location.Z - Pad.Z);
 		}
 		// Speed builds up as it climbs away from the H
-		const float MaxAccel = Phase == EPhase::Departure ? float(120.0 + 120.0 * Smooth(InPhase / 10.0)) : 250.f;
+		const float MaxAccel = Phase == EPhase::Departure ? float(120.0 + 120.0 * HeliSmooth(InPhase / 10.0)) : 250.f;
 		Fly(Desired, MaxAccel, Dt);
 		Heading(YawTo(Location, Mission));
 		if (!bPatrol && Speed > 3000.0)
@@ -830,15 +830,15 @@ void APoliceHelicopter::UpdatePose(float Dt)
 {
 	const bool bFlying = !IsOnGround() && Phase != EPhase::Away;
 	const float Air = bFlying ? 1.f : 0.f;
-	RollWobble = Wander(RollWobble, 0.7f * Air, 0.8f, FMath::Max(Dt, 1e-3f), Random);
-	PitchWobble = Wander(PitchWobble, 0.45f * Air, 1.0f, FMath::Max(Dt, 1e-3f), Random);
-	YawWobble = Wander(YawWobble, 0.6f * Air, 1.2f, FMath::Max(Dt, 1e-3f), Random);
+	RollWobble = HeliWander(RollWobble, 0.7f * Air, 0.8f, FMath::Max(Dt, 1e-3f), Random);
+	PitchWobble = HeliWander(PitchWobble, 0.45f * Air, 1.0f, FMath::Max(Dt, 1e-3f), Random);
+	YawWobble = HeliWander(YawWobble, 0.6f * Air, 1.2f, FMath::Max(Dt, 1e-3f), Random);
 
 	// The rotor carries it and pulls it along: it tilts with the acceleration; nose a little up in a hover, down when fast
 	const FVector Forward = FRotator(0.0, Yaw, 0.0).Vector();
 	const FVector Right(-Forward.Y, Forward.X, 0.0);
-	const FVector Lift = SmoothAccel + FVector(0.0, 0.0, Gravity);
-	const double Fast = Smooth(Velocity.Size2D() / (110.0 * ATCUnits::KnotsToCms));
+	const FVector Lift = SmoothAccel + FVector(0.0, 0.0, HeliGravity);
+	const double Fast = HeliSmooth(Velocity.Size2D() / (110.0 * ATCUnits::KnotsToCms));
 	const float PitchGoal = bFlying ? float(-0.75 * FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(Lift, Forward), Lift.Z)) + 3.0 - 8.0 * Fast) + PitchWobble : 0.f;
 	const float RollGoal = bFlying ? float(FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(Lift, Right), Lift.Z))) + RollWobble : 0.f;
 	const float Ease = Dt > 0.f ? FMath::Min(Dt / 0.35f, 1.f) : 1.f;
@@ -859,7 +859,7 @@ void APoliceHelicopter::UpdatePose(float Dt)
 	{
 		if (Part.bGear)
 		{
-			Part.Angle = Part.Value * Smooth(Gear);
+			Part.Angle = Part.Value * HeliSmooth(Gear);
 		}
 		else
 		{

@@ -474,16 +474,25 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCLandingTest, "ATCSim.Aircraft.LandingRollou
  */
 bool FATCLandingTest::RunTest(const FString& Parameters)
 {
-	TMap<FString, float> NoseDown;
-	for (const TCHAR* ICAO : { TEXT("E190"), TEXT("B738"), TEXT("B77W"), TEXT("B744"), TEXT("A388") })
+	TMap<FString, float> NoseDown, OffRunway;
+	// Which landing gets a gusty crosswind comes from one series for the whole session, so it depends on the tests run
+	// before: the ATR and the E190 that are compared land without one
+	IConsoleVariable* CrosswindShare = IConsoleManager::Get().FindConsoleVariable(TEXT("atc.CrosswindShare"));
+	const float SessionShare = CrosswindShare ? CrosswindShare->GetFloat() : 0.f;
+	for (const TCHAR* ICAO : { TEXT("AT75"), TEXT("E190"), TEXT("B738"), TEXT("B77W"), TEXT("B744"), TEXT("A388") })
 	{
 		UAircraftTypeData* Type = ATCTest::FleetType(ICAO);
 		if (!TestNotNull(ICAO, Type))
 		{
 			continue;
 		}
+		const bool bCompared = FCString::Strcmp(ICAO, TEXT("AT75")) == 0 || FCString::Strcmp(ICAO, TEXT("E190")) == 0;
+		if (CrosswindShare)
+		{
+			CrosswindShare->Set(bCompared ? 0.f : SessionShare);
+		}
 		TArray<float> Touchdowns;
-		float NoseSeconds = 0.f;
+		float NoseSeconds = 0.f, OffSeconds = 0.f;
 		for (const TCHAR* Callsign : { TEXT("UAE201"), TEXT("UAE317"), TEXT("UAE455") })
 		{
 			UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimLandingWorld"));
@@ -500,7 +509,7 @@ bool FATCLandingTest::RunTest(const FString& Parameters)
 
 			const float Step = 1.f / 30.f;
 			float TouchdownX = 0.f, TouchdownPitch = 0.f, NoseTime = 0.f, MaxJump = 0.f, MaxYawStep = 0.f, MaxDecel = 0.f, MaxJerk = 0.f, MaxPitchRate = 0.f, Lowest = 0.f, HandoverKt = 0.f;
-			float LastYaw = 0.f, LastPitch = 0.f, LastSpeed = 0.f, LastDecel = 0.f, WindowSpeed = 0.f;
+			float LastYaw = 0.f, LastPitch = 0.f, LastSpeed = 0.f, LastDecel = 0.f, WindowSpeed = 0.f, DownAt = 0.f, ExitAt = 0.f, OffAt = 0.f;
 			bool bDown = false, bNoseDown = false, bRolling = false;
 			FString JumpAt;
 			FVector LastPlace = Aircraft->GetActorLocation();
@@ -518,6 +527,7 @@ bool FATCLandingTest::RunTest(const FString& Parameters)
 				if (!bDown && Aircraft->IsOnRunway())
 				{
 					bDown = true;
+					DownAt = Time;
 					TouchdownX = Place.X;
 					TouchdownPitch = Rotation.Pitch;
 					LastSpeed = Speed;
@@ -547,10 +557,12 @@ bool FATCLandingTest::RunTest(const FString& Parameters)
 					if (!bRolling && !Aircraft->IsLanding())
 					{
 						bRolling = true;
+						ExitAt = Time;
 						HandoverKt = Aircraft->Movement->Speed / ATCUnits::KnotsToCms;
 					}
 					if (bRolling && Aircraft->Movement->Distance > 25000.f)
 					{
+						OffAt = Time;
 						break;
 					}
 				}
@@ -560,8 +572,8 @@ bool FATCLandingTest::RunTest(const FString& Parameters)
 				LastSpeed = Speed;
 			}
 			const FString Who = FString::Printf(TEXT("%s %s"), ICAO, Callsign);
-			AddInfo(FString::Printf(TEXT("%s: touchdown at %.0f m, nose %.1f deg, nose down after %.1f s, %.1f deg/s at most, braking %.1f m/s2 (jerk %.1f m/s3), yaw %.1f deg/s, onto the exit at %.0f kt, largest jump %.1f cm %s"),
-				*Who, TouchdownX / 100.f, TouchdownPitch, NoseTime, MaxPitchRate, MaxDecel / 100.f, MaxJerk / 100.f, MaxYawStep, HandoverKt, MaxJump, *JumpAt));
+			AddInfo(FString::Printf(TEXT("%s: touchdown at %.0f m, nose %.1f deg, nose down after %.1f s, %.1f deg/s at most, braking %.1f m/s2 (jerk %.1f m/s3), yaw %.1f deg/s, onto the exit at %.0f kt %.1f s after touchdown, 250 m down it %.1f s later, largest jump %.1f cm %s"),
+				*Who, TouchdownX / 100.f, TouchdownPitch, NoseTime, MaxPitchRate, MaxDecel / 100.f, MaxJerk / 100.f, MaxYawStep, HandoverKt, ExitAt - DownAt, OffAt - ExitAt, MaxJump, *JumpAt));
 			TestTrue(*FString::Printf(TEXT("%s touched down and rolled onto the exit"), *Who), bDown && bRolling);
 			TestTrue(*FString::Printf(TEXT("%s on the main gear first (nose %.1f up)"), *Who, TouchdownPitch), TouchdownPitch > 3.5f);
 			TestTrue(*FString::Printf(TEXT("%s nose down slowly (%.1f s)"), *Who, NoseTime), NoseTime > 2.f && NoseTime < 12.f);
@@ -576,12 +588,22 @@ bool FATCLandingTest::RunTest(const FString& Parameters)
 			}
 			Touchdowns.Add(TouchdownX);
 			NoseSeconds += NoseTime / 3.f;
+			OffSeconds += (OffAt - ExitAt) / 3.f;
 			ATCTest::DestroyPlayWorld(World);
 		}
 		NoseDown.Add(ICAO, NoseSeconds);
+		OffRunway.Add(ICAO, OffSeconds);
+	}
+	if (CrosswindShare)
+	{
+		CrosswindShare->Set(SessionShare);
 	}
 	TestTrue(TEXT("a 777 lowers its nose slower than an E190"), NoseDown.FindRef(TEXT("B77W")) > NoseDown.FindRef(TEXT("E190")));
 	TestTrue(TEXT("an A380 slower than a 737"), NoseDown.FindRef(TEXT("A388")) > NoseDown.FindRef(TEXT("B738")));
+	// 17-12-2026: at 20 kt taxi speed the ATR stayed 13 s longer on 18R than an E190 and the next landing came within 1 km.
+	// Its rollout is a little longer (it touches down 10 kt slower), but from the exit on it is as quick
+	TestTrue(*FString::Printf(TEXT("the ATR 72 goes down the exit as quickly as an E190 (%.1f s, %.1f s)"), OffRunway.FindRef(TEXT("AT75")), OffRunway.FindRef(TEXT("E190"))),
+		OffRunway.FindRef(TEXT("AT75")) < OffRunway.FindRef(TEXT("E190")) + 1.f);
 	return true;
 }
 

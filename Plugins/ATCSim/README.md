@@ -52,7 +52,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.GroundTasks` | De depots van tankwagens en catering: hoeveel er staan, en wat elke rijdende doet (naar welk toestel). `look fuel` of `look catering` = bovenaanzicht van een toestel waar er een werkt |
 | `ATC.VehicleView Pushback 2 20 40` | Camera naast het 2e zichtbare voertuig met model `SM_Veh_Pushback`, 20 m eraf, 40 graden opzij (voor plaatjes); `off` = terug |
 | `ATC.RightOfWay start` | Telt hoe vaak een voertuig vóór een taxiënd vliegtuig staat of rijdt (zijn volgende 4 s), per model en plek; `ATC.RightOfWay` = de uitslag |
-| `ATC.GroundCheck start` | Meet hoe de vliegtuigen stoppen en rijden: neuswiel op de stopstreep van de stand, neus bij de stopstreep van een baan, hard remmen of optrekken (boven 1,5 m/s2, tot 25 kt), trillen als hij stilstaat, twee op één baan terwijl er één snel gaat, hoe lang een landing op de baan blijft en hoe lang ze bij een stopstreep wachten. `ATC.GroundCheck` = de uitslag |
+| `ATC.GroundCheck start` | Meet hoe de vliegtuigen stoppen en rijden: neuswiel op de stopstreep van de stand, neus bij de stopstreep van een baan, hard remmen of optrekken (boven 1,5 m/s2, tot 25 kt), trillen als hij stilstaat, twee op één baan terwijl er één snel gaat, hoe lang een landing op de baan blijft en hoe lang ze bij een stopstreep wachten. Bij hard remmen staat erbij waarvoor: het verkeer ervoor en de ruimte ernaartoe, of het einde van zijn reservering en wie het volgende stuk heeft. `ATC.GroundCheck` = de uitslag |
 | `ATC.OnTaxiways start` | Meet hoeveel meter de grondvoertuigen lángs een taxibaan rijden; `ATC.OnTaxiways` = de uitslag per model en plek |
 | `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
@@ -666,6 +666,7 @@ op de grond, geen auto op een andere).
 
 Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot, ATR eerst los:
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
+`LandingRollout` (eerst de hoofdwielen, neus rustig omlaag, geen sprongen; de ATR rijdt de uitrit even snel af als een E190),
 `SchipholOperations` (zogturbulentie, pieren, piloten), `Lights`, `GroundVehicles`, `PoliceHelicopter` (zie Politiehelikopters) en `RunwayCombination` (welke banen bij welke wind, en dat de
 banen blijven tot de rugwind te groot wordt). `StripPanel` (in `ATCSimTests.cpp`): een vinger op STOP stopt het vliegtuig binnen 60 m, een
 klaring laat het niet gaan, GO wel, ALLES STOP stopt beide. `Clearances`: zonder AUTO wacht een vertrekker op LINE UP en TAKE OFF,
@@ -864,6 +865,8 @@ de kleine op de vakken langs het gras, de grotere op het open platform, overal m
 **ATR 72 in het verkeer (16-12-2026).** De ATR 72-500 (`AT75`) gaat naar de standplaatsen zoals de E190: code C, Medium, 27,2 × 27,1 m,
 Vr 105-115 kt, naderen met 115 kt, 70 stoelen voor de bus. In de mix als SAS (die vliegt ATR's via SAS Connect), wit zonder namen:
 FlightGear heeft alleen lakken van maatschappijen die niet op Schiphol komen (`Art/GA/atr_wit.py` haalt die namen en logo's weg).
+Hij taxiet net als de E190 met 25 kt (17-12-2026): met 20 kt stond hij 94 s op 18R, 13 s langer dan een E190, en zat de volgende
+landing al op 1 km. `LandingRollout` checkt dat hij de uitrit even snel afrijdt als een E190 (zonder windvlaag, die komt uit één reeks voor de hele sessie).
 
 **Kosten (10-12-2026, 1440p, vanuit de toren richting P3):** GPU 5,12 → 5,19 ms, game thread 3,73 → 3,77 ms. Bijna niets, dankzij Nanite.
 

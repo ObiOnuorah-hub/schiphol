@@ -93,6 +93,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Taxi")
 	float GetAuthority() const { return Authority; }
 
+	/** For ATC.GroundCheck: what it stopped for last tick: the traffic ahead and the room to it, and the room to the end of its reservation and who holds the next piece (BIG_NUMBER = none). */
+	void GetStopReason(AActor*& OutTraffic, float& OutTrafficRoomCm, AActor*& OutClaimHolder, float& OutReservedRoomCm) const
+	{
+		OutTraffic = CachedBlocker.Get();
+		OutTrafficRoomCm = LastTrafficRoomCm;
+		OutClaimHolder = ClaimBlocker.Get();
+		OutReservedRoomCm = LastReservedRoomCm;
+	}
+
 	/** Stop as soon as possible with normal braking. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Taxi")
 	bool HoldPosition();
@@ -260,6 +269,8 @@ private:
 	/** Reserved stretch: the nose may go up to Authority; ClaimBlocker holds (or queued earlier for) the next piece. */
 	float Authority = BIG_NUMBER;
 	TWeakObjectPtr<AActor> ClaimBlocker;
+	float LastTrafficRoomCm = BIG_NUMBER;
+	float LastReservedRoomCm = BIG_NUMBER;
 
 	/** How long nobody has held this aircraft up: "clear" is only reported after 2 s, not at every short gap. */
 	float ClearSeconds = 0.f;
