@@ -352,6 +352,15 @@ public:
 	/** Its body (nose, middle, tail) over the runway strip (half width + 10 m, 30 m past the ends) and below 30 m. */
 	static bool IsOverRunway(const AATCAircraft* Aircraft, const FTaxiGraphRunway& Runway);
 
+	/**
+	 * Police helicopters on a runway (user 21-12-2026, "check runway occupancy ... after leaving the runway, release its
+	 * occupancy reservation"): why Runway (both ways) is not free for Helicopter now (empty: free), its claim while it
+	 * hovers over it or takes off from it, and the release once it is off it again. Airliners see a claimed runway as busy.
+	 */
+	FString RunwayBusyForHelicopter(FName Helicopter, const FString& Runway, float FinalM);
+	void ClaimRunwayForHelicopter(FName Helicopter, const FString& Runway);
+	void ReleaseRunwayForHelicopter(FName Helicopter);
+
 	/** One line per gate and the runway queue, for ATC.TrafficDirector status. */
 	FString Describe() const;
 
@@ -582,6 +591,9 @@ private:
 		bool bEntered = false;
 	};
 	TMap<FName, FRunwayUser> RunwayUsers;
+
+	/** Police helicopter callsign -> the runway it has claimed (ClaimRunwayForHelicopter). */
+	TMap<FName, FString> HelicopterRunways;
 
 	/** Since when it waits at a stop bar for its runway clearance (AUTO): the one that waits longest goes first. */
 	TMap<FName, float> HoldingSince;

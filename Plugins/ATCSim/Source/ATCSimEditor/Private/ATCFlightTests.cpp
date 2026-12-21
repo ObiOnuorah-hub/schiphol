@@ -682,17 +682,25 @@ bool FATCRunwayCombinationTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCPoliceHelicopterTest, "ATCSim.Airports.PoliceHelicopter", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 /**
- * The police helicopters of Schiphol-Oost (user 16-12-2026): the EC135 waits on its spot while an airliner departs close
- * by, then patrols (searchlight on at night), comes back and sets down softly on its spot, nose the right way, rotor
- * stopped. The AW139 flies its special operation out of sight, wheels up on the way and down again before it lands.
+ * The police helicopters of Schiphol-Oost (user 16-12-2026, 21-12-2026): parked with the engines off; at the start the lights
+ * come on before the rotor turns, and the rotor comes up to speed slowly. The EC135 waits on its spot while an airliner
+ * departs close by, hover taxis to the H, over to Oostbaan, lines up over it and takes off along it, patrols (searchlight
+ * on at night), comes back over the runway, hovers there, hover taxis off it via the H to its spot and sets down softly,
+ * nose the right way, rotor stopped. The AW139 taxis to the H on its wheels, flies its DSI flight out of sight, wheels up
+ * on the way and down again before it lands, and settles on its oleos.
  */
 bool FATCPoliceHelicopterTest::RunTest(const FString& Parameters)
 {
 	UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimHeliWorld"));
 	const FVector Pad(0.0, 0.0, 0.0);
 	const float SpotYaw = -53.f;   // the strip at 37 deg true
-	const FVector Back = FRotator(0.0, SpotYaw + 180.0, 0.0).Vector();
+	const FVector Along = FRotator(0.0, SpotYaw, 0.0).Vector();
+	const FVector Right(-Along.Y, Along.X, 0.0);
+	const FVector Back = -Along;
 	const FVector Entry(103900.0, 60000.0, 0.0);
+	// Oostbaan 350 m west of the H, parallel to the strip, 2 km long
+	const FVector RunwayMiddle = Pad - Right * 35000.0;
+	const FVector RunwayA = RunwayMiddle - Along * 100000.0, RunwayB = RunwayMiddle + Along * 100000.0;
 
 	struct FFlight
 	{
@@ -711,10 +719,11 @@ bool FATCPoliceHelicopterTest::RunTest(const FString& Parameters)
 		{
 			continue;
 		}
+		Heli->SetRunway(RunwayA, RunwayB, TEXT("04"), TEXT("22"), 2250.f);
 		Heli->NightOverride = true;
-		TestTrue(TEXT("parked: rotor still"), Heli->IsOnGround() && Heli->GetSpool() == 0.f);
-		TestTrue(TEXT("a sortie starts"), Heli->StartSortie());
-		TestFalse(TEXT("only one at a time"), Heli->StartSortie());
+		TestTrue(TEXT("parked: rotor still, lights off"), Heli->IsOnGround() && Heli->GetSpool() == 0.f && !Heli->AreNavLightsOn());
+		TestTrue(TEXT("a sortie starts"), Heli->StartSortie(true));
+		TestFalse(TEXT("only one at a time"), Heli->StartSortie(true));
 
 		// An airliner departs close by: the tower holds the helicopter on its spot
 		AATCAircraft* Airliner = nullptr;
@@ -725,10 +734,17 @@ bool FATCPoliceHelicopterTest::RunTest(const FString& Parameters)
 		}
 		const float Dt = 0.05f;
 		double Time = 0.0;
+		bool bLightsFirst = false;
+		float MaxSpoolStep = 0.f, LastSpool = 0.f;
 		for (; Time < 75.0; Time += Dt)
 		{
 			Heli->Tick(Dt);
+			bLightsFirst |= Heli->AreNavLightsOn() && Heli->GetSpool() == 0.f;
+			MaxSpoolStep = FMath::Max(MaxSpoolStep, (Heli->GetSpool() - LastSpool) / Dt);
+			LastSpool = Heli->GetSpool();
 		}
+		TestTrue(TEXT("lights on before the rotor turns"), bLightsFirst);
+		TestTrue(*FString::Printf(TEXT("rotor slowly up to speed (at most %.3f a second)"), MaxSpoolStep), MaxSpoolStep > 0.f && MaxSpoolStep < 0.06f);
 		if (Airliner)
 		{
 			TestTrue(TEXT("held on its spot for the departing airliner"), Heli->GetPhase() == APoliceHelicopter::EPhase::HoldOnGround && Heli->GetHeldSeconds() > 10.f);
@@ -737,19 +753,32 @@ bool FATCPoliceHelicopterTest::RunTest(const FString& Parameters)
 		}
 
 		// The rest of the sortie
-		bool bMission = false, bHidden = false, bLight = false;
-		double MinUp = 0.0, MaxUp = 0.0;
-		float MaxGear = 0.f, MaxBank = 0.f, MaxPitch = 0.f;
-		bool bAirborne = false;
+		bool bMission = false, bHidden = false, bLight = false, bLineUp = false, bRunwayHover = false, bRolled = false, bLandingLight = false, bHoverTaxi = false;
+		double MinUp = 0.0, MaxUp = 0.0, LineUpMiss = 0.0, HoverMiss = 0.0;
+		float MaxGear = 0.f, MaxBank = 0.f, MaxPitch = 0.f, MaxYawRate = 0.f, LastYaw = Heli->GetHeading();
+		bool bAirborne = false, bWasHidden = false;
 		for (; Time < 2400.0 && Heli->GetPhase() != APoliceHelicopter::EPhase::Parked; Time += Dt)
 		{
 			Heli->Tick(Dt);
 			const APoliceHelicopter::EPhase Phase = Heli->GetPhase();
+			const double Up = Heli->GetHeliLocation().Z - Spot.Z;
 			bMission |= Phase == APoliceHelicopter::EPhase::Mission;
 			bHidden |= Heli->IsHidden();
 			bLight |= Heli->IsSearchlightOn() && Phase == APoliceHelicopter::EPhase::Mission;
+			bHoverTaxi |= Phase == APoliceHelicopter::EPhase::HoverTaxiOut && Up > 300.0;
+			if (Phase == APoliceHelicopter::EPhase::RunwayLineUp)
+			{
+				bLineUp = true;
+				LineUpMiss = FMath::Max(LineUpMiss, FVector::Dist2D(Heli->GetHeliLocation(), Heli->GetRunwayPoint()));
+			}
+			if (Phase == APoliceHelicopter::EPhase::RunwayHover)
+			{
+				bRunwayHover = true;
+				HoverMiss = FMath::Max(HoverMiss, FVector::Dist2D(Heli->GetHeliLocation(), Heli->GetRunwayPoint()));
+				bLandingLight |= Heli->IsLandingLightOn();
+			}
+			bRolled |= Phase == APoliceHelicopter::EPhase::GroundTaxiOut && Up < 5.0 && Heli->GetHeliVelocity().Size2D() > 150.0;
 			MaxGear = FMath::Max(MaxGear, Heli->GetGear());
-			const double Up = Heli->GetHeliLocation().Z - Spot.Z;
 			MaxUp = FMath::Max(MaxUp, Up);
 			bAirborne |= Up > 100.0;
 			if (bAirborne && Phase != APoliceHelicopter::EPhase::Shutdown)
@@ -758,28 +787,42 @@ bool FATCPoliceHelicopterTest::RunTest(const FString& Parameters)
 			}
 			MaxBank = FMath::Max(MaxBank, FMath::Abs(Heli->GetAttitude().Roll));
 			MaxPitch = FMath::Max(MaxPitch, FMath::Abs(Heli->GetAttitude().Pitch));
+			// (not while it is out of sight: it comes back from out there facing home)
+			if (!Heli->IsHidden() && !bWasHidden)
+			{
+				MaxYawRate = FMath::Max(MaxYawRate, FMath::Abs(FMath::FindDeltaAngleDegrees(LastYaw, Heli->GetHeading())) / Dt);
+			}
+			bWasHidden = Heli->IsHidden();
+			LastYaw = Heli->GetHeading();
 		}
-		AddInfo(FString::Printf(TEXT("%s: back after %.0f s, up to %.0f m, bank up to %.0f deg, pitch up to %.0f deg, touchdown %.2f m/s, %.2f m off its spot"), Name, Time,
-			MaxUp / 100.0, MaxBank, MaxPitch, Heli->GetLastTouchdownCms() / 100.f, Heli->GetLastTouchdownMissCm() / 100.f));
-		TestTrue(*FString::Printf(TEXT("%s back on its spot, rotor stopped"), Name), Heli->GetPhase() == APoliceHelicopter::EPhase::Parked && Heli->GetSpool() == 0.f);
+		AddInfo(FString::Printf(TEXT("%s: back after %.0f s, up to %.0f m, bank up to %.0f deg, pitch up to %.0f deg, turn rate up to %.0f deg/s, touchdown %.2f m/s, %.2f m off its spot, %.1f cm on its oleos"),
+			Name, Time, MaxUp / 100.0, MaxBank, MaxPitch, MaxYawRate, Heli->GetLastTouchdownCms() / 100.f, Heli->GetLastTouchdownMissCm() / 100.f, Heli->GetSquashCm()));
+		TestTrue(*FString::Printf(TEXT("%s back on its spot, rotor stopped, lights off"), Name), Heli->GetPhase() == APoliceHelicopter::EPhase::Parked && Heli->GetSpool() == 0.f && !Heli->AreNavLightsOn());
+		TestTrue(TEXT("lined up over the runway and took off along it"), bLineUp && LineUpMiss < 300.0);
 		TestTrue(TEXT("flew its mission"), bMission);
+		TestTrue(TEXT("came in over the runway and hovered there, landing light on"), bRunwayHover && HoverMiss < 300.0 && bLandingLight);
 		TestTrue(TEXT("high enough out there"), MaxUp > (Flight.Kind == EPoliceHeli::AW139 ? 40000.0 : 18000.0));
 		TestTrue(TEXT("soft touchdown (under 1 m/s)"), Heli->GetLastTouchdownCms() > 0.f && Heli->GetLastTouchdownCms() < 100.f);
 		TestTrue(TEXT("on its spot (within 0.5 m)"), Heli->GetLastTouchdownMissCm() < 50.f);
 		TestTrue(TEXT("nose the way it stands"), FMath::Abs(FMath::FindDeltaAngleDegrees(Heli->GetHeading(), SpotYaw)) < 3.f);
 		TestTrue(TEXT("never through the ground"), MinUp > -1.0);
 		TestTrue(TEXT("no wild attitudes (bank under 35, pitch under 25 deg)"), MaxBank < 35.f && MaxPitch < 25.f);
+		TestTrue(TEXT("no sudden heading changes (under 30 deg/s)"), MaxYawRate < 30.f);
 		if (Flight.Kind == EPoliceHeli::AW139)
 		{
+			TestTrue(TEXT("AW139 on its wheels to the H"), bRolled);
 			TestTrue(TEXT("AW139 out of sight far out"), bHidden);
 			TestTrue(TEXT("wheels up on the way"), MaxGear > 0.99f);
-			TestTrue(TEXT("and down to land"), Heli->GetGear() == 0.f);
+			TestTrue(TEXT("and down before it lands"), Heli->GetLastTouchdownGear() == 0.f && Heli->GetGear() == 0.f);
+			TestTrue(TEXT("settled on its oleos"), Heli->GetSquashCm() > 3.f);
 			TestFalse(TEXT("visible again"), Heli->IsHidden());
 		}
 		else
 		{
+			TestTrue(TEXT("EC135 hover taxi to the H"), bHoverTaxi);
 			TestTrue(TEXT("EC135 searchlight on over the patrol area at night"), bLight);
 			TestTrue(TEXT("held by the tower"), Heli->GetHeldSeconds() > 10.f);
+			TestTrue(TEXT("on its skids"), Heli->GetSquashCm() > 0.5f);
 		}
 		Heli->Destroy();
 	}

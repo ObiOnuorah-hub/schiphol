@@ -68,7 +68,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.Traffic` | Alle vliegtuigen met toestand, route, plek en wie ze ophoudt; en wat nog wacht om te spawnen |
 | `ATC.Routes` | Hoeveel routes er zijn: vast en gepland, en geplande routes die niemand meer gebruikt (die horen er niet te zijn: een geplande route gaat weg als het vliegtuig op zijn gate staat of weg is) |
 | `ATC.Flyby` | Vier F-16's in diamond laag over baan 27, nu meteen. Nummer 3 breekt af, komt op 65 m langs de toren (net boven ooghoogte, cockpit naar de toren), klimt weg en sluit weer aan; de leider wiegt met zijn vleugels, de anderen daarna. Vanzelf 5 minuten na de start op Schiphol (`atc.FlybyMinutes 5`, `0` = niet vanzelf). `atc.FlybyLook 3` = het beeld volgt nummer 3 vanuit de cabine, `-3` = ingezoomd van net buiten het glas (foto's), `0` = uit |
-| `ATC.Heli list` / `ec135` / `aw139` | De twee politiehelikopters op Schiphol-Oost: `list` = waar ze zijn en wat ze doen, `ec135` / `aw139` = die vertrekt nu (opstarten, klaring, start). Vanzelf: de EC135 patrouilleert om de 4 tot 20 minuten (`atc.HeliPatrolMinutes 4`, `0` = niet vanzelf), de AW139 vliegt soms een speciale inzet (`atc.HeliSpecialMinutes 9`). `atc.HeliLook 1` / `2` = het beeld volgt de EC135 / AW139 vanuit de toren, `-1` / `-2` = ingezoomd van net buiten het glas, `0` = uit; `atc.HeliLookMeters 40` = hoe ver buiten het glas |
+| `ATC.Heli patrol` / `dsi` / `runway` / `pad` / `circle` / `return` / `land` / `stop` / `start` / `list` | De twee politiehelikopters op Schiphol-Oost (voor de operator en straks het VR-paneel): `patrol` = EC135 op patrouille, `dsi` = AW139 DSI-vlucht, `runway ec135` = vertrek via de Oostbaan, `pad ec135` = vertrek recht vanaf de H, `circle ec135` = een observatierondje waar hij nu is, `return ec135` = nu terug naar de basis, `land ec135` = landing laten zien (kort rondje en binnen via de Oostbaan), `stop` = geen vluchten meer vanzelf en wie buiten is komt terug, `start` = weer volgens het schema, `list` = waar ze zijn en wat ze doen. Vanzelf: de EC135 elke 5 tot 10 minuten (eerste na `atc.HeliPatrolMinutes 4`), de AW139 elke 20 tot 40 minuten (`atc.HeliSpecialMinutes 30`), 1 op de 5 sessies helemaal niet. `atc.HeliRunwayDepartures 1` = deel van de vertrekken via de Oostbaan (de rest vanaf de H). `atc.HeliLook 1` / `2` = het beeld volgt de EC135 / AW139 vanuit de toren, `-1` / `-2` = ingezoomd van net buiten het glas, `0` = uit; `atc.HeliLookMeters 40` = hoe ver buiten het glas |
 | `ATC.Spawn Route.EHAM.G4.Rwy24 A320 EZY12AB 900` | Vliegtuig op een route (of `Spawn.EHAM.Rwy36L`): type, callsign, start in m, eindstop; `-` = standaard |
 | `ATC.Despawn EZY12AB` | Vliegtuig weg (`all` = iedereen) |
 | `ATC.Radio 0` | Radioverkeer uit (`1` = aan, zonder getal: de laatste uitzendingen) |
@@ -920,17 +920,44 @@ FLIR-camera en zoeklicht) en de AW139 (`Police PXZ`, helemaal blauw, DSI-inzet, 
 `Art/GA/LICENSE.txt`), de lak naar foto's: de EC135 geschilderd in Blender (`Art/GA/politie_ec135.py`: fel politieblauw boven,
 wit onder, de blauw-rode politiestriping op de neus, POLITIE op de deur), bij de AW139 het donkere navy van FlightGear vervangen
 door hetzelfde politieblauw (`Art/GA/politie_aw139.py`).
-- **Op de grond:** elk een eigen plek naast de H van Schiphol-Oost. Opstarten (rotor 45 s op toeren), vragen om te vertrekken,
-  wachten op de klaring en de readback; de toren houdt hem vast bij landend of startend verkeer dat binnen 40 s dichtbij komt of als de
-  andere helikopter de H gebruikt ("hold position, landing traffic KLM1263").
-- **Vliegen:** opstijgen, 6 s hoveren, op 7 m naar de H, draaien, klimmen en weg. De EC135 draait rondjes boven Schiphol op 700 ft
-  (`s nachts met het zoeklicht op de grond), de AW139 vliegt op 1500 ft naar het zuidoosten en is een tijd weg. Terug: wachten bij het
-  instappunt op de landingsklaring, glijpad van 7 graden, hoveren boven de H, naar de plek en zacht neer (onder 1 m/s).
+- **Op de grond:** elk een eigen plek naast de H van Schiphol-Oost, motoren uit. Opstarten zoals echt (22-12-2026): eerst de
+  lichten (anti-collision en navigatielichten), na 3 s de turbines (fluiten), na 9 s gaat de rotor langzaam draaien en is na 38 s op
+  toeren; de staartrotor draait mee (zit aan de hoofdrotor vast). Pas dan vraagt hij om te vertrekken.
+- **Naar de baan:** de EC135 hover-taxiet (7 m hoog) naar de H, de AW139 rijdt op zijn wielen naar de H (niet hetzelfde als de EC135).
+  Bij de H wacht hij tot de Oostbaan (04/22) vrij is: geen vliegtuig op de baan, niemand binnen 8 km op final, geen ander die de baan
+  heeft. Dan "runway 22, cleared for takeoff", hij **reserveert de baan** (`TrafficDirector: runway 22 claimed by helicopter`),
+  vliegt over naar de baan (hoog genoeg over wat er tussen staat: een bol-check langs de weg), hangt even stil boven de baan met de
+  neus langs de baan en vertrekt: eerst langzaam vooruit, klimmen gaat sneller naarmate hij harder gaat. Baan vrijgegeven zodra hij
+  er af is. Welke kant: tegen de wind in. Echt Schiphol vertrekt ook vaak recht vanaf de H: dat kan met `ATC.Heli pad` of
+  `atc.HeliRunwayDepartures` lager dan 1.
+- **Patrouille (EC135):** 3 of 4 plekken rond Schiphol, rondom het vliegveld: de rand van het vliegveld, rond de Polderbaan en de
+  Kaagbaan, het vrachtgebied, de A4, de A9 bij Badhoevedorp, Hoofddorp, Badhoevedorp en Amstelveen. Per plek: erover heen, een
+  observatierondje (450-900 m, 1 tot 2 keer, de straal schommelt een beetje) of even stil hangen met de neus langzaam rond. Soms
+  even buiten de kaart (richting Haarlem, Amsterdam-Zuidoost of Leiden) en later terug. Elke vlucht is anders.
+- **DSI-vlucht (AW139):** soms eerst een groot rondje (1,2-1,8 km) boven een plaats, dan ver weg (Amsterdam, richting Den Haag,
+  Utrecht of IJmuiden), een tijd uit beeld, en terug. Wielen in na het opstijgen, weer uit ruim voor de landing.
+- **Luchtruim:** geen rondjes boven een baan of in de aanvliegroute of vertrekroute van een baan die in gebruik is (dan een kleiner
+  rondje of er alleen overheen). Komt een landend, startend of doorstartend vliegtuig onder 3000 ft binnen 1,5 km en 1000 ft van zijn
+  weg, dan draait hij een rustig rondje waar hij is tot het weg is ("orbit present position, traffic KLM945 on approach"); na 90 s
+  wachten gaat hij naar een andere plek. De EC135 blijft uit de buurt van de AW139.
+- **Terug via de baan:** naar een instappunt 1,6 km voor de Oostbaan op 500 ft, wachten op de landingsklaring (baan vrij, verkeer
+  weg), baan reserveren, aanvliegen langs de baan (7 graden), hangen boven de baan, "leave the runway, hover taxi to the H", over naar
+  de H (baan vrij zodra hij er af is), draaien, naar zijn plek, nog een pedaalbocht en zacht neer (onder 1 m/s, binnen 0,5 m). De
+  AW139 zakt dan een paar cm in op zijn veren. Rotor uit (50 s), lichten uit.
 - **Als een mens:** de piloot ziet zijn eigen plek en snelheid met wat vertraging, stuurt met kleine correcties bij en heeft last van
-  windvlagen; in de bochten helt hij over in plaats van te remmen. De rotor kantelt mee (neus omlaag bij versnellen). Rotors en wielen
-  draaien echt (EC135 rechtsom van boven, AW139 linksom). Geluid: het geklapper van de bladen.
-- Code: `Source/ATCAirports/.../PoliceHelicopter.*` (`UHelicopterSubsystem` zet ze op EHAM neer). Test:
-  `ATCSim.Airports.PoliceHelicopter` (vertrek, vasthouden voor verkeer, landing op de plek binnen 0,5 m en 3 graden).
+  windvlagen; in de bochten helt hij over in plaats van te remmen. Elke piloot is een beetje anders (reactie, hoe stevig hij stuurt).
+  De rotor kantelt mee (neus omlaag bij versnellen). Rotors en wielen draaien echt. Geluid: eerst de turbines, dan het geklapper.
+  Landingslicht aan dicht bij de grond; zoeklicht ('s nachts) alleen op patrouille.
+- **Zuinig:** geparkeerd denkt hij maar 4 keer per seconde na; nooit meer dan deze twee.
+- Code: `Source/ATCAirports/.../PoliceHelicopter.*` (`UHelicopterSubsystem` zet ze op EHAM neer en plant de vluchten), de
+  baanreservering in `TrafficDirector` (`RunwayBusyForHelicopter`, `ClaimRunwayForHelicopter`, `ReleaseRunwayForHelicopter`).
+  Test: `ATCSim.Airports.PoliceHelicopter` (lichten voor de rotor, rotor langzaam op toeren, vasthouden voor verkeer, EC135
+  hover-taxi, AW139 op wielen, opstijgen boven de baan, terug via de baan, landing op de plek binnen 0,5 m en 3 graden, wielen uit
+  voor de landing, geen plotselinge draaien).
+- Live getest (22-12-2026, `ATC.Heli land ec135`): hele cyclus zonder teleporteren, 0,23 m naast de plek, 114 s gewacht in de lucht
+  voor landend en startend verkeer. Plaatjes in `Saved/Screenshots/ATC`: `heli_out_75.png` (EC135 boven de baan, AW139 wacht),
+  `heli_in_640.png` (aanvliegen), `heliland_625.png` (hangen boven de baan), `heliland_700.png` (hover-taxi naar de H).
+  Niet gedaan: een rotor-blur (de bladen zijn gewone modellen).
 
 ## Slepen naar de hangar (21-12-2026)
 Af en toe wordt een vliegtuig na zijn turnaround niet weggestuurd, maar door een trekker van de gate naar een onderhoudshangar

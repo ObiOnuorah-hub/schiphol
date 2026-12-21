@@ -232,6 +232,13 @@ FString ATrafficDirector::RunwayBusy(const TArray<FString>& Runways, const AATCA
 			return FString::Printf(TEXT("%s is cleared onto it"), *Pair.Key.ToString());
 		}
 	}
+	for (const TPair<FName, FString>& Pair : HelicopterRunways)
+	{
+		if (Pair.Key != SelfCallsign && Ours(Pair.Value))
+		{
+			return FString::Printf(TEXT("helicopter %s is on it"), *Pair.Key.ToString());
+		}
+	}
 	TArray<FString> Ends = Runways;
 	for (const FString& Runway : Runways)
 	{
@@ -258,6 +265,34 @@ FString ATrafficDirector::RunwayBusy(const TArray<FString>& Runways, const AATCA
 		}
 	}
 	return FString();
+}
+
+FString ATrafficDirector::RunwayBusyForHelicopter(FName Helicopter, const FString& Runway, float FinalM)
+{
+	// Its own claim does not count
+	const FString Mine = HelicopterRunways.FindRef(Helicopter);
+	HelicopterRunways.Remove(Helicopter);
+	const FString Why = RunwayBusy({ Runway }, nullptr, FinalM);
+	if (!Mine.IsEmpty())
+	{
+		HelicopterRunways.Add(Helicopter, Mine);
+	}
+	return Why;
+}
+
+void ATrafficDirector::ClaimRunwayForHelicopter(FName Helicopter, const FString& Runway)
+{
+	HelicopterRunways.Add(Helicopter, Runway);
+	UE_LOG(LogATC, Display, TEXT("TrafficDirector: runway %s claimed by helicopter %s"), *Runway, *Helicopter.ToString());
+}
+
+void ATrafficDirector::ReleaseRunwayForHelicopter(FName Helicopter)
+{
+	FString Runway;
+	if (HelicopterRunways.RemoveAndCopyValue(Helicopter, Runway))
+	{
+		UE_LOG(LogATC, Display, TEXT("TrafficDirector: runway %s free again, helicopter %s is off it"), *Runway, *Helicopter.ToString());
+	}
 }
 
 bool ATrafficDirector::IsSameRunwayOtherWay(const FString& A, const FString& B)
