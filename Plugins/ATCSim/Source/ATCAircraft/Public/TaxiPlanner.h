@@ -20,6 +20,9 @@ struct ATCAIRCRAFT_API FTaxiPlanRequest
 	/** Arriving at the goal going this way (within 35 degrees); zero: any way. */
 	FVector2D GoalHeading = FVector2D::ZeroVector;
 
+	/** Arriving at the goal over this edge (a place partway along it, PlansToPlace); INDEX_NONE: over any. */
+	int32 GoalEdge = INDEX_NONE;
+
 	/** Its own stand: the lead-in lines of the other stands are parking places (100 times the cost). */
 	FName OwnStand;
 
@@ -59,6 +62,8 @@ struct ATCAIRCRAFT_API FTaxiPlan
 	TArray<bool> Reverse;
 	/** Where it starts on the first edge (cm along the way it is driven). */
 	float StartCm = 0.f;
+	/** Where it ends on the last edge (cm along the way it is driven); 0: at its end. */
+	float EndCm = 0.f;
 	float LengthCm = 0.f;
 	float Cost = 0.f;
 
@@ -94,6 +99,9 @@ struct ATCAIRCRAFT_API FTaxiRouteSpec
 
 	/** Where it ends (the main gear on its stand); zero: where the plan ends. */
 	FVector To = FVector::ZeroVector;
+
+	/** After the network straight on to these (SpawnRoute): a parking place beside it, the main gear on the last one. */
+	TArray<FVector> Then;
 };
 
 /** A way off a runway for a landing: an exit edge from its centre line, going the landing way. */
@@ -144,6 +152,15 @@ namespace ATCTaxiPlanner
 	 */
 	ATCAIRCRAFT_API FTaxiPlan PlanDeparture(const UTaxiGraphData& Graph, FTaxiPlanRequest Request, const FVector& Location, const FVector2D& Heading,
 		FName TakeoffEnd, const FVector& LineupNear = FVector::ZeroVector);
+
+	/**
+	 * Ways from Location going Heading (the end of a pushback) to Place, a parking place beside the network (a hangar apron,
+	 * UHangarTowSubsystem): over the network to the point of a taxiway or apron line nearest to Place (within MaxOffCm), then
+	 * straight onto Place (FTaxiRouteSpec::Then): it parks with its nose pointing away from that line. One way for each
+	 * direction it can come along that line, the cheapest first; OutJoin: where each leaves the network. Empty when there is none.
+	 */
+	ATCAIRCRAFT_API TArray<FTaxiPlan> PlansToPlace(const UTaxiGraphData& Graph, FTaxiPlanRequest Request, const FVector& Location, const FVector2D& Heading,
+		const FVector& Place, TArray<FVector>& OutJoin, float MaxOffCm = 20000.f);
 
 	/**
 	 * The plan as a new taxi route (transient, never saved), smooth like the fixed routes (no bend under 21 m, the

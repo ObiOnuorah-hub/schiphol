@@ -60,6 +60,8 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.LookAt KLM1023 30` | Kijk naar een vliegtuig, met beeldhoek 30° (verrekijker), of naar een torenscherm (`ATC.LookAt Screen2`). `ATC.LookAt Strips` / `RadioLog`: naar de console van baan 27 lopen en ernaar kijken (terug met `ATC.Tower`) |
 | `ATC.Key PageUp 1.5` | Houdt een toets 1,5 s ingedrukt, via de gewone input-mapping (demo's, tests) |
 | `ATC.Watch KLM1023 80` | Volgcamera: kijk van dichtbij (80 m) naar een vliegtuig; terug met `ATC.Tower`. `ATC.Watch landing 300` / `ATC.Watch takeoff 300`: het vliegtuig dat nu landt of opstijgt |
+| `ATC.Tow list` | Slepen naar de hangar: de plekken (en wat er in de weg staat) en de sleepacties. `ATC.Tow KLM1023 C1` / `ATC.Tow any A1` = nu slepen, `ATC.Tow watch 90` = meekijken (ook `StartAircraftTow`). Zie *Slepen naar de hangar* |
+| `atc.DualArrivals 0` | Landt 18R, dan landt 18C niet meer mee (standaard `1`: 18R en 18C om en om, starts van 24 en 18L). Geldt vanaf de start van het verkeer |
 | `ATC.Lights 0` | Taxibaanlampen uit (`1` = aan, zonder getal: stand per route in de log) |
 | `ATC.TrafficDirector start` | Verkeersprogramma van de map: `start`, `stop`, `status`, `auto 0` (klaringen zelf), `rate 50` (aankomsten per uur) |
 | `ATC.Traffic` | Alle vliegtuigen met toestand, route, plek en wie ze ophoudt; en wat nog wacht om te spawnen |
@@ -261,7 +263,11 @@ zie *Alle standplaatsen* hieronder). Laat een gewone dag zien:
   Hij krijgt wel een vliegtuig bij de start, dat gewoon vertrekt.
 - **Overlappende standplaatsen** (minder dan 30 m uit elkaar, zoals de MARS-standen A33/A34/A43): zolang er op de ene een vliegtuig staat
   of naartoe rijdt, wordt de andere niet gebruikt.
-- **Bij de start hoogstens 40 vliegtuigen aan de gates** (`MaxInitialAircraft`): eerst de gates met een geparkeerd model (om en om),
+- **Een druk Schiphol** (21-12-2026, gebruiker: "zorg dat schiphol heel druk lijkt"): bij de start 80 vliegtuigen aan de gates
+  (`MaxInitialAircraft`, was 40), 85 % van de gates (`InitialOccupancy`), alle geparkeerde modellen van de map komen tot leven
+  (`ParkedModelShare` 1), 40 aankomsten per uur (68 met twee landingsbanen) en een turnaround van 20-60 min (`TurnaroundSeconds`, was 4-8 min),
+  zodat de gates vol blijven. Plaatjes: `Saved/Screenshots/ATC/busy_D.png`, `busy_FG.png`.
+- **Bij de start hoogstens 80 vliegtuigen aan de gates** (`MaxInitialAircraft`): eerst de gates met een geparkeerd model,
   daarna de rest naar verhouding over de pieren (de k-de gate van een pier met n gates op plek (k + 0,5) / n, binnen de pier willekeurig).
   Zo staan ze over het hele veld verspreid. 60 % van 144 zou ongeveer 86 vliegtuigen zijn die allemaal meerekenen.
 - **Balans** (deel 3, 08-12-2026). Een aankomst gaat naar de vrije gate die het minst gebruikt is (`GateUses`: bij de start en per aankomst).
@@ -304,12 +310,28 @@ Er is geen weer, dus de director wisselt zelf de banen (08-12-2026): elke 5 minu
 | Combinatie | Landen | Starten |
 |---|---|---|
 | 27/24 (begin) | 27 | 24 |
-| 18R/24 | 18R | 24 |
-| 18R/18L | 18R | 18L |
-| Mixed | 18R | 24 en 36C |
-| 18R/36C | 18R | 36C |
+| 18R/24 | 18R en 18C om en om | 24 |
+| 18R/18L | 18R en 18C om en om | 18L |
+| Mixed | 18R en 18C om en om | 24 en 18L |
+| 18R/36C | 18R en 18C om en om | 18L |
 | 06/36L | 06 | 36L |
 | Piek (alleen in de spits) | 18R en 18C om en om | 24 en 18L |
+
+**Twee landingsbanen** (21-12-2026, `atc.DualArrivals 1`, standaard). Landt de Polderbaan (18R), dan landt 18C er altijd om en om bij,
+zoals Schiphol in de spits. Gekozen: 18C en niet 36C (een 36C-nadering komt laag over de starts van 24). Daarom start er niemand meer
+van 36C: die gaan van de Aalsmeerbaan 18L. `atc.DualArrivals 0` = de oude tabel (18R alleen, starts van 36C).
+- Met twee landingsbanen 1,7 keer zoveel landingen (`PeakArrivalFactor`): 40 per uur wordt 68 per uur.
+- **Langere eindnadering**: een landing begint 12 km voor de touchdown (was 6 km), op ~630 m hoogte. Zo zie je er vanuit de toren
+  meerdere tegelijk op de nadering, per baan een eigen rij. De laatste 6 km zijn zoals eerst (iets langzamer naar de drempel; de afrit
+  wordt pas op 6 km gevraagd, zodat de grond niet langer op hem wacht).
+- **Afstand**: per baan een eigen rij (holding stack). Een landing komt pas als die ervoor van de baan af is (85 s, heavy 104 s)
+  17 s voordat hij zelf op 500 m van de drempel is, en minstens de wake-afstand erachter (2,5 NM klein, 3 NM, achter een heavy 4-5,
+  achter een A380 6-7 NM). Gemeten (live, normale snelheid): 3,3 tot 6,8 NM tussen twee landingen op dezelfde baan, 3 tegelijk op de nadering (2 op 18C, 1 op 18R).
+- **Niet inhalen**: vliegt een snellere minder dan 3,5 NM achter een langzamere op dezelfde nadering, dan vliegt hij diens snelheid
+  (rustig, hoogstens 1 m/s², nooit langzamer dan zijn eigen landingssnelheid).
+- Een vliegtuig op de nadering of in de start houdt zijn baan als de combinatie wisselt; alleen nieuwe landingen en starts gaan naar de nieuwe banen.
+- Live (21-12-2026, 25 spelminuten): 22 landingen, 18R 10, 18C 9, 27 3; 0 doorstarts. Na 14 min: 94 vliegtuigen, 70 aan de gates, 13 taxiënd.
+  Beeld: gemiddeld 119 fps (offscreen 1280×720, GTX 1080 Ti), game thread 5,2 ms.
 
 De gates starten in de kaart van 24 of 36L. De combinatie zegt waar ze nu heen gaan (bv. 18R/36C: 24 → 36C en 36L → 36C).
 Nooit een start tegen de landingen in: 06 is 24 andersom (Kaagbaan), 18R is 36L andersom (Polderbaan).
@@ -332,7 +354,7 @@ Nooit een start tegen de landingen in: 06 is 24 andersom (Kaagbaan), 18R is 36L 
   en starten ze van 24 en 18L (36L → 18L). Dan 1,7 keer zoveel landingen (`PeakArrivalFactor`). Buiten de spits doet de piek niet mee in
   de rotatie. Het spel begint om 10:30 lokaal, dus zelf aanzetten: `atc.PeakHour 1` (`0` = nooit, `-1` = op de klok, standaard).
   18C komt er pas bij als niemand meer van 36C de andere kant op start (log: `landings on 18C too, in turn with 18R`).
-- **Aankomsten:** 36 per uur (was 30). Afstand tussen landingen per type: een klein toestel (code C of kleiner, geen heavy, bv. E190
+- **Aankomsten:** 40 per uur (was 30, toen 36). Afstand tussen landingen per type: een klein toestel (code C of kleiner, geen heavy, bv. E190
   of A320) achter een niet-heavy 2,5 NM en minstens 0,85 × 90 s. Een heavy minstens 1,1 × 90 s. Achter een heavy of A380 blijft het 4-7 NM.
 - **Touchdown.** Een landing zet neer bij de grote witte blokken (`TouchdownFromEndM`, gemeten met `ATC.AimingPoints`), met een
   beetje verschil per vlucht (-25 tot +40 m) en per type (een A380 zweeft langer dan een E190). Nooit meer dan 150 m voorbij de blokken. Zonder blokken (09, 36L): 400 m.
@@ -907,6 +929,29 @@ door hetzelfde politieblauw (`Art/GA/politie_aw139.py`).
   draaien echt (EC135 rechtsom van boven, AW139 linksom). Geluid: het geklapper van de bladen.
 - Code: `Source/ATCAirports/.../PoliceHelicopter.*` (`UHelicopterSubsystem` zet ze op EHAM neer). Test:
   `ATCSim.Airports.PoliceHelicopter` (vertrek, vasthouden voor verkeer, landing op de plek binnen 0,5 m en 3 graden).
+
+## Slepen naar de hangar (21-12-2026)
+Af en toe wordt een vliegtuig na zijn turnaround niet weggestuurd, maar door een trekker van de gate naar een onderhoudshangar
+van KLM E&M (Schiphol-Oost) gesleept, zoals echt gebeurt bij lang stilstaan of onderhoud (`UHangarTowSubsystem`).
+- **Plekken**: C1 en C2 op het platform van Hangar 10, A1 en A2 op het platform bij gebouw 410 / Hangar 14 (gemeten op de luchtfoto).
+  Neus 131° (naar de hangar). Een plek wordt alleen gebruikt als het type er past: romp, vleugels en staart minstens 7,5 m van elk
+  geparkeerd vliegtuig (ook de 787 bij Hangar 10 die over taxibaan G steekt) en 40 m van de middellijn van elke taxibaan.
+- **Wie**: bijna elke airliner van elke maatschappij (A320, 737, E190, 787, 777, A330, A350, 747), nooit een propvliegtuig (ATR, Dash 8 ...),
+  geen A380. Alleen een vliegtuig dat echt stil op zijn stand staat (niet een aankomst die nog landt of taxiet), dat nog niet gesleept
+  wordt, en alleen als er een vrije plek is waar hij past. Kans per aankomst `atc.TowChance` (0,06).
+- **Volgorde**: plek kiezen en vasthouden → hele route plannen over het taxinetwerk (eerst de pushback van de stand, dan het netwerk,
+  dan de taxibaan langs de plek en de plek op; elke 4 m gecontroleerd dat romp en vleugels vrij blijven van geparkeerde vliegtuigen)
+  → trekker rijdt naar de neus en koppelt → pushback → **de trekker blijft vast** en de bestuurder draait om → slepen met
+  `atc.TowSpeedKt` (10 kt), de laatste 60 m 4 kt, rustig optrekken en remmen → stop precies op de plek → trekker koppelt af (5-8 s)
+  → trekker rijdt rechts om de vleugel heen terug over de dienstwegen. Daarna staat het vliegtuig er als stilstaand model.
+- Motoren uit (geen stuwkracht), alleen het rode zwaailicht aan. Geen radio-oproep voor pushback of taxi.
+- Staat er iets op de pushback-weg, dan wacht hij 30 s en probeert het opnieuw (`Waiting`). Geen geldige route: hij vertrekt gewoon.
+- **Commando**: `ATC.Tow` (of `StartAircraftTow`): `list` = plekken (en wat er in de weg staat), sleepacties met status, route, trekker,
+  snelheid; `ATC.Tow KLM1234 C1` = die nu naar C1; `ATC.Tow any A1` = een willekeurige die past; `ATC.Tow watch 90` = meekijken.
+- Live (21-12-2026, `slomo 4`): KLM 777 van E4 naar C1 (2,3 km), SAS A320 naar C2 (2,7 km), easyJet A320 van H6 naar A1 (4,8 km).
+  Alle drie 0,0 m van de plek en 0° scheef, trekkers terug over de weg. Plaatjes: `Saved/Screenshots/ATC/tow3_c.png`, `tow3_a.png`.
+- Test: `ATCSim.Aircraft.TowToPlace` (route tot op de plek, eindrichting, geen te scherpe bocht, op de lijn, vorm-afstanden, wie mag).
+- **Nog niet** (eerst vragen): terugslepen van de hangar naar een gate.
 
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).

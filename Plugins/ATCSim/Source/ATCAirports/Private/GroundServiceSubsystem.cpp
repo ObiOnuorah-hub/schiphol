@@ -9,6 +9,7 @@
 #include "EnvironmentTypes.h"
 #include "GroundVehicle.h"
 #include "PushbackControllerComponent.h"
+#include "RoadTrafficSubsystem.h"
 #include "Stand.h"
 #include "TaxiControllerComponent.h"
 #include "TaxiRoute.h"
@@ -601,7 +602,11 @@ void UGroundServiceSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign,
 	}
 	if (EventTag == TAG_ATC_Event_Taxi_Arrived && !Aircraft->Identity->bRemoveAtRouteEnd)
 	{
-		Serve(Aircraft, false);
+		// (At the end of a tow: at a hangar, no crew; UHangarTowSubsystem lets the tug go)
+		if (!(Aircraft->Identity->bTowToHangar && Aircraft->PushbackController->GetState() == EPushbackState::Completed))
+		{
+			Serve(Aircraft, false);
+		}
 	}
 	else if (EventTag == TAG_ATC_Event_Traffic_Landed)
 	{
@@ -627,10 +632,135 @@ void UGroundServiceSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign,
 			Tug->AttachTo(Aircraft);
 		}
 	}
+	else if (EventTag == TAG_ATC_Event_Pushback_Completed && Aircraft->PushbackController->GetRequest().bTow)
+	{
+		KeepTowTug(Aircraft);   // it pulls the aircraft on to the hangar
+	}
 	else if (EventTag == TAG_ATC_Event_Pushback_Completed || (EventTag == TAG_ATC_Event_Traffic_Removed && Tugs.Contains(Aircraft)))
 	{
 		ReleaseTug(Aircraft);
 	}
+	else if (EventTag == TAG_ATC_Event_Traffic_Removed && TowTugs.Contains(Aircraft))
+	{
+		ReleaseTowTug(Aircraft);
+	}
+}
+
+void UGroundServiceSubsystem::KeepTowTug(AATCAircraft* Aircraft)
+{
+	TWeakObjectPtr<AGroundVehicle> Weak;
+	if (!Tugs.RemoveAndCopyValue(Aircraft, Weak) || !Weak.IsValid())
+	{
+		return;
+	}
+	FTowTug Entry;
+	Entry.Tug = Weak;
+	// Out of its crew: a next aircraft on that stand gets a tug of its own (Serve)
+	for (FGroundCrew& Crew : Crews)
+	{
+		for (FGroundUnit& Unit : Crew.Units)
+		{
+			if (Unit.Vehicle == Weak)
+			{
+				Entry.Stand = Crew.Stand;
+				Entry.Home = Crew.Origin.TransformPosition(Unit.Wait);
+				Entry.HomeYaw = Crew.Origin.Rotator().Yaw + Unit.WaitYaw;
+				Unit.Vehicle = nullptr;
+			}
+		}
+	}
+	TowTugs.Add(Aircraft, Entry);
+}
+
+AGroundVehicle* UGroundServiceSubsystem::GetTowTug(const AATCAircraft* Aircraft) const
+{
+	for (const TPair<TWeakObjectPtr<AATCAircraft>, FTowTug>& Each : TowTugs)
+	{
+		if (Each.Key.Get() == Aircraft)
+		{
+			return Each.Value.Tug.Get();
+		}
+	}
+	return nullptr;
+}
+
+void UGroundServiceSubsystem::ReleaseTowTug(AATCAircraft* Aircraft)
+{
+	FTowTug Entry;
+	if (!TowTugs.RemoveAndCopyValue(Aircraft, Entry) || !Entry.Tug.IsValid())
+	{
+		return;
+	}
+	AGroundVehicle* Tug = Entry.Tug.Get();
+	Tug->Detach();
+	// Off the nose gear: a little ahead, a U-turn to the right, back past the wingtip and behind the wing; from there over
+	// the nearest service road home (in the axes of the aircraft: X ahead of the nose gear, Y to the right)
+	const float HalfSpan = Aircraft && Aircraft->AircraftType ? Aircraft->AircraftType->GetHalfSpanCm() : 1800.f;
+	const float Wheelbase = Aircraft && Aircraft->AircraftType ? Aircraft->AircraftType->GetWheelbaseCm() : 1500.f;
+	const FVector Gear = Aircraft ? Aircraft->NoseGear->GetComponentLocation() : Tug->GetActorLocation();
+	const FTransform Axes(FRotator(0.f, Aircraft ? Aircraft->GetActorRotation().Yaw : Tug->GetActorRotation().Yaw, 0.f), Gear);
+	const float Out = HalfSpan + 1200.f;
+	const TArray<FVector> Depart = { Axes.TransformPosition(FVector(1100.f, 0.f, 0.f)), Axes.TransformPosition(FVector(1800.f, 700.f, 0.f)),
+		Axes.TransformPosition(FVector(1100.f, 1500.f, 0.f)), Axes.TransformPosition(FVector(-200.f, Out, 0.f)), Axes.TransformPosition(FVector(-Wheelbase - 1500.f, Out, 0.f)) };
+	const FVector HomeAhead = FRotator(0.f, Entry.HomeYaw, 0.f).Vector();
+	const TArray<FVector> Approach = { Entry.Home - HomeAhead * 900.f, Entry.Home };
+	TWeakObjectPtr<UGroundServiceSubsystem> Self(this);
+	TWeakObjectPtr<AGroundVehicle> Weak = Tug;
+	auto Home = [Self, Weak, Entry]()
+	{
+		UGroundServiceSubsystem* Service = Self.Get();
+		AGroundVehicle* Vehicle = Weak.Get();
+		if (!Service || !Vehicle)
+		{
+			return;
+		}
+		--Service->ReturningTugs;
+		if (URoadTrafficSubsystem* Road = Service->GetWorld()->GetSubsystem<URoadTrafficSubsystem>())
+		{
+			Road->RemoveErrand(Vehicle);
+		}
+		// Its crew's tug again, else into the depot
+		for (FGroundCrew& Crew : Service->Crews)
+		{
+			if (Crew.Stand != Entry.Stand)
+			{
+				continue;
+			}
+			for (FGroundUnit& Unit : Crew.Units)
+			{
+				if (Unit.Job == EGroundJob::Tug && !Unit.Vehicle.IsValid())
+				{
+					Unit.Vehicle = Vehicle;
+					Vehicle->SetActorRotation(FRotator(0.f, Entry.HomeYaw, 0.f));
+					UE_LOG(LogATC, Display, TEXT("Tow tug %s is back at its stand"), *Vehicle->GetName());
+					return;
+				}
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("Tow tug %s is back; its stand has a tug, it goes into the depot"), *Vehicle->GetName());
+		Vehicle->Destroy();
+	};
+	++ReturningTugs;
+	URoadTrafficSubsystem* Road = GetWorld()->GetSubsystem<URoadTrafficSubsystem>();
+	if (Entry.Stand.IsValid() && Road && Road->SendErrand(Tug, Depart, Approach, 1.f, Home))
+	{
+		UE_LOG(LogATC, Display, TEXT("Tow tug %s let go of %s, back to its stand over the service roads"), *Tug->GetName(),
+			Aircraft ? *Aircraft->Identity->Callsign.ToString() : TEXT("?"));
+		return;
+	}
+	// No way over the roads (or no stand to go back to): round the wing and then into the depot there
+	UE_LOG(LogATC, Warning, TEXT("Tow tug %s: no way back over the service roads, it drives off the apron and goes into the depot"), *Tug->GetName());
+	Tug->Drive(Depart, 6.f, false, [Weak, Self]()
+	{
+		if (Self.IsValid())
+		{
+			--Self->ReturningTugs;
+		}
+		if (Weak.IsValid())
+		{
+			Weak->Destroy();
+		}
+	});
 }
 
 void UGroundServiceSubsystem::Tick(float DeltaTime)

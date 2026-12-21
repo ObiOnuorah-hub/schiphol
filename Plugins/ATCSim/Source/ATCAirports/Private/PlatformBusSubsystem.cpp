@@ -835,6 +835,11 @@ void UPlatformBusSubsystem::UpdateTurn(int32 Index, float DeltaTime)
 			SendToAircraft(Each);
 		}
 	}
+	// Towed to a hangar after this (UHangarTowSubsystem): nobody boards
+	if (Aircraft->Identity->bTowToHangar)
+	{
+		Turn.ToBoard = 0;
+	}
 
 	switch (Turn.Phase)
 	{
@@ -990,7 +995,8 @@ void UPlatformBusSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, F
 	{
 		StartTurn(Aircraft, false);
 	}
-	else if (EventTag == TAG_ATC_Event_Taxi_Arrived && !Aircraft->Identity->bRemoveAtRouteEnd)
+	else if (EventTag == TAG_ATC_Event_Taxi_Arrived && !Aircraft->Identity->bRemoveAtRouteEnd
+		&& !(Aircraft->Identity->bTowToHangar && Aircraft->PushbackController->GetState() == EPushbackState::Completed))   // (not at the end of a tow)
 	{
 		StartTurn(Aircraft, false);
 		FTurn* Turn = TurnOf(Aircraft);

@@ -416,7 +416,8 @@ void URadioSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamepl
 	const FString Who = Callsign.ToString();
 
 	// The pushback asked for: approved at once, or when the trainee approves it (Event.Clearance Pushback)
-	if (EventTag == TAG_ATC_Event_Pushback_State && Detail == TEXT("Requested"))
+	// (A tow to a hangar: the tug driver calls the apron, not this frequency)
+	if (EventTag == TAG_ATC_Event_Pushback_State && Detail == TEXT("Requested") && !Aircraft->PushbackController->GetRequest().bTow)
 	{
 		const AStand* Stand = Aircraft->Identity->Stand;
 		FString StandText;
@@ -441,7 +442,7 @@ void URadioSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamepl
 		}
 	}
 	// After the pushback: ready for taxi; the clearance at once, or when the trainee gives it (Event.Clearance Taxi)
-	else if (EventTag == TAG_ATC_Event_Pushback_Completed)
+	else if (EventTag == TAG_ATC_Event_Pushback_Completed && !Aircraft->PushbackController->GetRequest().bTow)
 	{
 		TArray<FName> Tokens;
 		FString Text;

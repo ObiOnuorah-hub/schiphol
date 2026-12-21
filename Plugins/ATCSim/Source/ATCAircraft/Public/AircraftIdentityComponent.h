@@ -40,6 +40,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Identity")
 	bool bRemoveAtRouteEnd = false;
 
+	/**
+	 * Towed to a hangar instead of departing (UHangarTowSubsystem, 21-12-2026): picked when it parked, towed when its
+	 * turnaround is over, and parked at the hangar after that. The tug stays on its nose gear from the pushback to the hangar.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "ATC|Identity")
+	bool bTowToHangar = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Identity", meta = (EditCondition = "bRemoveAtRouteEnd", Units = "s"))
 	float RemoveDelaySeconds = 30.f;
 

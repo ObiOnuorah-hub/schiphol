@@ -44,6 +44,14 @@ struct ATCAIRCRAFT_API FPushbackRequest
 	/** Wait in Requested until ApprovePushback is called. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pushback")
 	bool bRequiresApproval = false;
+
+	/**
+	 * A tow to a hangar (UHangarTowSubsystem, 21-12-2026): the tug stays on the nose gear after the push. It stops, the driver
+	 * changes direction (a few seconds, no disconnecting) and it pulls the aircraft over TaxiRouteAfter, gently (a tug pulls
+	 * slowly away: 0.25 m/s2, 0.15 with a heavy).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pushback")
+	bool bTow = false;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnPushbackStateChanged, EPushbackState, OldState, EPushbackState, NewState);

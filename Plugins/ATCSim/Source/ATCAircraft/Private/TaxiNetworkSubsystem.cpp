@@ -19,7 +19,7 @@
 namespace
 {
 	/** Distance between samples along a route. */
-	constexpr float StepCm = 500.f;
+	constexpr float TrackStepCm = 500.f;
 
 	/** Samples before the start and past the end of every route: noses and tails stick out that far (80 m). */
 	constexpr int32 OutsideSamples = 16;
@@ -169,12 +169,12 @@ int32 UTaxiNetworkSubsystem::FindTrack(const ATaxiRoute* Route) const
 int32 UTaxiNetworkSubsystem::LocalSample(const FTrack& Track, float Cm) const
 {
 	// Clamped as a float first: BIG_NUMBER (no limit) does not fit in an integer
-	return FMath::Clamp(FMath::FloorToInt(FMath::Clamp(Cm / StepCm, -1.e6f, 1.e6f)) + OutsideSamples, 0, Track.Num - 1);
+	return FMath::Clamp(FMath::FloorToInt(FMath::Clamp(Cm / TrackStepCm, -1.e6f, 1.e6f)) + OutsideSamples, 0, Track.Num - 1);
 }
 
 float UTaxiNetworkSubsystem::SampleCm(int32 Local) const
 {
-	return (Local - OutsideSamples) * StepCm;
+	return (Local - OutsideSamples) * TrackStepCm;
 }
 
 int32 UTaxiNetworkSubsystem::Relation(int32 Sample, int32 Track) const
@@ -328,7 +328,7 @@ void UTaxiNetworkSubsystem::Build()
 	for (ATaxiRoute* Route : Routes)
 	{
 		const float Length = Route->GetLength();
-		if (Length < StepCm)
+		if (Length < TrackStepCm)
 		{
 			continue;
 		}
@@ -336,7 +336,7 @@ void UTaxiNetworkSubsystem::Build()
 		FTrack& Track = Tracks.AddDefaulted_GetRef();
 		Track.Route = Route;
 		Track.First = Samples.Num();
-		Track.Num = 2 * OutsideSamples + FMath::FloorToInt(Length / StepCm) + 1;
+		Track.Num = 2 * OutsideSamples + FMath::FloorToInt(Length / TrackStepCm) + 1;
 		TrackOf.Add(Route, TrackIndex);
 		for (int32 Local = 0; Local < Track.Num; ++Local)
 		{
@@ -564,7 +564,7 @@ void UTaxiNetworkSubsystem::Build()
 		}
 	}
 	UE_LOG(LogATC, Display, TEXT("Taxi network: %d routes, %d samples, %.1f km two-way in %d stretches, %.1f km at %d crossings, built in %.0f ms"),
-		Tracks.Num(), Samples.Num(), TwoWaySamples * StepCm / 100000.f, TwoWays.Num(), CrossingSamples * StepCm / 100000.f, Crossings.Num(),
+		Tracks.Num(), Samples.Num(), TwoWaySamples * TrackStepCm / 100000.f, TwoWays.Num(), CrossingSamples * TrackStepCm / 100000.f, Crossings.Num(),
 		(FPlatformTime::Seconds() - StartSeconds) * 1000.0);
 }
 
@@ -835,9 +835,9 @@ void UTaxiNetworkSubsystem::SetShape(FClaim& Claim, const FTaxiClaimRequest& Req
 	const float NoseRadius = FMath::Max(0.05f * Request.LengthCm, 200.f);
 	const float TailRadius = FMath::Max(0.18f * Span, NoseRadius);
 	Claim.HalfSpanCm = Request.HalfSpanCm;
-	Claim.FrontNarrow = FMath::FloorToInt((Request.bTailFirst ? TailOnly : NoseOnly) / StepCm);
+	Claim.FrontNarrow = FMath::FloorToInt((Request.bTailFirst ? TailOnly : NoseOnly) / TrackStepCm);
 	Claim.FrontRadiusCm = Request.bTailFirst ? TailRadius : NoseRadius;
-	Claim.RearNarrow = FMath::FloorToInt(((Request.bTailFirst ? NoseOnly : TailOnly) + TailMarginCm) / StepCm);
+	Claim.RearNarrow = FMath::FloorToInt(((Request.bTailFirst ? NoseOnly : TailOnly) + TailMarginCm) / TrackStepCm);
 	Claim.RearRadiusCm = Request.bTailFirst ? NoseRadius : TailRadius;
 	Claim.FollowGapCm = Request.FollowGapCm;
 	MaxHalfSpanCm = FMath::Max(MaxHalfSpanCm, Request.HalfSpanCm);
@@ -893,12 +893,12 @@ bool UTaxiNetworkSubsystem::KeepsDistance(const TObjectKey<AActor>& Me, const FC
 
 	// Ahead: one going this way that holds a place on the line within its distance of the new front. Measured to its tail
 	// (its claim begins TailMarginCm behind it), 5 m short, so that the traffic look-ahead (the exact distance) stops it
-	const int32 Window = FMath::CeilToInt(Widest / StepCm);
+	const int32 Window = FMath::CeilToInt(Widest / TrackStepCm);
 	for (int32 Local = End; Local <= FMath::Min(End + Window, Track.Num - 1); ++Local)
 	{
 		SameWay(Track.First + Local);
 		Through.Add({ TrackIndex, Local, false });
-		const float Ahead = (Local - End) * StepCm;
+		const float Ahead = (Local - End) * TrackStepCm;
 		for (const TPair<TObjectKey<AActor>, const FClaim*>& Each : Others)
 		{
 			const FClaim& Other = *Each.Value;
@@ -924,7 +924,7 @@ bool UTaxiNetworkSubsystem::KeepsDistance(const TObjectKey<AActor>& Me, const FC
 			for (const TPair<TObjectKey<AActor>, const FClaim*>& Each : Others)
 			{
 				const FClaim& Other = *Each.Value;
-				if (Line.Track != Other.Track || Other.Last >= Line.Local || (Line.Local - Other.Last) * StepCm >= MyClaim.FollowGapCm)
+				if (Line.Track != Other.Track || Other.Last >= Line.Local || (Line.Local - Other.Last) * TrackStepCm >= MyClaim.FollowGapCm)
 				{
 					continue;
 				}
@@ -1055,7 +1055,7 @@ float UTaxiNetworkSubsystem::UpdateClaim(const AActor* Aircraft, const FTaxiClai
 	}
 
 	// Ahead, piece by piece, up to the sample at or just past the wanted point (and never past the limit)
-	const int32 Body = FMath::CeilToInt((Request.LengthCm + TailMarginCm) / StepCm);
+	const int32 Body = FMath::CeilToInt((Request.LengthCm + TailMarginCm) / TrackStepCm);
 	const int32 LimitLocal = FMath::Min(LocalSample(Track, Request.LimitCm) + 1, Track.Num - 1);
 	const int32 TargetLocal = FMath::Min(LocalSample(Track, Request.WantedCm) + 1, LimitLocal);
 	TObjectKey<AActor> Blocker;
@@ -1808,7 +1808,7 @@ FString UTaxiNetworkSubsystem::Describe()
 {
 	EnsureBuilt();
 	FString Text = FString::Printf(TEXT("Taxi network: %d routes, %.1f km two-way in %d stretches, %.1f km at %d crossings\n"), Tracks.Num(),
-		TwoWaySamples * StepCm / 100000.f, TwoWays.Num(), CrossingSamples * StepCm / 100000.f, Crossings.Num());
+		TwoWaySamples * TrackStepCm / 100000.f, TwoWays.Num(), CrossingSamples * TrackStepCm / 100000.f, Crossings.Num());
 	const float Now = GetNow();
 	for (const TPair<TObjectKey<AActor>, FClaim>& Pair : Claims)
 	{
@@ -1927,12 +1927,12 @@ void UTaxiNetworkSubsystem::StepAdds(double BudgetSeconds, const ATaxiRoute* Unt
 		{
 			ATaxiRoute* Route = PendingAdds[0].Get();
 			PendingAdds.RemoveAt(0);
-			if (Route && Route->GetLength() >= StepCm && !TrackOf.Contains(Route))
+			if (Route && Route->GetLength() >= TrackStepCm && !TrackOf.Contains(Route))
 			{
 				Job = MakeUnique<FAddJob>();
 				Job->Route = Route;
 				Job->Length = Route->GetLength();
-				Job->Num = 2 * OutsideSamples + FMath::FloorToInt(Job->Length / StepCm) + 1;
+				Job->Num = 2 * OutsideSamples + FMath::FloorToInt(Job->Length / TrackStepCm) + 1;
 			}
 		}
 		if (!Job.IsValid())

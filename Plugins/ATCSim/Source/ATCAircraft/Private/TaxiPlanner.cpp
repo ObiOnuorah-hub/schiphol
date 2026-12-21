@@ -208,7 +208,8 @@ namespace ATCTaxiPlanner
 				continue;   // an older, dearer entry
 			}
 			const FVector2D Arrive = Graph.EndTangent(Edge, bReverse);
-			if (Goals.Contains(Here) && (GoalHeading.IsZero() || Arrive.IsZero() || FVector2D::DotProduct(Arrive, GoalHeading) >= MinTurnCos))
+			if (Goals.Contains(Here) && (Request.GoalEdge == INDEX_NONE || Edge == Request.GoalEdge)
+				&& (GoalHeading.IsZero() || Arrive.IsZero() || FVector2D::DotProduct(Arrive, GoalHeading) >= MinTurnCos))
 			{
 				Found = Current.State;
 				break;
@@ -305,6 +306,16 @@ TArray<FVector> FTaxiPlan::Points(const UTaxiGraphData& Graph) const
 			if (Index == 0 && Result.Num() == 0 && StartCm > 0.f)
 			{
 				Result.Add(Graph.PointAlong(Edges[0], Reverse[0], StartCm));
+			}
+			// It ends partway along its last edge (EndCm): there, not at the edge's end
+			if (Index == Edges.Num() - 1 && EndCm > 0.f && Along >= EndCm)
+			{
+				const FVector End = Graph.PointAlong(Edges[Index], Reverse[Index], EndCm);
+				if (Result.Num() == 0 || !Result.Last().Equals(End, 1.f))
+				{
+					Result.Add(End);
+				}
+				break;
 			}
 			if (Result.Num() == 0 || !Result.Last().Equals(Point, 1.f))
 			{
@@ -427,6 +438,99 @@ namespace ATCTaxiPlanner
 		return FTaxiPlan();
 	}
 
+	TArray<FTaxiPlan> PlansToPlace(const UTaxiGraphData& Graph, FTaxiPlanRequest Request, const FVector& Location, const FVector2D& Heading,
+		const FVector& Place, TArray<FVector>& OutJoin, float MaxOffCm)
+	{
+		TArray<FTaxiPlan> Plans;
+		TArray<FVector> Joins;
+		OutJoin.Reset();
+		// Where it leaves the network: the nearest point of a taxiway or apron line (not a runway, an exit, the lead-in of a
+		// stand or a hop between two lines)
+		int32 JoinEdge = INDEX_NONE;
+		float JoinAlong = 0.f;
+		double Nearest = MaxOffCm;
+		const FVector2D Here(Place);
+		for (int32 EdgeIndex = 0; EdgeIndex < Graph.Edges.Num(); ++EdgeIndex)
+		{
+			const FTaxiGraphEdge& Edge = Graph.Edges[EdgeIndex];
+			if ((Edge.Kind != ETaxiEdgeKind::Taxiway && Edge.Kind != ETaxiEdgeKind::Apron) || Edge.Shape == ETaxiEdgeShape::Join)
+			{
+				continue;
+			}
+			double Along = 0.0;
+			for (int32 Index = 1; Index < Edge.Points.Num(); ++Index)
+			{
+				const FVector2D P0(Edge.Points[Index - 1]), P1(Edge.Points[Index]);
+				const double Flat = FVector2D::Distance(P0, P1);
+				const double Length = FVector::Dist(Edge.Points[Index - 1], Edge.Points[Index]);
+				if (Flat >= 1.0)
+				{
+					const FVector2D Direction = (P1 - P0) / Flat;
+					const double T = FMath::Clamp(FVector2D::DotProduct(Here - P0, Direction), 0.0, Flat);
+					const double Distance = FVector2D::Distance(Here, P0 + Direction * T);
+					if (Distance < Nearest)
+					{
+						Nearest = Distance;
+						JoinEdge = EdgeIndex;
+						JoinAlong = float(Along + T * Length / Flat);
+					}
+				}
+				Along += Length;
+			}
+		}
+		if (JoinEdge == INDEX_NONE)
+		{
+			return Plans;
+		}
+		// Along that line either way, up to the join point (the rest of the line is not driven)
+		const FTaxiGraphEdge& Join = Graph.Edges[JoinEdge];
+		const FVector2D Ahead = Heading.GetSafeNormal();
+		for (const bool bReverse : { false, true })
+		{
+			const float EndCm = bReverse ? Join.LengthCm - JoinAlong : JoinAlong;
+			if (EndCm < 100.f || (Join.IsOneWay() && Join.IsAgainst(bReverse)))
+			{
+				continue;
+			}
+			FTaxiPlanRequest Each = Request;
+			Each.GoalNodes = { Graph.ToNode(JoinEdge, bReverse) };
+			Each.GoalEdge = JoinEdge;
+			Each.GoalHeading = FVector2D::ZeroVector;
+			// From the first place straight ahead with a way, as a departure (PlanDeparture)
+			for (float Metres = 0.f; Metres <= 60.f; Metres += 5.f)
+			{
+				Each.Start = Graph.Locate(Location + FVector(Ahead, 0.0) * Metres * 100.f, Ahead, 400.f);
+				if (!Each.Start.IsValid())
+				{
+					continue;
+				}
+				FTaxiPlan Plan = FindRoute(Graph, Each);
+				if (!Plan.IsValid())
+				{
+					continue;
+				}
+				if (Plan.Edges.Num() == 1 && Plan.StartCm >= EndCm - 100.f)
+				{
+					break;   // on that line already, past the join point: not this way
+				}
+				const float Beyond = Join.LengthCm - EndCm;
+				Plan.EndCm = EndCm;
+				Plan.LengthCm -= Beyond;
+				Plan.Cost -= Beyond;
+				Plans.Add(Plan);
+				Joins.Add(Graph.PointAlong(JoinEdge, bReverse, EndCm));
+				break;
+			}
+		}
+		if (Plans.Num() == 2 && Plans[1].Cost < Plans[0].Cost)
+		{
+			Plans.Swap(0, 1);
+			Joins.Swap(0, 1);
+		}
+		OutJoin = MoveTemp(Joins);
+		return Plans;
+	}
+
 	ATaxiRoute* SpawnRoute(UWorld* World, const UTaxiGraphData& Graph, const FTaxiPlan& Plan, const FTaxiRouteSpec& Spec)
 	{
 		if (!World || !Plan.IsValid())
@@ -445,6 +549,14 @@ namespace ATCTaxiPlanner
 			{
 				continue;
 			}
+			if (FVector::Dist2D(Point, Points.Last()) > 100.f)
+			{
+				Points.Add(Point);
+			}
+		}
+		// Off the network onto a parking place beside it (a hangar apron): straight on from where it leaves the line
+		for (const FVector& Point : Spec.Then)
+		{
 			if (FVector::Dist2D(Point, Points.Last()) > 100.f)
 			{
 				Points.Add(Point);

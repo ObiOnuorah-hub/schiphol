@@ -191,23 +191,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "m", EditCondition = "bDeparturesAtStart"))
 	float StartDepartureBeforeHoldM = 400.f;
 
-	/** Share of the gates with an aircraft on it when the traffic starts. */
+	/** Share of the gates with an aircraft on it when the traffic starts (21-12-2026: 0.85, user: "make Schiphol look very busy"). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0", ClampMax = "1"))
-	float InitialOccupancy = 0.6f;
+	float InitialOccupancy = 0.85f;
 
 	/**
 	 * At most this many aircraft at the gates when the traffic starts, the parked models that come to life included. Each one
-	 * ticks: with every stand of Schiphol a gate (183), InitialOccupancy alone would give about 110 (user 08-12-2026: max 40).
+	 * ticks: with every stand of Schiphol a gate (183), InitialOccupancy alone would give about 110 (user 08-12-2026: max 40;
+	 * 21-12-2026: "make sure there are aircraft, make Schiphol look very busy": 80).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0"))
-	int32 MaxInitialAircraft = 40;
+	int32 MaxInitialAircraft = 80;
 
 	/**
 	 * Schiphol handles up to about 70 an hour on two landing runways; 30 on the one here keeps the game smooth and still
-	 * busy (user 23-11-2026: "keep it at 30").
+	 * busy (user 23-11-2026: "keep it at 30"; 21-12-2026: busy, 40, and with 18R and 18C both landing 68 an hour).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0"))
-	float ArrivalsPerHour = 36.f;
+	float ArrivalsPerHour = 40.f;
 
 	/**
 	 * The peak hours by the clock (local hours, from-to; user 09-12-2026): the peak combination (land 18R and 18C, depart
@@ -243,14 +244,18 @@ public:
 	/**
 	 * Share of the map's parked models that come to life when the traffic starts (EHAM has 59). Each one is an aircraft
 	 * that ticks, claims taxiways and pushes back later, so fewer is smoother. The others are taken away (hidden) and
-	 * their gates are free for arrivals; StopTraffic puts them back. Spread evenly: 0.5 is every other one.
+	 * their gates are free for arrivals; StopTraffic puts them back. Spread evenly: 0.5 is every other one. 21-12-2026: all
+	 * of them (busy; within MaxInitialAircraft)
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (ClampMin = "0", ClampMax = "1"))
-	float ParkedModelShare = 0.5f;
+	float ParkedModelShare = 1.f;
 
-	/** Time at the gate before pushback, min and max. Real turnarounds take 45-90 minutes; compressed for training. */
+	/**
+	 * Time at the gate before pushback, min and max. Real turnarounds take 45-90 minutes; compressed for training. 21-12-2026:
+	 * 20 to 60 minutes instead of 4 to 8, so the gates stay full (busy): at 40-68 landings an hour some 35 stand at the gates
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic")
-	FVector2D TurnaroundSeconds = FVector2D(240.f, 480.f);
+	FVector2D TurnaroundSeconds = FVector2D(1200.f, 3600.f);
 
 	/**
 	 * The aircraft that took the place of the map's parked models push back somewhere in this time after the start:

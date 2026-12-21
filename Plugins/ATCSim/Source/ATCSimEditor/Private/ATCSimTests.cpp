@@ -34,6 +34,7 @@
 #include "TaxiRoute.h"
 #include "RoadNetworkData.h"
 #include "PlatformBusSubsystem.h"
+#include "HangarTowSubsystem.h"
 #include "ParkedCarData.h"
 #include "TaxiShape.h"
 #include "TaxiRules.h"
@@ -2099,6 +2100,103 @@ bool FATCPlannedRouteTest::RunTest(const FString& Parameters)
 	Departure->Destroy();
 	TestFalse(TEXT("the route went with the aircraft"), Weak.IsValid() && !Weak->IsActorBeingDestroyed());
 	TestEqual(TEXT("the eastbound taxiway as before"), Network->Fingerprint(Eastbound), EastBefore);
+	ATCTest::DestroyPlayWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCTowToPlaceTest, "ATCSim.Aircraft.TowToPlace", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * A tow to a hangar place (UHangarTowSubsystem, 21-12-2026): from the end of a pushback over the network to the point of
+ * the taxiway nearest the place, off it and straight onto the place, the main gear on it and the nose away from the
+ * taxiway. The way is checked against parked aircraft: one whose wing hangs over the taxiway blocks it, one 60 m away
+ * does not. No turboprop, no A380.
+ */
+bool FATCTowToPlaceTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimTowWorld"));
+	UTaxiGraphData* Graph = ATCTest::MakeSmallAirport();
+	UAircraftTypeData* Type = ATCTest::MakeNarrowBody();
+	const TStrongObjectPtr<UTaxiGraphData> KeepGraph(Graph);
+	const TStrongObjectPtr<UAircraftTypeData> KeepType(Type);
+
+	// From 110 m along the taxiway, nose west; the place 100 m off the taxiway at 700 m
+	FTaxiPlanRequest Request;
+	Request.WingspanM = Type->WingspanM;
+	const FVector From(110000, -20000, 0);
+	const FVector Place(70000, -30000, 0);
+	TArray<FVector> Joins;
+	const TArray<FTaxiPlan> Plans = ATCTaxiPlanner::PlansToPlace(*Graph, Request, From, FVector2D(-1, 0), Place, Joins);
+	if (!TestTrue(TEXT("a way to the place"), Plans.Num() >= 1 && Joins.Num() == Plans.Num()))
+	{
+		ATCTest::DestroyPlayWorld(World);
+		return false;
+	}
+	TestTrue(FString::Printf(TEXT("off the taxiway at its point nearest the place (%.1f, %.1f m)"), Joins[0].X / 100.f, Joins[0].Y / 100.f),
+		FVector::Dist2D(Joins[0], FVector(70000, -20000, 0)) < 100.f);
+	TestTrue(FString::Printf(TEXT("the network part ends there (%.1f m long)"), Plans[0].LengthCm / 100.f), FMath::Abs(Plans[0].LengthCm - 40000.f) < 200.f);
+	const TArray<FVector> Points = Plans[0].Points(*Graph);
+	TestTrue(TEXT("its points stop at the join"), Points.Num() > 0 && FVector::Dist2D(Points.Last(), Joins[0]) < 100.f);
+
+	FTaxiRouteSpec Spec;
+	Spec.Type = Type;
+	Spec.From = From;
+	Spec.FromHeading = FVector2D(-1, 0);
+	Spec.Then = { Place };
+	ATaxiRoute* Route = ATCTaxiPlanner::SpawnRoute(World, *Graph, Plans[0], Spec);
+	if (!TestNotNull(TEXT("a route was made"), Route))
+	{
+		ATCTest::DestroyPlayWorld(World);
+		return false;
+	}
+	TestTrue(TEXT("it starts where the tow starts"), FVector::Dist2D(Route->GetLocationAt(0.f), From) < 10.f);
+	TestTrue(TEXT("it ends on the place"), FVector::Dist2D(Route->GetLocationAt(Route->GetLength()), Place) < 10.f);
+	TestTrue(TEXT("it ends nose away from the taxiway"), (Route->GetDirectionAt(Route->GetLength() - 100.f) | FVector(0, -1, 0)) > 0.99f);
+	float Tightest = BIG_NUMBER;
+	for (float Distance = 1000.f; Distance < Route->GetLength() - 1000.f; Distance += 200.f)
+	{
+		const FVector A = Route->GetLocationAt(Distance - 1000.f), B = Route->GetLocationAt(Distance), C = Route->GetLocationAt(Distance + 1000.f);
+		const double Cross = FMath::Abs(FVector2D::CrossProduct(FVector2D(B - A), FVector2D(C - A)));
+		Tightest = Cross < 1.0 ? Tightest : FMath::Min(Tightest, float(FVector2D::Distance(FVector2D(A), FVector2D(B)) * FVector2D::Distance(FVector2D(B), FVector2D(C))
+			* FVector2D::Distance(FVector2D(A), FVector2D(C)) / (2.0 * Cross)));
+	}
+	TestTrue(FString::Printf(TEXT("no bend under 15 m (tightest %.0f m)"), Tightest / 100.f), Tightest > 1500.f);
+
+	// Towed over it: on the place, nose away from the taxiway, on its line all the way
+	AATCAircraft* Towed = ATCTest::StartOnRoute(World, Type, TEXT("TOW1"), Route, 0.f);
+	Towed->TaxiController->SetTemporaryRoute(Route);
+	ATCTest::FWatch Drive;
+	while (Drive.Seconds < 400.f && Towed->TaxiController->GetState() != ETaxiState::Arrived)
+	{
+		Drive.Step(World, { Towed });
+	}
+	TestTrue(FString::Printf(TEXT("on the place (%.2f m off)"), FVector::Dist2D(Towed->GetActorLocation(), Place) / 100.f),
+		Towed->TaxiController->GetState() == ETaxiState::Arrived && FVector::Dist2D(Towed->GetActorLocation(), Place) < 50.f);
+	TestTrue(TEXT("nose away from the taxiway"), (Towed->GetActorForwardVector() | FVector(0, -1, 0)) > 0.99f);
+	TestTrue(TEXT("on its route all the way (within 1 cm)"), Drive.MaxOffLineCm < 1.f);
+
+	// The check of the way: a parked aircraft whose wing hangs over the taxiway is hit by a tow past it, one 120 m off
+	// the taxiway is not
+	const FHangarTowShape Passing = FHangarTowShape::OfAircraft(FVector2D(90000, -20000), FVector2D(-1, 0), Type);
+	const FHangarTowShape WingOver = FHangarTowShape::OfAircraft(FVector2D(90000, -21500), FVector2D(1, 0), Type);   // 15 m beside it, along it
+	const FHangarTowShape Away = FHangarTowShape::OfAircraft(FVector2D(90000, -32000), FVector2D(0, -1), Type);      // 120 m off, nose away
+	const float Half = Type->GetHalfSpanCm();
+	TestTrue(FString::Printf(TEXT("the wing over the taxiway is hit (%.1f m)"), Passing.Clearance(WingOver) / 100.f), Passing.Clearance(WingOver) < 750.f);
+	TestTrue(FString::Printf(TEXT("one 120 m off the taxiway is clear (%.1f m)"), Passing.Clearance(Away) / 100.f), Passing.Clearance(Away) > 750.f);
+	const FHangarTowShape Here = FHangarTowShape::OfAircraft(FVector2D(0, 0), FVector2D(1, 0), Type);
+	TestTrue(TEXT("two side by side, the wingtips 1 m over each other, touch"), Here.Clearance(FHangarTowShape::OfAircraft(FVector2D(0, 2.f * Half - 100.f), FVector2D(1, 0), Type)) < 1.f);
+	TestTrue(TEXT("9 m apart they are 9 m clear"), FMath::Abs(Here.Clearance(FHangarTowShape::OfAircraft(FVector2D(0, 2.f * Half + 900.f), FVector2D(1, 0), Type)) - 900.f) < 1.f);
+
+	// Who may be towed
+	UAircraftTypeData* Atr = ATCTest::MakeNarrowBody();
+	Atr->ICAOType = TEXT("AT76");
+	UAircraftTypeData* Super = ATCTest::MakeNarrowBody();
+	Super->ICAOType = TEXT("A388");
+	Super->WakeCategory = EWakeCategory::Super;
+	TestTrue(TEXT("an airliner may"), UHangarTowSubsystem::CanTow(Type));
+	TestFalse(TEXT("an ATR 72 not"), UHangarTowSubsystem::CanTow(Atr));
+	TestFalse(TEXT("an A380 not"), UHangarTowSubsystem::CanTow(Super));
+	Towed->Destroy();
 	ATCTest::DestroyPlayWorld(World);
 	return true;
 }

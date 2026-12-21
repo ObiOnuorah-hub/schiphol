@@ -67,6 +67,18 @@ public:
 	/** The aircraft a fuel truck or the catering works at now (State 2), for a picture. */
 	TArray<FName> GetServedCallsigns(EGroundJob Job) const;
 
+	/**
+	 * A tow to a hangar (UHangarTowSubsystem): the tug that pushed the aircraft stays on its nose gear (Pushback_Completed does
+	 * not let it go) and leaves its stand's crew; at the hangar this lets it go: it drives off round the wing, over the service
+	 * roads back to the tug place at its stand (URoadTrafficSubsystem::SendErrand) and is that crew's tug again (or, when the
+	 * crew has another one by then, it goes into the depot: gone).
+	 */
+	void ReleaseTowTug(AATCAircraft* Aircraft);
+	/** The tug on a towed aircraft's nose gear (null: none). */
+	AGroundVehicle* GetTowTug(const AATCAircraft* Aircraft) const;
+	/** Tugs on their way back from a tow, over the roads. */
+	int32 GetReturningTugs() const { return ReturningTugs; }
+
 private:
 	UFUNCTION()
 	void HandleAircraftEvent(AActor* Actor, FName Callsign, FGameplayTag EventTag, const FString& Detail);
@@ -84,6 +96,8 @@ private:
 	FGroundCrew* CrewOf(const AATCAircraft* Aircraft);
 	void ConnectTug(AATCAircraft* Aircraft);
 	void ReleaseTug(AATCAircraft* Aircraft);
+	/** Pushed back for a tow: the tug stays on and leaves its crew (TowTugs). */
+	void KeepTowTug(AATCAircraft* Aircraft);
 	void StartFollowMe(AATCAircraft* Aircraft);
 	void UpdateFollowMe(float DeltaTime);
 	bool IsWinter() const;
@@ -104,6 +118,16 @@ private:
 	TMap<FName, TObjectPtr<UStaticMesh>> Models;
 
 	TMap<TWeakObjectPtr<AATCAircraft>, TWeakObjectPtr<AGroundVehicle>> Tugs;
+	struct FTowTug
+	{
+		TWeakObjectPtr<AGroundVehicle> Tug;
+		/** Its stand and its place there (world), to go back to. */
+		TWeakObjectPtr<AStand> Stand;
+		FVector Home = FVector::ZeroVector;
+		float HomeYaw = 0.f;
+	};
+	TMap<TWeakObjectPtr<AATCAircraft>, FTowTug> TowTugs;
+	int32 ReturningTugs = 0;
 	float CheckTimer = 0.f;
 
 	// The fuel trucks and the catering live at their depots (GroundDepots.h, GroundServiceDepots.cpp): when an aircraft has parked

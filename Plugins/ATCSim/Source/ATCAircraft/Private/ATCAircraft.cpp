@@ -81,6 +81,11 @@ float AATCAircraft::GetEngineThrust() const
 	}
 	const ETaxiState Taxi = TaxiController->GetState();
 	const EPushbackState Push = PushbackController->GetState();
+	// Towed to a hangar: the engines stay off, the tug does the work
+	if (PushbackController->GetRequest().bTow && Push != EPushbackState::Parked)
+	{
+		return 0.f;
+	}
 	if (Taxi == ETaxiState::Taxiing || Taxi == ETaxiState::Braking || Taxi == ETaxiState::Holding)
 	{
 		return 0.3f;
@@ -142,6 +147,12 @@ void AATCAircraft::UpdateLights()
 	On.bLanding = bRunway;
 	// The taxi light goes out when it holds, and for the marshaller on the last metres
 	On.bTaxi = bFlying || bVacating || (bTaxiing && Taxi != ETaxiState::Holding && TaxiController->GetEndDistance() - Movement->Distance > 2000.f) || bRunway;
+	// Towed: beacon and navigation lights only (the tow crew in the cockpit)
+	if (PushbackController->GetRequest().bTow && Push != EPushbackState::Parked)
+	{
+		On.bBeacon = true;
+		On.bStrobe = On.bLanding = On.bTaxi = false;
+	}
 	AircraftLights->Switch(On);
 }
 
@@ -816,7 +827,8 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	// ground); still not free 1.5 km before touchdown, it goes around. Unless the one holding the exit is the landing
 	// before it, rolling out or taxiing off: that one is gone by the time this one gets there (its own rollout takes
 	// another half a minute), so it decides just before the threshold (150 m), like a pilot who sees the runway being vacated
-	if (!bExitReserved)
+	// (From 6 km out, as before the final got longer on 21-12-2026: the exit is not held for the ground any longer than it was)
+	if (!bExitReserved && LandingToGoCm < 600000.f)
 	{
 		bExitReserved = ReserveRunwayExit();
 		const AATCAircraft* Ahead = Cast<AATCAircraft>(ExitBlocker.Get());
@@ -888,7 +900,25 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	const float Approach = ApproachDistanceM * ATCUnits::MetersToCm;
 	if (LandingToGoCm > 0.f)
 	{
-		LandingSpeedCms = FMath::Lerp(TouchdownSpeedCms, ApproachSpeedCms, FMath::Clamp(LandingToGoCm / Approach, 0.f, 1.f));
+		// The last 6 km: a little slower towards the threshold
+		const float Slowing = FMath::Min(Approach, 600000.f);
+		float Target = FMath::Lerp(TouchdownSpeedCms, ApproachSpeedCms, FMath::Clamp(LandingToGoCm / Slowing, 0.f, 1.f));
+		// No catching up on final (user 21-12-2026): less than 3.5 NM behind a slower one on the same final, it flies that one's
+		// speed (never slower than its own touchdown speed), like a controller asking for speed control
+		UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+		for (AActor* Actor : Traffic ? Traffic->GetAllAircraft() : TArray<AActor*>())
+		{
+			const AATCAircraft* Ahead = Cast<AATCAircraft>(Actor);
+			if (Ahead && Ahead != this && Ahead->bLanding && !Ahead->bGoingAround && Ahead->LandingToGoCm > 0.f && Ahead->LandingToGoCm < LandingToGoCm
+				&& (Ahead->LandingDirection | LandingDirection) > 0.98f
+				&& FMath::Abs(FVector::CrossProduct(LandingDirection, Ahead->TouchdownPoint - TouchdownPoint).Z) < 10000.f
+				&& LandingToGoCm - Ahead->LandingToGoCm < 648000.f)
+			{
+				Target = FMath::Min(Target, FMath::Max(Ahead->LandingSpeedCms, TouchdownSpeedCms));
+			}
+		}
+		// Smoothly, at most 1 m/s2 (the first call sets it)
+		LandingSpeedCms = DeltaSeconds > 0.f ? FMath::FInterpConstantTo(LandingSpeedCms, Target, DeltaSeconds, 100.f) : Target;
 	}
 	else
 	{

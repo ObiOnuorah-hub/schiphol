@@ -363,9 +363,14 @@ AATCAircraft* UAircraftSpawnSubsystem::TrySpawn(const FAircraftSpawnRequest& InR
 
 namespace
 {
-	/** A landing waits in the stack until the one ahead of it on its runway has been down this long (behind a heavy or super: the second). */
-	const float LeaderDownSeconds = 26.f;
-	const float LeaderDownHeavySeconds = 45.f;
+	/**
+	 * A landing waits in the stack until the one ahead of it on its runway will be off it (a landing is this long on the runway,
+	 * a heavy or super the second) LeaderMarginSeconds before this one is 500 m from touchdown. Before 21-12-2026: down 26 s
+	 * (a heavy 45 s), the same on a 6 km final
+	 */
+	const float RunwaySeconds = 85.f;
+	const float RunwayHeavySeconds = 104.f;
+	const float LeaderMarginSeconds = 17.f;
 }
 
 bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, ATaxiRoute* Route, float StartCm, AActor*& OutBlocker, const ATaxiRoute* Approach)
@@ -401,7 +406,7 @@ bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, 
 		}
 		return FMath::Max(Floor, Miles * 25.7f);
 	};
-	RecentLandings.RemoveAll([Now](const FRecentLanding& Recent) { return Now - Recent.Time >= 200.f || !Recent.Aircraft.IsValid(); });
+	RecentLandings.RemoveAll([Now](const FRecentLanding& Recent) { return Now - Recent.Time >= 400.f || !Recent.Aircraft.IsValid(); });   // (a 12 km final: up to 200 s in the air)
 	// And not before the one ahead has been down a while (16-12-2026): it is off the runway before this one is 500 m from
 	// touchdown (70 s after it appears), instead of this one going around. Here a landing is 85 s on the runway on average,
 	// a heavy up to 106 s (its exit is further on and slower)
@@ -413,8 +418,16 @@ bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, 
 			Recent.DownAt = Leader->IsOnRunway() ? Now : Now - 30.f;   // not seen before it rolled off its rollout: about 30 s ago
 		}
 		const bool bHeavy = Leader && Leader->AircraftType && Leader->AircraftType->WakeCategory >= EWakeCategory::Heavy;
-		const bool bNotDownLongEnough = Leader && !Leader->IsGoingAround()
-			&& (Recent.DownAt < 0.f ? Leader->IsLanding() : Now - Recent.DownAt < (bHeavy ? LeaderDownHeavySeconds : LeaderDownSeconds));
+		// In time (21-12-2026, a final twice as long so more are seen on it): the one ahead is off the runway (85 s down, a heavy
+		// 104 s) LeaderMarginSeconds before this one is 500 m from touchdown. On a 6 km final at 140 kt that is the old rule
+		// (down 26 s, a heavy 45 s); on a longer one the next one comes while the one ahead is still on final
+		const float Occupancy = bHeavy ? RunwayHeavySeconds : RunwaySeconds;
+		const float FollowKt = Request.Type && Request.Type->ApproachSpeedKt > 0.f ? Request.Type->ApproachSpeedKt : 140.f;
+		const float FollowSeconds = Leader ? (Leader->ApproachDistanceM - 500.f) / (FollowKt * ATCUnits::KnotsToCms / 100.f) : 0.f;
+		const float LeaderKt = Leader && Leader->AircraftType && Leader->AircraftType->ApproachSpeedKt > 0.f ? Leader->AircraftType->ApproachSpeedKt : 140.f;
+		const float LeaderLeft = !Leader ? 0.f : Recent.DownAt < 0.f ? (Leader->IsLanding() ? FMath::Max(Leader->GetLandingToGoM(), 0.f) / (LeaderKt * ATCUnits::KnotsToCms / 100.f) + Occupancy : 0.f)
+			: FMath::Max(Occupancy - (Now - Recent.DownAt), 0.f);
+		const bool bNotDownLongEnough = Leader && !Leader->IsGoingAround() && LeaderLeft > FollowSeconds - LeaderMarginSeconds;
 		if ((Direction | Recent.Direction) > 0.98f && FMath::Abs(FVector::CrossProduct(Direction, Recent.Start - Start).Z) < 10000.f
 			&& (Now - Recent.Time < WakeSeconds(Leader, Request.Type) || bNotDownLongEnough))
 		{

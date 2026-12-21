@@ -272,7 +272,8 @@ void UPushbackControllerComponent::HandlePathEnd()
 
 	Movement->StopImmediately();
 	SetState(EPushbackState::TugDisconnecting);
-	GetWorld()->GetTimerManager().SetTimer(Timer, this, &UPushbackControllerComponent::Finish, CrewTime(TugDisconnectTime));
+	// A tow: the tug stays on, the driver only changes direction
+	GetWorld()->GetTimerManager().SetTimer(Timer, this, &UPushbackControllerComponent::Finish, ActiveRequest.bTow ? FMath::FRandRange(5.f, 8.f) : CrewTime(TugDisconnectTime));
 }
 
 void UPushbackControllerComponent::Finish()
@@ -284,6 +285,11 @@ void UPushbackControllerComponent::Finish()
 	}
 	PushStartedAt = -1.f;
 	Movement->ApplyAircraftType(AircraftType);
+	const bool bHeavy = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy;
+	if (ActiveRequest.bTow)
+	{
+		Movement->AccelerationCms2 = FMath::Min(Movement->AccelerationCms2, bHeavy ? 15.f : 25.f);   // pulled by the tug
+	}
 	SetState(EPushbackState::Completed);
 
 	// The flight deck runs its after-start checklist and asks for taxi; then it rolls
@@ -297,6 +303,6 @@ void UPushbackControllerComponent::Finish()
 			{
 				Taxi->StartTaxi(ActiveRequest.TaxiRouteAfter);
 			}
-		}), FMath::Max(FMath::FRandRange(float(TaxiClearanceSeconds.X), float(TaxiClearanceSeconds.Y)), 0.01f), false);
+		}), ActiveRequest.bTow ? FMath::FRandRange(1.f, 3.f) : FMath::Max(FMath::FRandRange(float(TaxiClearanceSeconds.X), float(TaxiClearanceSeconds.Y)), 0.01f), false);
 	}
 }

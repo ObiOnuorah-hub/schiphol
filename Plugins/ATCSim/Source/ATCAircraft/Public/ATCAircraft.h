@@ -107,9 +107,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
 	bool IsGoingAround() const { return bGoingAround; }
 
-	/** Final approach starts this far before the touchdown point (from about 300 m up). */
+	/**
+	 * Final approach starts this far before the touchdown point (from about 630 m up). 21-12-2026: 12 km instead of 6 (user:
+	 * several aircraft on final seen from the tower); the last 6 km as before
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Aircraft", meta = (Units = "m"))
-	float ApproachDistanceM = 6000.f;
+	float ApproachDistanceM = 12000.f;
 
 	/** Rotation speed. Light twins rotate around 140 kt, heavy long-haul aircraft around 160 kt. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Aircraft")
@@ -179,6 +182,9 @@ public:
 	/** Ground footprint: tail and nose on the centreline (world) and half the wingspan (cm). */
 	void GetFootprint(FVector& OutTail, FVector& OutNose, float& OutHalfSpan) const;
 
+	/** Out of the traffic (Traffic_Removed) and destroyed: gone from the map, or parked at a hangar as a model (UHangarTowSubsystem). */
+	void Remove();
+
 	/** Main gear (actor origin) to the nose tip, cm. */
 	UFUNCTION(BlueprintPure, Category = "ATC|Aircraft")
 	float GetNoseOffsetCm() const;
@@ -240,7 +246,6 @@ private:
 	void HandleTrafficAhead(AActor* Blocker);
 
 	void StartPlacedTaxi();
-	void Remove();
 	/** Gives back the taxiway it reserved: parked, airborne or gone. */
 	void LeaveTaxiNetwork();
 	void TickTakeoff(float DeltaSeconds);

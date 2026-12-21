@@ -636,6 +636,156 @@ FPlannedDeparture UTrafficSubsystem::PlanDepartureFromStand(const AStand* Stand,
 	return Result;
 }
 
+FPlannedDeparture UTrafficSubsystem::PlanTowFromStand(const AStand* Stand, const TArray<ATaxiRoute*>& Fixed, FGameplayTag Tag, const UAircraftTypeData* Type,
+	const FVector& Place, TFunctionRef<bool(const TArray<FVector>&, int32)> Accept, FString* OutWhy)
+{
+	FPlannedDeparture Result;
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	if (!Graph || !Stand)
+	{
+		if (OutWhy)
+		{
+			*OutWhy = !Graph ? TEXT("no taxi network") : TEXT("no stand");
+		}
+		return Result;
+	}
+	FTaxiPlanRequest Request;
+	Request.OwnStand = Stand->StandTag.GetTagName();
+	Request.WingspanM = Type ? Type->WingspanM : 0.f;
+	const FTaxiGraphRunway* Landing = LandingRunwayEnd.IsNone() ? nullptr : ATCTaxiPlanner::FindRunwayEnd(*Graph, LandingRunwayEnd);
+	Request.LandingRunway = Landing ? Landing->Ref : NAME_None;
+
+	// Where the tow can start: the end of each pushback of the stand (its own ones and the planner's), the nose against the
+	// way the tug pushed it. Each with the main gear's way over the push (for the check)
+	struct FStart
+	{
+		ATaxiRoute* Fixed = nullptr;
+		int32 Planned = INDEX_NONE;
+		TArray<FVector> Push;
+		FVector2D Heading = FVector2D::ZeroVector;
+	};
+	TArray<FStart> Starts;
+	for (ATaxiRoute* Push : Fixed)
+	{
+		if (!Push || Push->GetLength() < 300.f)
+		{
+			continue;
+		}
+		FStart& Start = Starts.AddDefaulted_GetRef();
+		Start.Fixed = Push;
+		for (float Distance = 0.f; Distance < Push->GetLength(); Distance += 200.f)
+		{
+			Start.Push.Add(Push->GetLocationAt(Distance));
+		}
+		Start.Push.Add(Push->GetLocationAt(Push->GetLength()));
+		Start.Heading = -FVector2D(Start.Push.Last() - Push->GetLocationAt(Push->GetLength() - 200.f)).GetSafeNormal();
+	}
+	TArray<FTaxiPushback> Pushes;
+	if (UsesPlannedPushbacks())
+	{
+		TArray<FVector> Others;
+		const FVector Here = Stand->GetParkingTransform().GetLocation();
+		for (const TWeakObjectPtr<AStand>& Other : Stands)
+		{
+			if (Other.IsValid() && Other.Get() != Stand && FVector::DistSquared2D(Other->GetParkingTransform().GetLocation(), Here) < FMath::Square(30000.0))
+			{
+				Others.Add(Other->GetParkingTransform().GetLocation());
+			}
+		}
+		Pushes = ATCTaxiPlanner::Pushbacks(*Graph, Stand->GetParkingTransform(), Type ? Type->GetWheelbaseCm() : 1560.f, Others);
+	}
+	for (int32 Index = 0; Index < Pushes.Num(); ++Index)
+	{
+		FStart& Start = Starts.AddDefaulted_GetRef();
+		Start.Planned = Index;
+		Start.Push = Pushes[Index].Points;
+		Start.Heading = Pushes[Index].TaxiHeading;
+	}
+
+	// Every way from there, the cheapest first; the cheapest one Accept takes wins
+	float BestScore = TNumericLimits<float>::Max();
+	FTaxiPlan Best;
+	const FStart* BestStart = nullptr;
+	int32 Planned = 0, Refused = 0;
+	for (const FStart& Start : Starts)
+	{
+		if (Start.Push.Num() < 2)
+		{
+			continue;
+		}
+		float PushLength = 0.f;
+		for (int32 Index = 1; Index < Start.Push.Num(); ++Index)
+		{
+			PushLength += FVector::Dist2D(Start.Push[Index - 1], Start.Push[Index]);
+		}
+		TArray<FVector> Joins;
+		const TArray<FTaxiPlan> Plans = ATCTaxiPlanner::PlansToPlace(*Graph, Request, Start.Push.Last(), Start.Heading, Place, Joins);
+		for (const FTaxiPlan& Plan : Plans)
+		{
+			++Planned;
+			const float Score = Plan.Cost + PushLength;
+			if (Score >= BestScore)
+			{
+				continue;
+			}
+			TArray<FVector> Way = Start.Push;
+			Way.Append(Plan.Points(*Graph));
+			Way.Add(Place);
+			if (!Accept(Way, Start.Push.Num()))
+			{
+				++Refused;
+				continue;
+			}
+			BestScore = Score;
+			Best = Plan;
+			BestStart = &Start;
+		}
+	}
+	if (!BestStart)
+	{
+		if (OutWhy)
+		{
+			*OutWhy = Planned == 0 ? FString::Printf(TEXT("no way over the network from its %d pushbacks"), Starts.Num())
+				: FString::Printf(TEXT("all %d ways refused (too close to something)"), Refused);
+		}
+		return Result;
+	}
+	FTaxiRouteSpec Spec;
+	Spec.Tag = Tag;
+	Spec.Type = Type;
+	Spec.From = BestStart->Push.Last();
+	Spec.FromHeading = BestStart->Heading;
+	Spec.Then = { Place };
+	Result.Taxi = ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Best, Spec);
+	Result.TaxiM = Best.LengthCm / 100.f;
+	Result.Push = BestStart->Fixed;
+	if (Result.Taxi && BestStart->Planned != INDEX_NONE)
+	{
+		const FGameplayTag PushTag = FGameplayTag::RequestGameplayTag(FName(*FString::Printf(TEXT("Route.%s.Pushback"),
+			*Stand->StandTag.ToString().RightChop(6))), false);
+		Result.Push = ATCTaxiPlanner::SpawnPushbackRoute(GetWorld(), Pushes[BestStart->Planned], PushTag.IsValid() ? PushTag : Tag);
+		Result.bOwnPush = Result.Push != nullptr;
+		if (Result.bOwnPush && NorthYawDeg.IsSet())
+		{
+			const FVector2D Way = BestStart->Heading;
+			const float Bearing = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X)) - NorthYawDeg.GetValue() + 720.f, 360.f);
+			static const TCHAR* Words[] = { TEXT("North"), TEXT("East"), TEXT("South"), TEXT("West") };
+			Result.Face = Words[FMath::RoundToInt(Bearing / 90.f) % 4];
+		}
+		if (!Result.Push)
+		{
+			Result.Taxi->Destroy();
+			Result.Taxi = nullptr;
+		}
+	}
+	if (OutWhy)
+	{
+		*OutWhy = Result.Taxi ? FString::Printf(TEXT("%.0f m from %s pushback (%d ways planned, %d refused)"), Result.TaxiM,
+			BestStart->Planned != INDEX_NONE ? TEXT("a planned") : TEXT("the stand's own"), Planned, Refused) : TEXT("the route could not be made");
+	}
+	return Result;
+}
+
 ATaxiRoute* UTrafficSubsystem::PlanDepartureRouteFromGate(FGameplayTag RouteTag, const UAircraftTypeData* Type)
 {
 	// Route.EHAM.G4.Rwy24 (or .Alt.Rwy24) -> Stand.EHAM.G4 and its pushback

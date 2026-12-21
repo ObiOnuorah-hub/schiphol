@@ -111,6 +111,23 @@ public:
 	 */
 	FPlannedDeparture PlanDepartureFromStand(const AStand* Stand, ATaxiRoute* Fixed, FGameplayTag RouteTag, const UAircraftTypeData* Type);
 
+	/**
+	 * A tow from Stand to Place, a parking place beside the taxi network (UHangarTowSubsystem, 21-12-2026): from the end of
+	 * each pushback of the stand (its own ones, Fixed, and the planner's) over the network and straight onto Place
+	 * (ATCTaxiPlanner::PlansToPlace). Accept checks each way: the main gear's points from the stand on, the first PushPoints of
+	 * them the pushback. The cheapest accepted way becomes a new temporary route with Tag (Taxi), with its pushback (Push: one
+	 * of Fixed, or the planner's when bOwnPush). OutWhy: what was made, or why nothing.
+	 */
+	FPlannedDeparture PlanTowFromStand(const AStand* Stand, const TArray<ATaxiRoute*>& Fixed, FGameplayTag Tag, const UAircraftTypeData* Type,
+		const FVector& Place, TFunctionRef<bool(const TArray<FVector>& Way, int32 PushPoints)> Accept, FString* OutWhy = nullptr);
+
+	/**
+	 * Set by UHangarTowSubsystem: called by the traffic director when an aircraft it picked for a tow to a hangar
+	 * (UAircraftIdentityComponent::bTowToHangar) is due to leave its stand. True: the tow has started (or is on its way);
+	 * false: no tow after all, it departs as usual.
+	 */
+	TFunction<bool(class AATCAircraft*)> TowHandler;
+
 	/** atc.PlannedPushbacks 1 (default): PlanDepartureFromStand may push a departure the other way than its stand's own pushback. */
 	static bool UsesPlannedPushbacks();
 

@@ -35,6 +35,9 @@ static TAutoConsoleVariable<FString> CVarRunways(TEXT("atc.Runways"), TEXT(""),
 static TAutoConsoleVariable<int32> CVarPeakHour(TEXT("atc.PeakHour"), -1,
 	TEXT("Peak hour (land 18R and 18C, depart 24 and 18L, more landings): -1 (default) by the clock (the director's PeakHours), 1 always, 0 never"));
 
+static TAutoConsoleVariable<int32> CVarDualArrivals(TEXT("atc.DualArrivals"), 1,
+	TEXT("1 (default): whenever 18R lands, 18C lands too, departures from 24 and 18L instead of 36C. 0: only in the peak hour. Read when the traffic starts"));
+
 static TAutoConsoleVariable<float> CVarRunwayRotationMinutes(TEXT("atc.RunwayRotationMinutes"), 5.f,
 	TEXT("Every this many minutes the next runway combination (user 08-12-2026: no weather, every runway gets traffic). 0 = by the wind"));
 
@@ -583,6 +586,24 @@ void ATrafficDirector::StartTraffic()
 	bRunning = true;
 	Traffic->OnAircraftEvent.AddUniqueDynamic(this, &ATrafficDirector::HandleAircraftEvent);
 	GetWorldTimerManager().SetTimer(PrePlanTimer, this, &ATrafficDirector::PrePlanNext, 0.25f, true);
+
+	// Two landing runways whenever the Polderbaan lands (user 21-12-2026, "peak-hour dual arrivals"): 18R and 18C in turn, like
+	// Schiphol in its peaks (the user chose 18C over 36C: a 36C final comes in low over the 24 departures). 18C landings rule
+	// out departures from 36C, so those go from the Aalsmeerbaan 18L: Mixed = 24 + 18L, 18R/36C = 18L. atc.DualArrivals 0: as before
+	if (CVarDualArrivals.GetValueOnGameThread() != 0)
+	{
+		for (FRunwayCombination& Combination : RunwayCombinations)
+		{
+			if (Combination.Arrival == TEXT("18R") && Combination.SecondArrival.IsEmpty())
+			{
+				Combination.SecondArrival = TEXT("18C");
+				for (TPair<FString, FString>& Pair : Combination.Departures)
+				{
+					Pair.Value = Pair.Value == TEXT("36C") ? TEXT("18L") : Pair.Value;
+				}
+			}
+		}
+	}
 
 	// The runway combinations whose landing routes are in the map (at least one gate has one); landings over planned routes:
 	// whose landing runway is in the taxi network
@@ -1460,9 +1481,10 @@ void ATrafficDirector::PrePlanNext()
 		PrePlan.RemoveAt(0);
 		AATCAircraft* Aircraft = Cast<AATCAircraft>(Traffic->FindAircraft(Callsign));
 		const int32* Gate = GateOf.Find(Callsign);
-		if (!Aircraft || !Gate || !Aircraft->Identity->Stand || Aircraft->PushbackController->GetState() != EPushbackState::Parked)
+		if (!Aircraft || !Gate || !Aircraft->Identity->Stand || Aircraft->PushbackController->GetState() != EPushbackState::Parked
+			|| Aircraft->Identity->bTowToHangar)
 		{
-			continue;   // gone, or on its way already: the next one
+			continue;   // gone, on its way already, or towed to a hangar: the next one
 		}
 		Traffic->PrepareDepartureRoute(Aircraft, Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption), DepartureRouteOf(*Gate));
 		return;
@@ -1478,6 +1500,16 @@ void ATrafficDirector::Depart(FName Callsign)
 	if (!bRunning || !Aircraft || !Gate)
 	{
 		return;
+	}
+	// Picked for a tow to a hangar when it parked (UHangarTowSubsystem): no boarding, a tug takes it away. Not possible
+	// after all (no way, no free place): it departs as usual
+	if (Aircraft->Identity->bTowToHangar)
+	{
+		if (Traffic->TowHandler && Traffic->TowHandler(Aircraft))
+		{
+			return;
+		}
+		Aircraft->Identity->bTowToHangar = false;
 	}
 	// Passengers still on their way by platform bus: the doors stay open, it asks again in a little while
 	if (Aircraft->Identity->bBoarding && !BoardingDone.Contains(Callsign))
