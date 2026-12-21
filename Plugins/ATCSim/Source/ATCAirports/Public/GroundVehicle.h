@@ -78,9 +78,11 @@ public:
 	/** The line with rounded corners a vehicle drives from Start (facing Forward) over Points. */
 	static TArray<FVector> RoundedPath(const TArray<FVector>& Corners, float RadiusCm);
 
+	/** The point at a distance along the line it drives (cm). */
+	FVector At(float AtDistance) const;
+
 private:
 	bool MustWait() const;
-	FVector At(float AtDistance) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> DrivingMesh;

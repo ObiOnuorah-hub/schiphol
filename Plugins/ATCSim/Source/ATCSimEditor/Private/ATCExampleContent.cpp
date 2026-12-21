@@ -654,10 +654,7 @@ namespace ATCExample
 		UAircraftTypeData* E190 = MakeAircraftType(TEXT("E190"), TEXT("Embraer 190"), EAerodromeCode::C, EWakeCategory::Medium, 28.7f, 36.2f, 14.0f, 30.f, 3.f);
 		Repaired(E190, nullptr, TEXT("SM_Fleet_E190_KLM"), Model(TEXT("KLM_Cityhopper/KLM_Cityhopper/Geometries/Group_281.Group_281")));
 		AddPaints(E190, TEXT("SM_Body_E190"), { TEXT("KLC"), TEXT("LOT"), TEXT("AUA"), TEXT("DLA"), TEXT("OAW") });
-		// The ATR 72-500 (user 16-12-2026: "atr moet wel naar standplaatsten net als de andere regionale jets"): the FlightGear
-		// model (Art/GA), white without names (its own liveries are of airlines that do not fly to Schiphol), nose along +X
-		UAircraftTypeData* AT75 = MakeAircraftType(TEXT("AT75"), TEXT("ATR 72-500"), EAerodromeCode::C, EWakeCategory::Medium, 27.05f, 27.17f, 10.77f, 20.f, 3.f);
-		FitMesh(AT75, TEXT("/Game/Airports/GA/AT75_Wit/SM_AT75_Wit.SM_AT75_Wit"), FRotator::ZeroRotator);
+		// No ATR 72 (21-12-2026 the user: "just remove the atr plane i dont want it")
 
 		// Wide-bodies (code E gates) and the A380 (code F)
 		UAircraftTypeData* B789 = MakeAircraftType(TEXT("B789"), TEXT("Boeing 787-9"), EAerodromeCode::E, EWakeCategory::Heavy, 60.1f, 62.8f, 25.9f, 25.f, 2.5f);
@@ -739,8 +736,6 @@ namespace ATCExample
 		const FHandlingRow Rows[] = {
 			//  type   Vr             pitch        deg/s  roll (m)         climb  cushion flare  float        nose  down  steer jerk  roll  taxi  acc   dec   lat
 			{ E190, V2(125, 145), V2(12, 15), 3.0f, V2(950, 1250),  8.0f, 0.15f,  8.5f, V2(0, 20),   1.0f, 2.2f, 0.30f, 0.60f, 6.0f, 25.f, 0.55f, 1.00f, 0.31f },
-			// The ATR taxis like the E190 (17-12-2026: at 20 kt it was 94 s on the runway, 13 s longer than an E190, and the next landing came within 1 km)
-			{ AT75, V2(105, 115), V2(8, 10),  3.0f, V2(900, 1200),  7.0f, 0.10f,  6.0f, V2(0, 20),   1.0f, 2.2f, 0.28f, 0.60f, 6.0f, 25.f, 0.60f, 1.00f, 0.31f },
 			{ A320, V2(135, 155), V2(10, 12), 2.6f, V2(1300, 1600), 7.0f, 0.35f, 10.5f, V2(0, 40),   1.5f, 1.7f, 0.42f, 0.50f, 5.5f, 25.f, 0.50f, 0.95f, 0.29f },
 			{ B738, V2(135, 155), V2(10, 12), 2.6f, V2(1350, 1700), 7.0f, 0.35f, 10.5f, V2(0, 40),   1.5f, 1.7f, 0.42f, 0.50f, 5.5f, 25.f, 0.50f, 0.95f, 0.29f },
 			{ B788, V2(145, 165), V2(10, 12), 2.3f, V2(1700, 2000), 7.5f, 0.60f, 13.0f, V2(10, 70),  2.0f, 1.3f, 0.60f, 0.38f, 4.2f, 23.f, 0.42f, 0.85f, 0.26f },
@@ -775,7 +770,7 @@ namespace ATCExample
 		}
 
 		// Final approach speeds, about Vref + 5 kt at a typical landing weight (user 18-11-2026: different speeds like real life)
-		const TPair<UAircraftTypeData*, float> Speeds[] = { { E190, 125.f }, { AT75, 115.f }, { A320, 135.f }, { B738, 145.f }, { B788, 140.f }, { B789, 145.f }, { B78X, 150.f },
+		const TPair<UAircraftTypeData*, float> Speeds[] = { { E190, 125.f }, { A320, 135.f }, { B738, 145.f }, { B788, 140.f }, { B789, 145.f }, { B78X, 150.f },
 			{ A333, 140.f }, { A359, 140.f }, { B77W, 150.f }, { B77L, 150.f }, { B744, 155.f }, { A388, 140.f } };
 		for (const TPair<UAircraftTypeData*, float>& Speed : Speeds)
 		{
@@ -798,8 +793,6 @@ namespace ATCExample
 		Mix->Entries = {
 			Entry(TEXT("E190"), TEXT("KLC"), 4.f), Entry(TEXT("E190"), TEXT("AUA"), 0.5f), Entry(TEXT("E190"), TEXT("LOT"), 0.4f),
 			Entry(TEXT("E190"), TEXT("DLA"), 0.4f), Entry(TEXT("E190"), TEXT("OAW"), 0.5f),
-			// A few turboprops: SAS has ATR 72s (flown for it by SAS Connect / Xfly), here in white
-			Entry(TEXT("AT75"), TEXT("SAS"), 0.4f),
 			Entry(TEXT("B738"), TEXT("KLM"), 3.f), Entry(TEXT("B738"), TEXT("TRA"), 2.5f), Entry(TEXT("B738"), TEXT("TFL"), 1.f),
 			Entry(TEXT("B738"), TEXT("THY"), 0.5f), Entry(TEXT("B738"), TEXT("PGT"), 0.5f),
 			Entry(TEXT("A320"), TEXT("EZY"), 2.5f), Entry(TEXT("A320"), TEXT("VLG"), 1.f), Entry(TEXT("A320"), TEXT("IBS"), 0.4f),

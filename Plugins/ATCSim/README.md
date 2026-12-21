@@ -53,6 +53,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.VehicleView Pushback 2 20 40` | Camera naast het 2e zichtbare voertuig met model `SM_Veh_Pushback`, 20 m eraf, 40 graden opzij (voor plaatjes); `off` = terug |
 | `ATC.RightOfWay start` | Telt hoe vaak een voertuig vóór een taxiënd vliegtuig staat of rijdt (zijn volgende 4 s), per model en plek; `ATC.RightOfWay` = de uitslag |
 | `ATC.GroundCheck start` | Meet hoe de vliegtuigen stoppen en rijden: neuswiel op de stopstreep van de stand, neus bij de stopstreep van een baan, hard remmen of optrekken (boven 1,5 m/s2, tot 25 kt), trillen als hij stilstaat, twee op één baan terwijl er één snel gaat, hoe lang een landing op de baan blijft en hoe lang ze bij een stopstreep wachten. Bij hard remmen staat erbij waarvoor: het verkeer ervoor en de ruimte ernaartoe, of het einde van zijn reservering en wie het volgende stuk heeft. `ATC.GroundCheck` = de uitslag |
+| `ATC.RoadCheck start` | Meet waar de grondvoertuigen rijden: meters op een baan, lángs een taxibaan, op de weg, bij een stand (75 m) of naast de weg, per model en plek; `ATC.RoadCheck` = de uitslag |
 | `ATC.OnTaxiways start` | Meet hoeveel meter de grondvoertuigen lángs een taxibaan rijden; `ATC.OnTaxiways` = de uitslag per model en plek |
 | `ATC.Camera GMI-TWR Cam.EHAM.Threshold18R` | GMI-camera naar een preset; die camera wordt ook de bestuurde. Of een lens (`ATC.Camera GMI-TWR 3`), `next`, of pan en tilt (`ATC.Camera GMI-DE 10 -15 100`). Zonder camera-ID: alle camera's (`ATC.Camera Cam.Showcase.Runway`). Alleen `ATC.Camera`: lijst van alle camera's |
 | `ATC.CameraUI` | Instructeurspaneel aan/uit: alle camerabeelden rechtsboven op het desktopscherm (`save` = als plaatje in `Saved/Screenshots/ATC`) |
@@ -704,9 +705,9 @@ Op de weg: `Roads.Network` (de snelste route over een klein net met een eenricht
 een groot toestel, achteruit wegrijden, de dichtstbijzijnde weg) en `Roads.ParkedCars` (de gebakken parkeerplaatsen: meer dan 20.000 auto's,
 op de grond, geen auto op een andere).
 
-Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot, ATR eerst los:
+Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot, E190 eerst los:
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
-`LandingRollout` (eerst de hoofdwielen, neus rustig omlaag, geen sprongen; de ATR rijdt de uitrit even snel af als een E190),
+`LandingRollout` (eerst de hoofdwielen, neus rustig omlaag, geen sprongen),
 `SchipholOperations` (zogturbulentie, pieren, piloten), `Lights`, `GroundVehicles`, `PoliceHelicopter` (zie Politiehelikopters) en `RunwayCombination` (welke banen bij welke wind, en dat de
 banen blijven tot de rugwind te groot wordt). `StripPanel` (in `ATCSimTests.cpp`): een vinger op STOP stopt het vliegtuig binnen 60 m, een
 klaring laat het niet gaan, GO wel, ALLES STOP stopt beide. `Clearances`: zonder AUTO wacht een vertrekker op LINE UP en TAKE OFF,
@@ -798,7 +799,10 @@ onderhoud, follow-me en vrachtwagens (`atc.RoadVehicles`, standaard 30). Niet op
   LVNL (geel, zwaailicht). De rest blijft aan zijn kant (`URoadNetworkData::TaxiwayRoad`, `atc.BrightOnTaxiways 0` = iedereen). Een bus,
   tankwagen of catering naar een verre opstelplaats zonder weg aan deze kant (binnen 100 m) neemt die weg toch, liever dan dwars over het platform.
 - **Taxibanen:** waar een weg een taxibaan kruist, wacht het voertuig 12 m ervoor zolang er een vliegtuig binnen 120 m is.
-- **Tunnels:** onder de taxibanen door is een voertuig onzichtbaar. De hellingen naar de tunnels (tot -6 m) volgen de map.
+- **Tunnels (21-12-2026: "geen tunnel, laat ze maar door rijden"):** een voertuig wordt nergens meer onzichtbaar. Een overdekte weg op
+  maaiveldhoogte (langs of onder een pier) is een gewone weg, ook om op en af te gaan. Diep onder een taxibaan rijdt het eronder door; ligt
+  de weg daar op dezelfde hoogte, dan wacht het voor vliegtuigen zoals bij elke oversteek. Alleen een tunnel die minder dan 2,5 m onder een
+  landingsbaan ligt, blijft een tunnel (onzichtbaar): over een baan rijdt nooit een voertuig. De hellingen (tot -6 m) volgen de map.
 - **Rond het gebouw (15-12-2026):** een weg over een taxibaan kost in de routeplanner extra tijd: over een hoofdtaxibaan (alleen letters:
   A, B, V, Z ...) of een baan 5 minuten, over een verbinding (A19, N4) 1 minuut, over een lijn zonder naam 20 s; platformlijnen niets, een
   tunnel ook niet. Ritten beginnen en eindigen op de wegen rond de terminal, de pieren en de platforms (te bereiken zonder een
@@ -896,17 +900,15 @@ Op de parkeerplaatsen rond Schiphol (de P-terreinen, hotels, kantoren, Schiphol-
 Anders tekent het spel de auto's grijs (standaardmateriaal), zonder foutmelding op het scherm (alleen in de log).
 
 **Kleine vliegtuigen (16-12-2026).** Zakenjets (Pilatus PC-24, Falcon 50, Citation X), propvliegtuigen (Cessna 208B Caravan,
-Pilatus PC-12, King Air 350, Diamond DA42, Cirrus SR22, TBM 930, Piper PA-28, Tecnam P2006T), de ATR 72-500 en de politiehelikopters
+Pilatus PC-12, King Air 350, Diamond DA42, Cirrus SR22, TBM 930, Piper PA-28, Tecnam P2006T) en de politiehelikopters
 komen uit FlightGear (GPL v2, makers in `Art/GA/LICENSE.txt`). `Art/GA/ga_flightgear.py` zet ze in Blender om (alleen de buitenkant,
 lakken van FlightGear plus kleurvarianten, losse rotors en wielen met hun draaipunt), `Art/GA/import_ga.py` zet ze in
 `/Game/Airports/GA/<type>_<lak>` (69 lakken). `ATC.ParkAtHangars` zet 10 zakenjets en 8 propvliegtuigen op het GA-platform:
 de kleine op de vakken langs het gras, de grotere op het open platform, overal minstens 8 m van een ander toestel en 26 m van een taxilijn.
 
-**ATR 72 in het verkeer (16-12-2026).** De ATR 72-500 (`AT75`) gaat naar de standplaatsen zoals de E190: code C, Medium, 27,2 × 27,1 m,
-Vr 105-115 kt, naderen met 115 kt, 70 stoelen voor de bus. In de mix als SAS (die vliegt ATR's via SAS Connect), wit zonder namen:
-FlightGear heeft alleen lakken van maatschappijen die niet op Schiphol komen (`Art/GA/atr_wit.py` haalt die namen en logo's weg).
-Hij taxiet net als de E190 met 25 kt (17-12-2026): met 20 kt stond hij 94 s op 18R, 13 s langer dan een E190, en zat de volgende
-landing al op 1 km. `LandingRollout` checkt dat hij de uitrit even snel afrijdt als een E190 (zonder windvlaag, die komt uit één reeks voor de hele sessie).
+**Geen ATR 72 (21-12-2026).** De gebruiker: "just remove the atr plane i dont want it". De ATR 72-500 (`AT75`) is helemaal weg:
+niet meer in het verkeer, niet in de vloot (`ATC.SetupFleet`), niet in de tests en niet meer in `Art/GA` (`atr_wit.py` weg, `AT75` uit
+`ga.json` en `ga_flightgear.py`). De oude assets staan in `Saved/Backup_before_RemoveATR`. Net als Air Canada: niet terugzetten.
 
 **Kosten (10-12-2026, 1440p, vanuit de toren richting P3):** GPU 5,12 → 5,19 ms, game thread 3,73 → 3,77 ms. Bijna niets, dankzij Nanite.
 
@@ -952,6 +954,38 @@ van KLM E&M (Schiphol-Oost) gesleept, zoals echt gebeurt bij lang stilstaan of o
   Alle drie 0,0 m van de plek en 0° scheef, trekkers terug over de weg. Plaatjes: `Saved/Screenshots/ATC/tow3_c.png`, `tow3_a.png`.
 - Test: `ATCSim.Aircraft.TowToPlace` (route tot op de plek, eindrichting, geen te scherpe bocht, op de lijn, vorm-afstanden, wie mag).
 - **Nog niet** (eerst vragen): terugslepen van de hangar naar een gate.
+
+## Wegennet voor grondvoertuigen (21-12-2026)
+Spec van de gebruiker ("ground vehicle road network") en "geen tunnel, laat ze maar door rijden". Alle grondvoertuigen (bussen,
+tankwagens, catering, pushback-trekkers, havendienst, auto's) rijden over de dienstwegen uit OpenStreetMap (zie Verkeer op de weg).
+De wegen zijn vergeleken met Google Maps (satelliet): ze liggen goed op de pieren, de vrachtkant en de hangars van KLM E&M.
+
+- **Nooit op een baan.** Een weg over een landingsbaan is er niet (weggeknipt). De Kaagbaan-tunnel (544 m, onder 06/24, van de
+  rotonde bij de Lampenistenstraat naar de vracht in Zuidoost) ligt 6 m diep: daar rijden ze gewoon onderdoor, zichtbaar in de tunnelbak.
+  Alleen een tunnel die minder dan 2,5 m onder een baan zou liggen, blijft een tunnel (onzichtbaar); die is er nu niet.
+- **Niet langs taxibanen.** Over een taxibaan alleen dwars (en alleen felle voertuigen over een taxibaan met naam, zie hierboven).
+- **Van de weg af alleen bij de stand.** Overdekte wegen op maaiveld (langs de D-pier) zijn gewone wegen, ook om op en af te gaan:
+  catering en tankwagens naar D2/D3 rijden niet meer over het platform.
+- **Geen weg = blijven staan.** Vindt een tankwagen, catering, bus of sleeptrekker geen weg, dan blijft hij staan waar hij is (een
+  waarschuwing in de log: "no road for ...", "stays parked"). Eerder reed hij dan rechtdoor over het platform.
+- **Meten:** `ATC.RoadCheck start 0.5`, later `ATC.RoadCheck`: meters per model op een baan, langs een taxibaan, op de weg, bij een
+  stand (75 m) of naast de weg, met de plekken. Rijden onder een baan of taxibaan (in de tunnel) telt als weg en staat apart in de uitslag.
+  Naast de weg logt hij ook waar, hoe hoog en van waar naar waar die rit ging.
+
+| 40 spelminuten (`slomo 4`) | baan | langs taxibaan | weg | bij stand | naast de weg |
+|---|---|---|---|---|---|
+| voor (oude code) | 0 m (tunnel onzichtbaar) | 361 m | 402 km | 9,4 km | 347 m (132 m catering/tank bij D2/D3) |
+| na | 0 m (3,0 km door de tunnel, 6 m diep) | 440 m | 476 km | 10,5 km | 246 m (alleen pushback-trekkers; niets meer bij D2/D3) |
+
+Wat nog langs een taxibaan telt, zijn vooral pushback-trekkers die na de push wegrijden (bewust zo gelaten).
+Ook de bus (24 m) en een kruising schuin over een taxibaan (11 m) tellen mee. Naast de weg rijden alleen nog pushback-trekkers, van de
+stand terug naar de weg bij de grote vrachtstands. Gevonden en opgelost: een tankwagen die een nieuwe rit kreeg terwijl hij door de
+Kaagbaan-tunnel reed, begon die rit bij de dichtstbijzijnde weg buiten de tunnel en reed dwars door de grond (130 m). Nu begint
+hij op de tunnelweg zelf (`URoadNetworkData::FindNearest`: een tunnel alleen voor wie erin zit, binnen 1,5 m van zijn hoogte; test
+`ATCSim.Roads.Network`).
+Geen enkele "stays parked"-waarschuwing: elk voertuig vond een weg. Plaatjes: `Saved/Screenshots/ATC/road3_kaag_c.png`
+(vrachtwagen de Kaagbaan-tunnel in), `road4_south.png` (bovenaanzicht met de weglijn). De weglijn ligt in de tunnelbak ongeveer 2,4 m
+uit het midden: naar binnen rijden ze krap langs de muur.
 
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).

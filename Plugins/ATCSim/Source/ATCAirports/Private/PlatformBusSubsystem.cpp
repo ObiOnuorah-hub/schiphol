@@ -161,7 +161,7 @@ int32 UPlatformBusSubsystem::SeatsOf(const UAircraftTypeData* Type)
 		return 0;
 	}
 	static const TMap<FName, int32> Seats = {
-		{ TEXT("AT75"), 70 }, { TEXT("E175"), 88 }, { TEXT("E190"), 100 }, { TEXT("E195"), 120 }, { TEXT("A319"), 144 }, { TEXT("A320"), 180 }, { TEXT("A20N"), 180 },
+		{ TEXT("E175"), 88 }, { TEXT("E190"), 100 }, { TEXT("E195"), 120 }, { TEXT("A319"), 144 }, { TEXT("A320"), 180 }, { TEXT("A20N"), 180 },
 		{ TEXT("A321"), 220 }, { TEXT("A21N"), 220 }, { TEXT("B737"), 149 }, { TEXT("B738"), 186 }, { TEXT("B38M"), 186 }, { TEXT("B739"), 189 },
 		{ TEXT("A332"), 268 }, { TEXT("A333"), 292 }, { TEXT("A339"), 290 }, { TEXT("A359"), 315 }, { TEXT("A35K"), 350 }, { TEXT("B772"), 314 },
 		{ TEXT("B77W"), 408 }, { TEXT("B788"), 248 }, { TEXT("B789"), 294 }, { TEXT("B78X"), 344 }, { TEXT("B744"), 408 }, { TEXT("B748"), 410 },
@@ -523,14 +523,12 @@ void UPlatformBusSubsystem::SendToAircraft(int32 Index)
 	URoadTrafficSubsystem* Road = GetWorld()->GetSubsystem<URoadTrafficSubsystem>();
 	if (!Road || !Road->SendErrand(Vehicle, Depart, Approach, BusRoadSpeed, Arrived, bWait))
 	{
-		if (bWait)
+		// No way over the roads: it waits where it is, never straight over the apron (21-12-2026 user spec "ground vehicle road network")
+		if (!bWait)
 		{
-			Bus.State = EBus::Holding;   // waits where it is
-			return;
+			UE_LOG(LogATC, Warning, TEXT("Platform bus: no road to %s: it waits where it is"), *Aircraft->Identity->Callsign.ToString());
 		}
-		// No way over the roads: straight over the apron
-		UE_LOG(LogATC, Warning, TEXT("Platform bus: no road to %s, over the apron"), *Aircraft->Identity->Callsign.ToString());
-		Vehicle->Drive(Approach, BusApronKt, false, Arrived);
+		Bus.State = EBus::Holding;
 	}
 }
 
@@ -658,8 +656,14 @@ void UPlatformBusSubsystem::SendHome(int32 Index)
 	URoadTrafficSubsystem* Road = GetWorld()->GetSubsystem<URoadTrafficSubsystem>();
 	if (!Road || !Road->SendErrand(Vehicle, Depart, Approach, BusRoadSpeed, Arrived))
 	{
-		Depart.Append(Approach);
-		Vehicle->Drive(Depart, BusApronKt, false, Arrived);
+		// No way over the roads: only off the aircraft, then it stays parked there (never straight over the apron)
+		UE_LOG(LogATC, Warning, TEXT("Platform bus: no road back to the station: it stays parked at (%.0f, %.0f) m"), Vehicle->GetActorLocation().X / 100.f,
+			Vehicle->GetActorLocation().Y / 100.f);
+		Bus.State = EBus::Idle;
+		if (Depart.Num() > 0)
+		{
+			Vehicle->Drive(Depart, BusApronKt);
+		}
 	}
 }
 

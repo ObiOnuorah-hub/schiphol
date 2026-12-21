@@ -748,17 +748,14 @@ void UGroundServiceSubsystem::ReleaseTowTug(AATCAircraft* Aircraft)
 			Aircraft ? *Aircraft->Identity->Callsign.ToString() : TEXT("?"));
 		return;
 	}
-	// No way over the roads (or no stand to go back to): round the wing and then into the depot there
-	UE_LOG(LogATC, Warning, TEXT("Tow tug %s: no way back over the service roads, it drives off the apron and goes into the depot"), *Tug->GetName());
-	Tug->Drive(Depart, 6.f, false, [Weak, Self]()
+	// No way over the roads (or no stand to go back to): only round the wing, and it stays parked there (21-12-2026 user spec
+	// "ground vehicle road network": never straight over the apron; no route: keep it parked)
+	UE_LOG(LogATC, Warning, TEXT("Tow tug %s: no way back over the service roads, it stays parked by the aircraft"), *Tug->GetName());
+	Tug->Drive(Depart, 6.f, false, [Self]()
 	{
 		if (Self.IsValid())
 		{
 			--Self->ReturningTugs;
-		}
-		if (Weak.IsValid())
-		{
-			Weak->Destroy();
 		}
 	});
 }

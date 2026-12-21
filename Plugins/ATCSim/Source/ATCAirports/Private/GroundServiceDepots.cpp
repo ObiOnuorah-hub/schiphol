@@ -261,10 +261,16 @@ void UGroundServiceSubsystem::Dispatch(FDepotVehicle& Entry, FGroundCrew& Crew, 
 	URoadTrafficSubsystem* Road = GetWorld()->GetSubsystem<URoadTrafficSubsystem>();
 	if (!Road || !Road->SendErrand(Vehicle, Depart, Approach, DepotRoadSpeed, Arrived))
 	{
-		UE_LOG(LogATC, Warning, TEXT("Ground service: no road for the %s to %s, over the apron"), *JobName(Entry.Job), *Entry.Callsign.ToString());
-		TArray<FVector> Points = Depart;
-		Points.Append(Approach);
-		Vehicle->Drive(Points, 9.f, false, Arrived);
+		// No way over the roads: it does not go straight over the apron, but stays parked where it is and is free again
+		// (21-12-2026 user spec "ground vehicle road network": "if no route exists, keep the vehicle parked")
+		UE_LOG(LogATC, Warning, TEXT("Ground service: no road for the %s to %s: it stays parked at (%.0f, %.0f) m"), *JobName(Entry.Job), *Entry.Callsign.ToString(),
+			Vehicle->GetActorLocation().X / 100.f, Vehicle->GetActorLocation().Y / 100.f);
+		Unit.Vehicle = nullptr;
+		Entry.State = 3;
+		Entry.Stand = nullptr;
+		Entry.Unit = INDEX_NONE;
+		Entry.Callsign = NAME_None;
+		++Entry.JobId;
 	}
 }
 

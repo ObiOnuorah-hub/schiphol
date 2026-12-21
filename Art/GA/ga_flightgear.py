@@ -1,5 +1,5 @@
 # Kleine vliegtuigen voor Schiphol (16-12-2026): zakenjets en propvliegtuigen op het GA-platform van Schiphol-Oost, een
-# helikopter, en de ATR 72 voor het verkeer. Eigen Blender-modellen leken niet echt genoeg (user: "pak alsjeblieft echte foto
+# helikopter. Eigen Blender-modellen leken niet echt genoeg (user: "pak alsjeblieft echte foto
 # als reference want dit is hem niet", "nee ze zien nogsteeds niet goed uit"), dus echte modellen uit FlightGear (gratis,
 # GPL v2, geen inlog; zie LICENSE.txt). User: "voeg veel variaties van de livery", "voeg ook prop vliegtuigen en alles dat je
 # zou kunnen vinden". Download (user akkoord 16-12-2026) naar Saved/Download_Zakenjets/<zip>/ van
@@ -81,15 +81,7 @@ TYPES = {
                  base='texture.png', fg=True, **{'not': ['default', 'Panel']}, liveries=[('Basis', {}, 0)]),
     'P06T': dict(name='Tecnam P2006T', group='Prop', dir='Tecnam-P2006T/Tecnam-P2006T', model='Models/p2006t.ac', skip=['HDR', 'lampes'],
                  base='texture.png', fg=True, **{'not': ['default', 'AMI', 'P2006TMMA', 'SpainGC']}, liveries=[('Basis', {}, 0)]),
-    # ATR 72-500 voor het verkeer (user: "atr moet wel naar standplaatsten net als de andere regionale jets"). FlightGear heeft
-    # alleen lakken van maatschappijen die niet op Schiphol vliegen: atr_wit.py maakt er een witte van (zonder namen en
-    # logo's), met kleurvarianten; de lakken van FlightGear blijven erbij voor de Plane Gallery.
-    'AT75': dict(name='ATR 72-500', group='Regionaal', dir='ATR-72-500/ATR-72-500', model='Models/ATR-72-500.xml', base='EXK.png',
-                 skip=['Forklift', 'Pushback', 'NoWindows', 'Stairs', 'StairHandles', 'DoorInt', 'tyre-smoke', 'rain-', 'marker'],
-                 props={'sim/model/livery/configuration': 'pax'},
-                 liveries=[('Wit', {'EXK.png': '../../../_lakken/AT75_Wit.png'}, 0), ('Groen', {'EXK.png': '../../../_lakken/AT75_Wit.png'}, 0.36),
-                           ('Oranje', {'EXK.png': '../../../_lakken/AT75_Wit.png'}, 0.55), ('AmericanEagle', {}, 0),
-                           ('NZLink', {'EXK.png': 'NZM.png'}, 0), ('FedExFeeder', {'EXK.png': 'FDX.png'}, 0)]),
+    # Geen ATR 72 meer (user 21-12-2026: "just remove the atr plane i dont want it").
     # Politie (user 16-12-2026): de EC135 P2+ van de Dienst Luchtvaart (PH-PXD) met FLIR, zoeklicht (SX-16) en treden, zoals op
     # de foto's. FlightGear ec135 (Heiko Schulz, GPL v2). Geen Nederlandse lak in FlightGear: politie_ec135.py schildert hem
     # (blauw boven, wit onder, striping) op de witte textuur. Los: hoofdrotor (4 bladen, rechtsom van boven, mast 5 graden

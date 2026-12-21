@@ -4,6 +4,8 @@
 #include "TrafficSubsystem.h"
 #include "ATCUnits.h"
 #include "TaxiGraphData.h"
+#include "RoadNetworkData.h"
+#include "Stand.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -117,6 +119,232 @@ namespace
 				}
 				UE_LOG(LogATC, Display, TEXT("ATC.OnTaxiways:   at %5d %5d m: %5.0f m on %s by %s"), Each.Key.X * 100 + 50, Each.Key.Y * 100 + 50, Each.Value.Metres,
 					*FString::Join(Each.Value.Taxiways.Array(), TEXT("/")), *FString::Join(Each.Value.Models.Array(), TEXT(" ")));
+			}
+		}));
+}
+
+// ATC.RoadCheck: where the ground vehicles drive (21-12-2026, user spec "ground vehicle road network": only on the service roads,
+// never along a taxiway, onto a runway or straight over the apron; off the road only at the stand they work at). Every sample each
+// moving vehicle counts its metres as: runway (on the pavement of one, plus 7.5 m), taxiway (along a taxiway centre line), road
+// (on a road of the road network), stand (within 75 m of a stand's parking point) or off road (the rest). Not counted: a tug with
+// its aircraft, the follow-me (it leads on the taxiways), a hidden one. One more than 2.5 m under the runway or taxiway it is
+// over drives through a tunnel (the Kaagbaan tunnel is 6 m deep): it counts as road, and its metres are shown on their own
+namespace
+{
+	struct FRoadCheck
+	{
+		FTimerHandle Timer;
+		float Interval = 1.f;
+		/** Per model, per class (0 runway, 1 taxiway, 2 road, 3 stand, 4 off road): metres. */
+		TMap<FString, TStaticArray<float, 5>> Metres;
+		/** Per class 0 and 4, per place (100 m squares): metres and models. */
+		TMap<FIntPoint, TPair<float, TSet<FString>>> Places[5];
+		/** The road segments per 100 m square: edge and point index. */
+		TMap<FIntPoint, TArray<FIntPoint>> Grid;
+		TArray<FVector> Stands;
+		/** Metres driven under a runway or taxiway (in a tunnel), and the least depth seen there (cm). */
+		float Under = 0.f;
+		float UnderLeastCm = TNumericLimits<float>::Max();
+		/** Off-road places already told about (vehicle, 50 m square). */
+		TSet<FString> Told;
+	};
+	FRoadCheck RoadsSeen;
+
+	/** Height of the surface under a location: the nearest point (seen from above) of a line of points, its height in between. */
+	double SurfaceUnder(const TArray<FVector>& Points, const FVector& Location)
+	{
+		double Best = TNumericLimits<double>::Max(), Z = Location.Z;
+		for (int32 Point = 1; Point < Points.Num(); ++Point)
+		{
+			const FVector2D A(Points[Point - 1]), Along = FVector2D(Points[Point]) - A;
+			const double Length2 = Along.SizeSquared();
+			const double T = Length2 > 0.0 ? FMath::Clamp(FVector2D::DotProduct(FVector2D(Location) - A, Along) / Length2, 0.0, 1.0) : 0.0;
+			const double Distance2 = FVector2D::DistSquared(A + Along * T, FVector2D(Location));
+			if (Distance2 < Best)
+			{
+				Best = Distance2;
+				Z = FMath::Lerp(Points[Point - 1].Z, Points[Point].Z, T);
+			}
+		}
+		return Z;
+	}
+	const TCHAR* RoadCheckClass[5] = { TEXT("runway"), TEXT("taxiway"), TEXT("road"), TEXT("stand"), TEXT("off road") };
+
+	void SampleRoadCheck(TWeakObjectPtr<UWorld> WeakWorld)
+	{
+		UWorld* World = WeakWorld.Get();
+		const UTaxiGraphData* Graph = World ? UTaxiGraphData::ForWorld(World) : nullptr;
+		const URoadNetworkData* Net = World ? URoadNetworkData::ForWorld(World) : nullptr;
+		if (!Graph || !Net)
+		{
+			return;
+		}
+		if (RoadsSeen.Grid.Num() == 0)
+		{
+			for (int32 Edge = 0; Edge < Net->Edges.Num(); ++Edge)
+			{
+				const TArray<FVector>& Points = Net->Edges[Edge].Points;
+				for (int32 Point = 1; Point < Points.Num(); ++Point)
+				{
+					const FVector Mid = (Points[Point - 1] + Points[Point]) * 0.5f;
+					const float Reach = FVector::Dist2D(Points[Point - 1], Points[Point]) * 0.5f + 2000.f;
+					for (int32 X = FMath::FloorToInt((Mid.X - Reach) / 10000.f); X <= FMath::FloorToInt((Mid.X + Reach) / 10000.f); ++X)
+					{
+						for (int32 Y = FMath::FloorToInt((Mid.Y - Reach) / 10000.f); Y <= FMath::FloorToInt((Mid.Y + Reach) / 10000.f); ++Y)
+						{
+							RoadsSeen.Grid.FindOrAdd(FIntPoint(X, Y)).Add(FIntPoint(Edge, Point));
+						}
+					}
+				}
+			}
+			for (TActorIterator<AStand> It(World); It; ++It)
+			{
+				RoadsSeen.Stands.Add(It->GetParkingTransform().GetLocation());
+			}
+		}
+		for (TActorIterator<AGroundVehicle> It(World); It; ++It)
+		{
+			const AGroundVehicle* Vehicle = *It;
+			const FString Model = ModelOf(Vehicle);
+			if (Vehicle->IsAttached() || Vehicle->IsHidden() || Model == TEXT("FollowMe") || FMath::Abs(Vehicle->GetSpeed()) < 100.f)
+			{
+				continue;
+			}
+			const float Metres = FMath::Abs(Vehicle->GetSpeed()) * RoadsSeen.Interval / ATCUnits::MetersToCm;
+			const FVector Location = Vehicle->GetActorLocation();
+			const FVector2D Heading = FVector2D(Vehicle->GetActorForwardVector()).GetSafeNormal();
+			int32 Class = 4;
+			double Depth = -1.0;   // how far under the runway or taxiway it is over (cm), < 0 = over none
+			for (const FTaxiGraphRunway& Runway : Graph->Runways)
+			{
+				const FVector Nearest = FMath::ClosestPointOnSegment(FVector(FVector2D(Location), 0.0), FVector(FVector2D(Runway.A), 0.0), FVector(FVector2D(Runway.B), 0.0));
+				if (FVector::Dist2D(Nearest, Location) < Runway.HalfWidthCm + 750.f)
+				{
+					const double Below = SurfaceUnder({ Runway.A, Runway.B }, Location) - Location.Z;
+					Depth = FMath::Max(Depth, Below);
+					if (Below < 250.0)
+					{
+						Class = 0;
+					}
+				}
+			}
+			if (Class == 4)
+			{
+				for (const FVector2D& Way : { Heading, -Heading })
+				{
+					const FTaxiGraphPosition On = Graph->Locate(Location, Way, 600.f, ETaxiEdgeKind::Taxiway);
+					if (On.IsValid() && Graph->Edges.IsValidIndex(On.Edge))
+					{
+						const double Below = SurfaceUnder(Graph->Edges[On.Edge].Points, Location) - Location.Z;
+						Depth = FMath::Max(Depth, Below);
+						if (Below < 250.0)
+						{
+							Class = 1;
+							break;
+						}
+					}
+				}
+			}
+			if (Class == 4 && Depth >= 250.0)
+			{
+				RoadsSeen.Under += Metres;
+				RoadsSeen.UnderLeastCm = FMath::Min(RoadsSeen.UnderLeastCm, float(Depth));
+			}
+			if (Class == 4)
+			{
+				for (const FIntPoint& Segment : RoadsSeen.Grid.FindRef(FIntPoint(FMath::FloorToInt(Location.X / 10000.f), FMath::FloorToInt(Location.Y / 10000.f))))
+				{
+					const FRoadEdge& Edge = Net->Edges[Segment.X];
+					const FVector Nearest = FMath::ClosestPointOnSegment(Location, Edge.Points[Segment.Y - 1], Edge.Points[Segment.Y]);
+					if (FVector::Dist2D(Nearest, Location) < FMath::Max(Edge.WidthCm * 0.5f, 400.f) + 300.f)
+					{
+						Class = 2;
+						break;
+					}
+				}
+			}
+			if (Class == 4 && RoadsSeen.Stands.ContainsByPredicate([&Location](const FVector& Stand) { return FVector::DistSquared2D(Stand, Location) < FMath::Square(7500.f); }))
+			{
+				Class = 3;
+			}
+			// Off the road: where, how high, and the drive it is on (from, to, how far along), once per vehicle and 50 m square
+			bool bTold = true;
+			if (Class == 4 && Vehicle->IsDriving())
+			{
+				RoadsSeen.Told.Add(FString::Printf(TEXT("%s %d %d"), *Vehicle->GetName(), FMath::FloorToInt(Location.X / 5000.f), FMath::FloorToInt(Location.Y / 5000.f)), &bTold);
+			}
+			if (!bTold)
+			{
+				const FVector From = Vehicle->At(0.f), To = Vehicle->At(Vehicle->GetPathLength());
+				UE_LOG(LogATC, Display, TEXT("ATC.RoadCheck: off road %s (%s) at %.0f %.0f m, %.1f m high, %.0f of %.0f m of its drive from %.0f %.0f to %.0f %.0f m"), *Model,
+					*Vehicle->GetName(), Location.X / 100.f, Location.Y / 100.f, Location.Z / 100.f, Vehicle->GetDistance() / 100.f, Vehicle->GetPathLength() / 100.f,
+					From.X / 100.f, From.Y / 100.f, To.X / 100.f, To.Y / 100.f);
+			}
+			TStaticArray<float, 5>* PerClass = RoadsSeen.Metres.Find(Model);
+			if (!PerClass)
+			{
+				TStaticArray<float, 5> Zero;
+				for (float& Each : Zero)
+				{
+					Each = 0.f;
+				}
+				PerClass = &RoadsSeen.Metres.Add(Model, Zero);
+			}
+			(*PerClass)[Class] += Metres;
+			TPair<float, TSet<FString>>& Place = RoadsSeen.Places[Class].FindOrAdd(FIntPoint(FMath::FloorToInt(Location.X / 10000.f), FMath::FloorToInt(Location.Y / 10000.f)));
+			Place.Key += Metres;
+			Place.Value.Add(Model);
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs RoadCheckCommand(TEXT("ATC.RoadCheck"),
+		TEXT("ATC.RoadCheck [start [s] | stop]: where the ground vehicles drive: runway, along a taxiway, road, at a stand or off road (metres per model, places); without arguments the count so far"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (!World)
+			{
+				return;
+			}
+			if (Args.Num() > 0 && (Args[0] == TEXT("start") || Args[0] == TEXT("stop")))
+			{
+				World->GetTimerManager().ClearTimer(RoadsSeen.Timer);
+				RoadsSeen = FRoadCheck();
+				if (Args[0] == TEXT("start"))
+				{
+					RoadsSeen.Interval = Args.Num() > 1 ? FMath::Max(0.1f, FCString::Atof(*Args[1])) : 1.f;
+					World->GetTimerManager().SetTimer(RoadsSeen.Timer, FTimerDelegate::CreateStatic(&SampleRoadCheck, TWeakObjectPtr<UWorld>(World)), RoadsSeen.Interval, true);
+					UE_LOG(LogATC, Display, TEXT("ATC.RoadCheck: counting every %.1f s"), RoadsSeen.Interval);
+				}
+				return;
+			}
+			float Total[5] = { 0.f, 0.f, 0.f, 0.f, 0.f };
+			for (const TPair<FString, TStaticArray<float, 5>>& Each : RoadsSeen.Metres)
+			{
+				for (int32 Class = 0; Class < 5; ++Class)
+				{
+					Total[Class] += Each.Value[Class];
+				}
+				UE_LOG(LogATC, Display, TEXT("ATC.RoadCheck:   %-22s runway %5.0f m, taxiway %5.0f m, road %6.0f m, stand %6.0f m, off road %5.0f m"), *Each.Key,
+					Each.Value[0], Each.Value[1], Each.Value[2], Each.Value[3], Each.Value[4]);
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.RoadCheck: runway %.0f m, taxiway %.0f m, road %.0f m, stand %.0f m, off road %.0f m"), Total[0], Total[1], Total[2], Total[3], Total[4]);
+			if (RoadsSeen.Under > 0.f)
+			{
+				UE_LOG(LogATC, Display, TEXT("ATC.RoadCheck: %.0f m of it under a runway or taxiway (in a tunnel, at least %.1f m deep)"), RoadsSeen.Under, RoadsSeen.UnderLeastCm / 100.f);
+			}
+			for (const int32 Class : { 0, 1, 4 })
+			{
+				RoadsSeen.Places[Class].ValueSort([](const TPair<float, TSet<FString>>& A, const TPair<float, TSet<FString>>& B) { return A.Key > B.Key; });
+				int32 Shown = 0;
+				for (const TPair<FIntPoint, TPair<float, TSet<FString>>>& Each : RoadsSeen.Places[Class])
+				{
+					if (Shown++ >= 20)
+					{
+						break;
+					}
+					UE_LOG(LogATC, Display, TEXT("ATC.RoadCheck:   %s at %5d %5d m: %5.0f m by %s"), RoadCheckClass[Class], Each.Key.X * 100 + 50, Each.Key.Y * 100 + 50, Each.Value.Key,
+						*FString::Join(Each.Value.Value.Array(), TEXT(" ")));
+				}
 			}
 		}));
 }

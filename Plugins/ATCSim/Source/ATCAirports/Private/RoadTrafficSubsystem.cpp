@@ -323,6 +323,9 @@ void URoadTrafficSubsystem::CostTaxiways()
 	Roads->ExtraSeconds.Init(0.f, Roads->Edges.Num());
 	Roads->TaxiwayRoad.Init(false, Roads->Edges.Num());
 	CrossesTaxiway.Init(false, Roads->Edges.Num());
+	UnderRunway.Init(false, Roads->Edges.Num());
+	Roads->AtGround.Init(false, Roads->Edges.Num());
+	TunnelCrossings.Reset();
 	TaxiwayTrips.Reset();
 	bHome.Init(false, NumNodes);
 	HomeNodes.Reset();
@@ -333,7 +336,7 @@ void URoadTrafficSubsystem::CostTaxiways()
 		return;
 	}
 	constexpr float Cell = 5000.f, MainSeconds = 300.f, LinkSeconds = 60.f, LineSeconds = 20.f;
-	struct FSegment { FVector2D A, B; int32 Edge; };
+	struct FSegment { FVector2D A, B; int32 Edge; float ZA, ZB; };
 	TArray<FSegment> Segments;
 	TMap<FIntPoint, TArray<int32>> Grid;
 	auto CellsOf = [](const FVector2D& A, const FVector2D& B, TFunctionRef<void(const FIntPoint&)> Each)
@@ -355,19 +358,20 @@ void URoadTrafficSubsystem::CostTaxiways()
 		}
 		for (int32 Index = 1; Index < Edge.Points.Num(); ++Index)
 		{
-			const int32 Segment = Segments.Add({ FVector2D(Edge.Points[Index - 1]), FVector2D(Edge.Points[Index]), EdgeIndex });
+			const int32 Segment = Segments.Add({ FVector2D(Edge.Points[Index - 1]), FVector2D(Edge.Points[Index]), EdgeIndex, float(Edge.Points[Index - 1].Z), float(Edge.Points[Index].Z) });
 			CellsOf(Segments[Segment].A, Segments[Segment].B, [&Grid, Segment](const FIntPoint& Key) { Grid.FindOrAdd(Key).Add(Segment); });
 		}
 	}
+	FString TunnelDepths;   // the tunnels: how deep (m), * = no getting on or off there
 	auto Side = [](const FVector2D& P, const FVector2D& Q, const FVector2D& R) { return FVector2D::CrossProduct(Q - P, R - P); };
 	for (int32 RoadIndex = 0; RoadIndex < Roads->Edges.Num(); ++RoadIndex)
 	{
 		const FRoadEdge& Road = Roads->Edges[RoadIndex];
-		if (Road.bTunnel)
-		{
-			continue;
-		}
 		TSet<int32> Crossed;
+		struct FUnder { float At; float Depth; int32 Edge; };
+		TArray<FUnder> Under;   // a tunnel: where along it (cm from A), how deep under the taxi line
+		TSet<FIntPoint> Seen;   // a piece of road and a taxi segment in two cells of the grid: once
+		float Walked = 0.f;
 		for (int32 Index = 1; Index < Road.Points.Num(); ++Index)
 		{
 			const FVector2D A(Road.Points[Index - 1]), B(Road.Points[Index]);
@@ -378,13 +382,73 @@ void URoadTrafficSubsystem::CostTaxiways()
 					for (const int32 Segment : *There)
 					{
 						const FSegment& S = Segments[Segment];
-						if (Side(A, B, S.A) * Side(A, B, S.B) < 0.0 && Side(S.A, S.B, A) * Side(S.A, S.B, B) < 0.0)
+						bool bSeen = false;
+						if (Side(A, B, S.A) * Side(A, B, S.B) < 0.0 && Side(S.A, S.B, A) * Side(S.A, S.B, B) < 0.0 && (Seen.Add(FIntPoint(Index, Segment), &bSeen), !bSeen))
 						{
 							Crossed.Add(S.Edge);
+							const double Before = Side(S.A, S.B, A), After = Side(S.A, S.B, B);
+							const double OnRoad = Before / (Before - After), OnLine = Side(A, B, S.A) / (Side(A, B, S.A) - Side(A, B, S.B));
+							const float RoadZ = FMath::Lerp(float(Road.Points[Index - 1].Z), float(Road.Points[Index].Z), float(OnRoad));
+							Under.Add({ Walked + float(OnRoad * FVector2D::Distance(A, B)), FMath::Lerp(S.ZA, S.ZB, float(OnLine)) - RoadZ, S.Edge });
 						}
 					}
 				}
 			});
+			Walked += float(FVector2D::Distance(A, B));
+		}
+		// The tunnels of OpenStreetMap: no vehicle goes out of sight any more (21-12-2026 the user: "no tunnel, just let them drive
+		// through"), and everyone may take them as before. Deep under a taxi line (2.5 m or more: the ramps of the map) it drives
+		// under it; less deep it crosses it as any road does, giving way to aircraft. Over a runway it never drives: a tunnel that
+		// is not deep there stays out of sight as before (UnderRunway)
+		if (Road.bTunnel)
+		{
+			Under.Sort([](const FUnder& A, const FUnder& B) { return A.At < B.At; });
+			TArray<float> Stops;
+			FString Told;
+			for (const FUnder& Each : Under)
+			{
+				const FTaxiGraphEdge& Line = Graph->Edges[Each.Edge];
+				const bool bRunway = Line.Kind == ETaxiEdgeKind::Runway;
+				const bool bDeep = Each.Depth >= 250.f;
+				UnderRunway[RoadIndex] |= bRunway && !bDeep;
+				if (!bDeep && !bRunway && (Stops.Num() == 0 || Each.At - Stops.Last() > 1000.f))
+				{
+					Stops.Add(Each.At);   // a taxi line in two cells of the grid: once
+				}
+				Told += FString::Printf(TEXT("%s%s %s %.1f m deep"), Told.IsEmpty() ? TEXT("") : TEXT(", "), bRunway ? TEXT("runway") : TEXT("taxiway"),
+					*(bRunway ? Line.Runway : Line.Taxiway).ToString(), Each.Depth / 100.f);
+			}
+			if (Stops.Num() > 0)
+			{
+				TunnelCrossings.Add(RoadIndex, MoveTemp(Stops));
+			}
+			// A covered road at ground level (along or under a pier: its lowest point less than 2.5 m under the nearest taxi node,
+			// within 400 m) and over no taxi line deep: a vehicle may join or leave the roads there (FindNearest), as on any road
+			float Lowest = TNumericLimits<float>::Max();
+			for (const FVector& Point : Road.Points)
+			{
+				Lowest = FMath::Min(Lowest, float(Point.Z));
+			}
+			const FVector Middle = PointOnLine(Road.Points, Road.LengthCm * 0.5f);
+			double NearestNode = FMath::Square(40000.0);
+			float Surface = TNumericLimits<float>::Lowest();
+			for (const FTaxiGraphNode& Node : Graph->Nodes)
+			{
+				const double Dist = FVector::DistSquared2D(Node.Location, Middle);
+				if (Dist < NearestNode)
+				{
+					NearestNode = Dist;
+					Surface = float(Node.Location.Z);
+				}
+			}
+			Roads->AtGround[RoadIndex] = !UnderRunway[RoadIndex] && NearestNode < FMath::Square(40000.0) && Surface - Lowest < 250.f && !Under.ContainsByPredicate([](const FUnder& Each) { return Each.Depth >= 250.f; });
+			TunnelDepths += FString::Printf(TEXT(" %d:%.1f%s"), RoadIndex, (Surface - Lowest) / 100.f, Roads->AtGround[RoadIndex] ? TEXT("") : TEXT("*"));
+			if (!Told.IsEmpty())
+			{
+				UE_LOG(LogATC, Display, TEXT("Road traffic: tunnel road %d (%.0f m): %s -> %s"), RoadIndex, Road.LengthCm / 100.f, *Told,
+					UnderRunway[RoadIndex] ? TEXT("stays a tunnel (out of sight)") : TunnelCrossings.Contains(RoadIndex) ? TEXT("open, gives way there") : TEXT("open, under it"));
+			}
+			continue;
 		}
 		// Each taxiway once per road; all lines without a name together once
 		TSet<FName> Names;
@@ -416,6 +480,10 @@ void URoadTrafficSubsystem::CostTaxiways()
 	}
 	UE_LOG(LogATC, Display, TEXT("Road traffic: %d roads cross a taxiway or runway: %s"), Algo::CountIf(CrossesTaxiway, [](bool b) { return b; }),
 		bBrightOnly ? TEXT("only for havendienst, follow-me and LVNL") : TEXT("for everyone (atc.BrightOnTaxiways 0)"));
+	UE_LOG(LogATC, Display, TEXT("Road traffic: %d tunnels are open roads (%d covered at ground level: on and off the road there too; %d over a taxi line: give way there), %d under a runway stay tunnels"),
+		Algo::CountIf(Roads->Edges, [](const FRoadEdge& Edge) { return Edge.bTunnel; }) - Algo::CountIf(UnderRunway, [](bool b) { return b; }),
+		Algo::CountIf(Roads->AtGround, [](bool b) { return b; }), TunnelCrossings.Num(), Algo::CountIf(UnderRunway, [](bool b) { return b; }));
+	UE_LOG(LogATC, Display, TEXT("Road traffic: tunnel depths under the nearest taxi node (road:m, * = not on or off there):%s"), *TunnelDepths);
 	// The roads only the LVNL car takes (on grass in the map, ATC.BakeRoads): 10 hours, so the others never do
 	for (int32 RoadIndex = 0; RoadIndex < Roads->Edges.Num(); ++RoadIndex)
 	{
@@ -814,7 +882,9 @@ bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, c
 		{
 			Lane = ClipLine(Lane, StepFrom * Scale, StepTo * Scale);
 		}
-		if (Edge.bTunnel && bWhole)
+		// Out of sight only in the tunnel under the runway (CostTaxiways); the other tunnels are open roads
+		const bool bTunnel = Edge.bTunnel && UnderRunway.IsValidIndex(Step.Edge) && UnderRunway[Step.Edge];
+		if (bTunnel && bWhole)
 		{
 			Features.Add({ 2, StepStart, Lane[0] });
 		}
@@ -822,7 +892,8 @@ bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, c
 		{
 			Add(Point);
 		}
-		for (const float Crossing : Edge.Crossings)
+		const TArray<float>* Opened = TunnelCrossings.Find(Step.Edge);
+		for (const float Crossing : Opened ? *Opened : Edge.Crossings)
 		{
 			const float At = (Step.bForward ? Crossing : Edge.LengthCm - Crossing) - StepFrom;
 			if (At >= 0.f && At <= StepTo - StepFrom)
@@ -830,7 +901,7 @@ bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, c
 				Features.Add({ 1, StepStart + At, PointOnLine(Lane, At * Scale) });
 			}
 		}
-		if (Edge.bTunnel && bWhole)
+		if (bTunnel && bWhole)
 		{
 			Features.Add({ 3, Length, Lane.Last() });
 		}
@@ -1394,13 +1465,16 @@ void URoadTrafficSubsystem::Show(float Seconds) const
 		return;
 	}
 	const FVector Lift(0.0, 0.0, 150.0);
-	for (const FRoadEdge& Edge : Roads->Edges)
+	for (int32 Index = 0; Index < Roads->Edges.Num(); ++Index)
 	{
+		const FRoadEdge& Edge = Roads->Edges[Index];
+		const bool bTunnel = UnderRunway.IsValidIndex(Index) && UnderRunway[Index];
 		for (int32 Point = 1; Point < Edge.Points.Num(); ++Point)
 		{
-			DrawDebugLine(GetWorld(), Edge.Points[Point - 1] + Lift, Edge.Points[Point] + Lift, Edge.bTunnel ? FColor(60, 120, 255) : FColor(60, 230, 90), false, Seconds, 0, 120.f);
+			DrawDebugLine(GetWorld(), Edge.Points[Point - 1] + Lift, Edge.Points[Point] + Lift, bTunnel ? FColor(60, 120, 255) : FColor(60, 230, 90), false, Seconds, 0, 120.f);
 		}
-		for (const float Crossing : Edge.Crossings)
+		const TArray<float>* Opened = TunnelCrossings.Find(Index);
+		for (const float Crossing : Opened ? *Opened : Edge.Crossings)
 		{
 			DrawDebugSphere(GetWorld(), PointOnLine(Edge.Points, Crossing) + Lift, 500.f, 8, FColor::Red, false, Seconds, 0, 40.f);
 		}

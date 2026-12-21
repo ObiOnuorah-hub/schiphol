@@ -111,6 +111,12 @@ public:
 	 * crosses), so a route keeps to the roads round the buildings; empty = none. Not saved.
 	 */
 	TArray<float> ExtraSeconds;
+	/**
+	 * Per edge: a "tunnel" of OpenStreetMap that is a covered road at ground level (along or under a pier, under a jetway: less
+	 * than 2.5 m below the apron beside it), where a vehicle may join or leave the network (FindNearest), as on any road. The road
+	 * traffic sets it at the start of play (21-12-2026: no tunnels any more, the user: "just let them drive through"). Not saved.
+	 */
+	TArray<bool> AtGround;
 
 	/** The node a step ends at, and starts at. */
 	int32 EndOf(const FRoadStep& Step) const { return Step.bForward ? Edges[Step.Edge].B : Edges[Step.Edge].A; }
@@ -122,7 +128,11 @@ public:
 	/** The points of a step in driving order, moved to the right-hand side of the road on two-way roads (cm; on a narrow service road 0.65 of it). */
 	TArray<FVector> LanePoints(const FRoadStep& Step, float LaneOffsetCm) const;
 
-	/** The place on the network nearest to Point (not in a tunnel; Allowed may leave edges out): the edge and how far along it from A (cm). */
+	/**
+	 * The place on the network nearest to Point (Allowed may leave edges out): the edge and how far along it from A (cm). Not in a
+	 * tunnel under the ground, unless Point is in it itself (within 1.5 m of its height there): a vehicle that gets a new drive while
+	 * it drives through the Kaagbaan tunnel goes on from there (21-12-2026: it went straight through the ground to the nearest road).
+	 */
 	bool FindNearest(const FVector& Point, int32& OutEdge, float& OutAlong, TFunctionRef<bool(int32 Edge)> Allowed) const;
 
 	/** A point moved sideways: to the right of the direction (map axes: X east, Y south, so right of +X is +Y). */

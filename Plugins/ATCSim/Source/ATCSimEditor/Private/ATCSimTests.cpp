@@ -2380,6 +2380,19 @@ bool FATCRoadNetworkTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("on an apron: the normal lane"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 170.0, 1.0));
 	Roads->Edges[2].WidthCm = 0.f;
 	TestTrue(TEXT("a service road gives way to a main road"), URoadNetworkData::Rank(TEXT("service")) < URoadNetworkData::Rank(TEXT("primary")));
+
+	// Joining the roads (21-12-2026): not into a tunnel under the ground from above it, but on from it for one that is in it
+	FRoadEdge& Tunnel = Roads->Edges[3];
+	Tunnel.bTunnel = true;
+	Tunnel.Points = { FVector(0, 1000, 0), FVector(0, 500, -600), FVector(0, 0, 0) };
+	Roads->AtGround.Init(false, Roads->Edges.Num());
+	int32 Edge = INDEX_NONE;
+	float Along = 0.f;
+	TestTrue(TEXT("above the tunnel: onto another road"), Roads->FindNearest(FVector(50, 500, 0), Edge, Along, [](int32) { return true; }) && Edge != 3);
+	TestTrue(TEXT("in the tunnel: on from the tunnel road itself"), Roads->FindNearest(FVector(50, 500, -600), Edge, Along, [](int32) { return true; }) && Edge == 3
+		&& FMath::IsNearlyEqual(Along, float(FVector::Dist(Tunnel.Points[0], Tunnel.Points[1])), 5.f));
+	Roads->AtGround[3] = true;
+	TestTrue(TEXT("a covered road at ground level: on and off there too"), Roads->FindNearest(FVector(50, 500, 0), Edge, Along, [](int32) { return true; }) && Edge == 3);
 	return true;
 }
 

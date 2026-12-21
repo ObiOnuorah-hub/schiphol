@@ -141,6 +141,14 @@ private:
 	bool bBrightOnly = true;
 	/** Per road: it crosses a taxiway or runway with a name (also with atc.BrightOnTaxiways 0, to count). */
 	TArray<bool> CrossesTaxiway;
+	/**
+	 * Per road: a tunnel that is less than 2.5 m under a runway, the only kind where a vehicle still goes out of sight (it never
+	 * drives over a runway). In the other tunnels of OpenStreetMap the vehicle stays in sight since 21-12-2026 (the user: "no
+	 * tunnel, just let them drive through"): deep under a taxi line it drives under it, else it gives way there (TunnelCrossings).
+	 */
+	TArray<bool> UnderRunway;
+	/** Per tunnel that crosses a taxi line at its level (less than 2.5 m under it): where (cm from A). */
+	TMap<int32, TArray<float>> TunnelCrossings;
 	/** Per model: how many routes went over a taxiway (ATC.Roads). */
 	TMap<FName, int32> TaxiwayTrips;
 
