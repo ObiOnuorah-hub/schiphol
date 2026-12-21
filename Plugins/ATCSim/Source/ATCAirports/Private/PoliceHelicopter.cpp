@@ -768,10 +768,11 @@ void APoliceHelicopter::Step(float Dt)
 		}
 		else
 		{
-			// A pedal turn: nose the way it stands on the spot
+			// A pedal turn: nose the way it stands on the spot. Down only from a steady hover right over it (21-12-2026: it went
+			// down as soon as the nose was round, wherever the gusts had pushed it, and once touched down 0.74 m off)
 			Fly(Towards(Spot + FVector(0.0, 0.0, TaxiHeightCm), 100.f, 60.f, true, 80.f, 80.f), 90.f, Dt);
 			TurnTowards(SpotYaw, 20.f, Dt);
-			if (FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, SpotYaw)) < 2.f && FMath::Abs(YawRate) < 2.f)
+			if (FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, SpotYaw)) < 2.f && FMath::Abs(YawRate) < 2.f && Flat(Location, Spot) < 20.0 && Speed < 25.0)
 			{
 				SetPhase(EPhase::Landing);
 			}
@@ -781,10 +782,12 @@ void APoliceHelicopter::Step(float Dt)
 
 	case EPhase::Landing:
 	{
-		// Slowly down, slower still the last metre: a soft touchdown on its spot
+		// Slowly down, slower still the last metre: a soft touchdown on its spot. Pushed off it by a gust, he stops going down
+		// (all the way from 20 cm off to 35 cm off) until he is back over it
 		const double Up = Location.Z - Spot.Z;
 		const FVector Over = Towards(Spot, 60.f, 40.f, true, 0.f, 0.f);
-		const double Sink = -FMath::Clamp(Up * 0.35, 25.0, 120.0);
+		const double Centred = FMath::Clamp(1.0 - (Flat(Location, Spot) - 20.0) / 15.0, 0.0, 1.0);
+		const double Sink = -FMath::Clamp(Up * 0.35, 25.0, 120.0) * Centred;
 		Fly(FVector(Over.X, Over.Y, Sink), 60.f, Dt);
 		TurnTowards(SpotYaw, 10.f, Dt);
 		bLightWanted = true;
