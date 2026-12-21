@@ -230,13 +230,29 @@ namespace
 		const FVector Axis = Nose - Tail;
 		const float AxisSquared = FMath::Max(Axis.SizeSquared(), 1.f);
 		const float Front = 1.f + Clearance / FMath::Sqrt(AxisSquared);
+		auto Inside = [&Tail, &Axis, AxisSquared, Front, Clearance](const FVector& Point)
+		{
+			const float Along = FVector::DotProduct(Point - Tail, Axis) / AxisSquared;
+			return Along >= 0.f && Along <= Front && FVector::Dist(Point, Tail + Axis * Along) < Clearance;
+		};
 		for (int32 Index = 0; Index < Points.Num(); ++Index)
 		{
-			const float Along = FVector::DotProduct(Points[Index] - Tail, Axis) / AxisSquared;
-			if (Along >= 0.f && Along <= Front && FVector::Dist(Points[Index], Tail + Axis * Along) < Clearance)
+			if (Inside(Points[Index]))
 			{
-				// The body starts somewhere between this point and the one before: take the safe side
-				return FMath::Max(Index - 1, 0) * PathStepCm;
+				if (Index == 0)
+				{
+					return 0.f;
+				}
+				// The body starts somewhere between this point and the one before: halved down to 2 cm. Taking the point before
+				// made the gap jump by up to 5 m as the points moved along, and a follower creeping up in a queue stopped hard
+				// at 3 kt (21-12-2026)
+				float Out = 0.f, In = 1.f;
+				for (int32 Step = 0; Step < 8; ++Step)
+				{
+					const float Mid = 0.5f * (Out + In);
+					(Inside(FMath::Lerp(Points[Index - 1], Points[Index], Mid)) ? In : Out) = Mid;
+				}
+				return (Index - 1 + Out) * PathStepCm;
 			}
 		}
 		return -1.f;

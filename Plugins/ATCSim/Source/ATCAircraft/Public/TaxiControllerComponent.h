@@ -241,6 +241,9 @@ private:
 	/** The highest speed that still stops smoothly within RoomCm braking at DecelCms2 (planned a second early). */
 	static float StopCurve(float DecelCms2, float RoomCm, float SpeedCms);
 
+	/** The target speed that makes the aircraft really slow down along a braking curve: below its speed, the brakes' lag lower. */
+	float FollowCurve(float CurveCms) const;
+
 	/**
 	 * Speed that still stops the nose the separation distance short of the aircraft ahead, and before the end of the
 	 * reserved stretch; BIG_NUMBER when the path is clear. OutStopRoomCm: how much room that leaves to stop in.

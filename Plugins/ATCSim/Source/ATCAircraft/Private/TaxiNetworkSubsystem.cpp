@@ -839,7 +839,106 @@ void UTaxiNetworkSubsystem::SetShape(FClaim& Claim, const FTaxiClaimRequest& Req
 	Claim.FrontRadiusCm = Request.bTailFirst ? TailRadius : NoseRadius;
 	Claim.RearNarrow = FMath::FloorToInt(((Request.bTailFirst ? NoseOnly : TailOnly) + TailMarginCm) / StepCm);
 	Claim.RearRadiusCm = Request.bTailFirst ? NoseRadius : TailRadius;
+	Claim.FollowGapCm = Request.FollowGapCm;
 	MaxHalfSpanCm = FMath::Max(MaxHalfSpanCm, Request.HalfSpanCm);
+}
+
+static TAutoConsoleVariable<int32> CVarClaimSeparation(TEXT("atc.ClaimSeparation"), 1,
+	TEXT("1: claims keep the taxi separation behind an aircraft going the same way, also one that joins the line ahead, and do not cut in ahead of one coming along the line they join; 0: only the same place counts (before 21-12-2026)."));
+
+bool UTaxiNetworkSubsystem::KeepsDistance(const TObjectKey<AActor>& Me, const FClaim& MyClaim, int32 TrackIndex, int32 Next, int32 End, TObjectKey<AActor>& OutOther) const
+{
+	const FTrack& Track = Tracks[TrackIndex];
+	// The other routes through a sample the same way, with their sample there
+	TArray<FCoincident, TInlineAllocator<4>> Through;
+	auto SameWay = [this, &Through](int32 Sample)
+	{
+		Through.Reset();
+		for (int32 Entry = CoincidentStart[Sample]; Entry < CoincidentStart[Sample + 1]; ++Entry)
+		{
+			if (!Coincident[Entry].bOpposite)
+			{
+				Through.Add(Coincident[Entry]);
+			}
+		}
+		if (const TArray<FCoincident, TInlineAllocator<2>>* Extra = ExtraCoincident.Find(Sample))
+		{
+			for (const FCoincident& Entry : *Extra)
+			{
+				if (!Entry.bOpposite)
+				{
+					Through.Add(Entry);
+				}
+			}
+		}
+	};
+	// The others that count: on the ground, holding taxiway, and not waiting for this one (that one goes first: no circle)
+	TArray<TPair<TObjectKey<AActor>, const FClaim*>, TInlineAllocator<32>> Others;
+	float Widest = 0.f;
+	for (const TPair<TObjectKey<AActor>, FClaim>& Pair : Claims)
+	{
+		const FClaim& Other = Pair.Value;
+		if (Pair.Key == Me || Other.bAirborne || Other.FollowGapCm <= 0.f || !Tracks.IsValidIndex(Other.Track) || Other.Last < Other.First
+			|| (Other.WaitingSince >= 0.f && Other.Blocker == Me))
+		{
+			continue;
+		}
+		Others.Add({ Pair.Key, &Other });
+		Widest = FMath::Max(Widest, Other.FollowGapCm);
+	}
+	if (Others.Num() == 0)
+	{
+		return true;
+	}
+
+	// Ahead: one going this way that holds a place on the line within its distance of the new front. Measured to its tail
+	// (its claim begins TailMarginCm behind it), 5 m short, so that the traffic look-ahead (the exact distance) stops it
+	const int32 Window = FMath::CeilToInt(Widest / StepCm);
+	for (int32 Local = End; Local <= FMath::Min(End + Window, Track.Num - 1); ++Local)
+	{
+		SameWay(Track.First + Local);
+		Through.Add({ TrackIndex, Local, false });
+		const float Ahead = (Local - End) * StepCm;
+		for (const TPair<TObjectKey<AActor>, const FClaim*>& Each : Others)
+		{
+			const FClaim& Other = *Each.Value;
+			for (const FCoincident& Line : Through)
+			{
+				if (Line.Track == Other.Track && Line.Local >= Other.First && Line.Local <= Other.Last
+					&& Ahead + (Line.Local == Other.First ? TailMarginCm : 0.f) < Other.FollowGapCm - 500.f)
+				{
+					OutOther = Each.Key;
+					return false;
+				}
+			}
+		}
+	}
+
+	// Behind: where this claim joins another line, not less than its own distance ahead of what one coming along that line
+	// has claimed (21-12-2026: the one on the line found the other in front of it inside the separation and braked hard)
+	for (int32 Local = Next; Local <= End && MyClaim.FollowGapCm > 0.f; ++Local)
+	{
+		SameWay(Track.First + Local);
+		for (const FCoincident& Line : Through)
+		{
+			for (const TPair<TObjectKey<AActor>, const FClaim*>& Each : Others)
+			{
+				const FClaim& Other = *Each.Value;
+				if (Line.Track != Other.Track || Other.Last >= Line.Local || (Line.Local - Other.Last) * StepCm >= MyClaim.FollowGapCm)
+				{
+					continue;
+				}
+				// One that follows this aircraft along its own line is behind it already
+				if (Relation(Tracks[Other.Track].First + Other.Last, TrackIndex) >= 0)
+				{
+					continue;
+				}
+				OutOther = Each.Key;
+				return false;
+			}
+		}
+	}
+	return true;
 }
 
 void UTaxiNetworkSubsystem::Hold(const TObjectKey<AActor>& Owner, int32 Sample)
@@ -960,6 +1059,7 @@ float UTaxiNetworkSubsystem::UpdateClaim(const AActor* Aircraft, const FTaxiClai
 	const int32 LimitLocal = FMath::Min(LocalSample(Track, Request.LimitCm) + 1, Track.Num - 1);
 	const int32 TargetLocal = FMath::Min(LocalSample(Track, Request.WantedCm) + 1, LimitLocal);
 	TObjectKey<AActor> Blocker;
+	TObjectKey<AActor> Spacing;
 	bool bWaiting = false;
 	for (int32 Next = Claim.Last + 1; Claim.BackOffUntil < GetNow() && Next <= TargetLocal;)
 	{
@@ -1028,6 +1128,14 @@ float UTaxiNetworkSubsystem::UpdateClaim(const AActor* Aircraft, const FTaxiClai
 				Claim.Locks.Add(Inside);
 			}
 		}
+		// The taxi separation behind traffic going the same way, also traffic that joins this line ahead, and no cutting in
+		// ahead of traffic coming along the line this one joins: it slows down for that in time (21-12-2026). Not for a
+		// landing or an arrival taxiing in (it has to clear the runway) and not for a pushback
+		if (!Request.bPriority && !Request.bTailFirst && Request.FollowGapCm > 0.f && CVarClaimSeparation.GetValueOnGameThread()
+			&& !KeepsDistance(Key, Claim, TrackIndex, Next, End, Spacing))
+		{
+			break;
+		}
 		// From where the wings will now come (the old nose part) to the new nose
 		bool bFree = true;
 		for (int32 Local = FMath::Max(Claim.First, Claim.Last - Claim.FrontNarrow + 1); Local <= End && bFree; ++Local)
@@ -1050,15 +1158,17 @@ float UTaxiNetworkSubsystem::UpdateClaim(const AActor* Aircraft, const FTaxiClai
 	}
 	if (!bWaiting)
 	{
-		// Standing behind the aircraft ahead is a wait for the deadlock check, but not a place in the queue
-		const TObjectKey<AActor> HeldBy(Request.HeldBy);
-		Claim.WaitingSince = !Request.HeldBy ? -1.f
+		// Standing behind the aircraft ahead, or keeping its distance to it in the claim, is a wait for the deadlock check,
+		// but not a place in the queue
+		const AActor* Ahead = Request.HeldBy ? Request.HeldBy : Spacing.ResolveObjectPtr();
+		const TObjectKey<AActor> HeldBy(Ahead);
+		Claim.WaitingSince = !Ahead ? -1.f
 			: (Claim.WaitingSince < 0.f || Claim.WantedTrack != INDEX_NONE || Claim.Blocker != HeldBy ? GetNow() : Claim.WaitingSince);
 		Claim.WantedTrack = INDEX_NONE;
 		Claim.WantedTwoWay = INDEX_NONE;
 		Claim.Blocker = HeldBy;
 	}
-	OutBlocker = bWaiting ? Blocker.ResolveObjectPtr() : nullptr;
+	OutBlocker = bWaiting ? Blocker.ResolveObjectPtr() : Spacing.ResolveObjectPtr();
 	if (bWaiting && CVarLogTwoWay.GetValueOnGameThread() && Claim.WaitingSince == GetNow())
 	{
 		UE_LOG(LogATC, Display, TEXT("TwoWay: %s waits on %s, claim %.0f-%.0f m, for %s (%s)"), *NameOf(Key), *Request.Route->RouteTag.ToString(),

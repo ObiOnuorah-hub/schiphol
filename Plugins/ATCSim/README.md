@@ -91,6 +91,8 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.CheckPlanned` | Maakt voor elke gate en afrit de geplande route en zegt hoe soepel de overgang is: van pushback naar taxiroute, en bij aankomst van de vaste route naar de geplande en terug (`departures` of `arrivals` = alleen die, `show tag+tag` = die routes meter voor meter). `landings 27` (of `06`, `18C`, `all`) = elke gate de geplande landing naast de vaste: afrit, lengte, krapste bocht, kruisingen, tijd (`show G7+D43` = die routes meter voor meter, `points` = elke route als punten om 10 m). `takeoffs` = elke start vanaf de standplaats, met welke pushback (vast of gepland, met richting); `points` erbij = de laatste 800 m als punten om 5 m en de geplande pushbacks |
 | `ATC.Network` | Het taxinetwerk in de log: alle reserveringen, wie op wie wacht, en wat de botsingscontrole zag (`plot` = plaatje in `Saved/ATC`, `plot KLM1023 500` = 500 m rond dat vliegtuig) |
 | `ATC.Claims 1` | De gereserveerde stukken taxibaan boven de taxibanen tekenen (één kleur per vliegtuig, rood = wacht erop) |
+| `atc.ClaimSeparation 1` | Standaard aan. Een reservering houdt de taxi-afstand (60 m, meer achter een heavy) tot wie over dezelfde lijn rijdt, ook bij invoegen. `0` = alleen de plek zelf telt (zoals voor 21-12-2026) |
+| `atc.LogLateStops 1` | Logt elk vliegtuig dat verkeer te laat ziet (minder ruimte dan een normale stop nodig heeft): snelheid, afstand, hoek en wat het daarvoor zag |
 
 Editor-only (Output Log > Cmd, of headless met `-ExecCmds`):
 | Commando | Doet |
@@ -409,6 +411,22 @@ zoals op de foto (eerst 74 van de 143 binnendoor over W, nu alle 74 over Z).
     (2,4 tot 2,9 m/s2), de rest het laatste stukje onder 4 kt; trillen als hij stilstaat: 0;
   - twee op één baan terwijl er één snel gaat, of iemand op de baan met een landing op 1 km: 6 / 0; doorstarts: 3 / 0;
   - overlappingen en deadlocks: 0; 23 landingen en 23 starts; langste wachttijd bij een stopstreep 460 s / 218 s (een rij van 4 starts).
+
+**Rustiger remmen en ruimte bij invoegen (21-12-2026).** Drie oorzaken van hard remmen gevonden met `atc.LogLateStops 1`
+(logt wie te laat verkeer ziet) en opgelost:
+- **Invoegen.** Een reservering houdt nu ook afstand: een vliegtuig reserveert niet tot vlak achter (of vlak voor) iemand die over
+  dezelfde lijn rijdt. De afstand is de taxi-afstand van wie erachter rijdt (60 m, 75 m achter een heavy, 96 m achter een A380),
+  `FollowGapCm` in `FTaxiClaimRequest`. Wie zo moet wachten, wacht op dat toestel (de deadlock-check ziet het). `atc.ClaimSeparation 0` = uit.
+- **Rij die kruipt.** De afstand tot het toestel ervoor sprong per 5 m (punten op de lijn), daardoor remde de achterste steeds even hard.
+  Nu wordt de precieze plek gezocht (`FirstConflict`, 8 keer halveren).
+- **Laatste stukje.** Een zwaar toestel remt trager in (de "jerk"), daardoor kwam een 777 met 0,9 kt bij de streep en stond dan ineens stil.
+  De remcurve houdt nu rekening met die vertraging (`FollowCurve`): 0,4 kt op de streep, voor alle types.
+- **Trekker.** De trekker houdt het neuswiel vast en wijst nu de kant op die het neuswiel echt rolt (gemeten per frame), ook bij duwen.
+  Eerst werd de hoek geschat uit de draaisnelheid en leunde hij bij de pushback de verkeerde kant op.
+- **Test:** `ATCSim.Aircraft.MergeSpacing` (twee toestellen voegen in onder 45 en 90 graden, tien timings): nooit overlap, nooit harder
+  dan 1,5 m/s2 remmen, en de afstand blijft boven de taxi-afstand.
+- **Meten** (40 min speltijd, eerst / nu): hard remmen 35 / 11, waarvan nog 1 door verkeer dat laat in beeld komt; de rest is het laatste
+  stukje onder 1 kt of een bocht. Baanconflicten, overlappingen en deadlocks: 0 / 0.
 
 **Hele route vanaf de gate (stap C).** Zodra een vertrek bij de gate staat (bij de start, of als een aankomst geparkeerd is), plant de director
 zijn hele weg: pushback, taxi, stopstreep en opstellen (`PrePlan`, één per kwart seconde). Bij `Depart` wordt alleen opnieuw gepland

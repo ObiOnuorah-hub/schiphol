@@ -1020,6 +1020,89 @@ bool FATCCrossingTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCMergeTest, "ATCSim.Aircraft.MergeSpacing", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * A taxiway joins a straight one at 45 and at 90 degrees; two aircraft get to where they meet at about the same time, in
+ * five timings. The one that goes second slows down in time and follows at the taxi separation: nobody brakes harder
+ * than 1.5 m/s2 (measured like ATC.GroundCheck) and on the straight line the follower stays the separation behind
+ * (21-12-2026: the one on the line saw the other only when that had turned to within 60 degrees of its way, inside the
+ * separation, and braked at up to 2.9 m/s2).
+ */
+bool FATCMergeTest::RunTest(const FString& Parameters)
+{
+	const float Separation = GetDefault<UATCSimSettings>()->TaxiSeparationM * 100.f;
+	for (int32 Run = 0; Run < 10; ++Run)
+	{
+		const float JoinerAheadCm = (Run % 5 - 2) * 10000.f;
+		const bool bSquare = Run >= 5;
+		UWorld* World = ATCTest::MakePlayWorld(TEXT("ATCSimMergeWorld"));
+		ATaxiRoute* Straight = ATCTest::MakeTaxiway(World, { FVector(-100000, 0, 0), FVector(0, 0, 0), FVector(150000, 0, 0) });
+		ATaxiRoute* Joining = ATCTest::MakeTaxiway(World, { bSquare ? FVector(0, -100000, 0) : FVector(-70711, -70711, 0), FVector(0, 0, 0), FVector(150000, 0, 0) });
+		UAircraftTypeData* Type = ATCTest::MakeNarrowBody();
+		AATCAircraft* OnLine = ATCTest::StartOnRoute(World, Type, TEXT("LINE1"), Straight, 10000.f);
+		AATCAircraft* Joiner = ATCTest::StartOnRoute(World, Type, TEXT("JOIN1"), Joining, 10000.f + JoinerAheadCm);
+		const TArray<AATCAircraft*> All = { OnLine, Joiner };
+
+		ATCTest::FWatch Watch;
+		TMap<FName, float> Hardest, Before;
+		float Sampled = 0.f;
+		float MinGap = BIG_NUMBER;
+		FName First;
+		while (Watch.Seconds < 600.f && !Watch.Step(World, All))
+		{
+			Sampled += 1.f / 30.f;
+			if (Sampled >= 0.25f)
+			{
+				for (const AATCAircraft* Aircraft : All)
+				{
+					const FName Callsign = Aircraft->Identity->Callsign;
+					if (const float* Speed = Before.Find(Callsign))
+					{
+						Hardest.FindOrAdd(Callsign) = FMath::Max(Hardest.FindRef(Callsign), (*Speed - Aircraft->Movement->Speed) / Sampled);
+					}
+					Before.Add(Callsign, Aircraft->Movement->Speed);
+				}
+				Sampled = 0.f;
+			}
+			// Both on the straight line after the merge: the follower's nose to the leader's tail, while the follower rolls (one
+			// that waited at the junction may have the other turn in front of it closer than that, and waits)
+			const bool bLined = FMath::Abs(OnLine->GetActorLocation().Y) < 300.f && FMath::Abs(Joiner->GetActorLocation().Y) < 300.f
+				&& Joiner->GetActorLocation().X > 0.f;
+			if (bLined)
+			{
+				const bool bJoinerLeads = Joiner->GetActorLocation().X > OnLine->GetActorLocation().X;
+				const AATCAircraft* Leader = bJoinerLeads ? Joiner : OnLine;
+				const AATCAircraft* Follower = bJoinerLeads ? OnLine : Joiner;
+				First = First.IsNone() ? Leader->Identity->Callsign : First;
+				FVector LeaderTail, LeaderNose, FollowerTail, FollowerNose;
+				float HalfSpan = 0.f;
+				Leader->GetFootprint(LeaderTail, LeaderNose, HalfSpan);
+				Follower->GetFootprint(FollowerTail, FollowerNose, HalfSpan);
+				if (Follower->Movement->Speed > 50.f)
+				{
+					MinGap = FMath::Min(MinGap, LeaderTail.X - FollowerNose.X);
+				}
+			}
+			if (OnLine->GetActorLocation().X > 60000.f && Joiner->GetActorLocation().X > 60000.f)
+			{
+				break;
+			}
+		}
+
+		const FString Timing = FString::Printf(TEXT("%s, joiner %+.0f m"), bSquare ? TEXT("90 deg") : TEXT("45 deg"), JoinerAheadCm / 100.f);
+		TestEqual(*(Timing + TEXT(": no overlap")), Watch.Overlaps, 0);
+		TestTrue(*(Timing + TEXT(": both through the merge")), OnLine->GetActorLocation().X > 60000.f && Joiner->GetActorLocation().X > 60000.f);
+		TestTrue(*FString::Printf(TEXT("%s: nobody brakes harder than 1.5 m/s2 (%.2f, %.2f)"), *Timing, Hardest.FindRef(TEXT("LINE1")) / 100.f,
+			Hardest.FindRef(TEXT("JOIN1")) / 100.f), FMath::Max(Hardest.FindRef(TEXT("LINE1")), Hardest.FindRef(TEXT("JOIN1"))) <= 150.f);
+		TestTrue(*FString::Printf(TEXT("%s: the follower rolls only the separation behind (%.1f m)"), *Timing, MinGap / 100.f), MinGap > Separation - 500.f);
+		AddInfo(FString::Printf(TEXT("%s: %s first; hardest braking LINE1 %.2f, JOIN1 %.2f m/s2; closest rolling %.1f m; through after %.0f s"), *Timing, *First.ToString(),
+			Hardest.FindRef(TEXT("LINE1")) / 100.f, Hardest.FindRef(TEXT("JOIN1")) / 100.f, MinGap / 100.f, Watch.Seconds));
+		ATCTest::DestroyPlayWorld(World);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCParallelLanesTest, "ATCSim.Aircraft.ParallelLanes", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 /**

@@ -1,6 +1,8 @@
 #include "TaxiControllerComponent.h"
 #include "AircraftCommands.h"
+#include "AircraftIdentityComponent.h"
 #include "AircraftMovementComponent.h"
+#include "ATCAircraft.h"
 #include "AircraftTypeData.h"
 #include "ATCSimSettings.h"
 #include "ATCUnits.h"
@@ -9,6 +11,9 @@
 #include "TrafficSubsystem.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
+
+static TAutoConsoleVariable<int32> CVarLogLateStops(TEXT("atc.LogLateStops"), 0,
+	TEXT("1 = log when traffic ahead or the end of the reservation turns up closer than a normal stop needs (what it was before, who, how close)"));
 
 UTaxiControllerComponent::UTaxiControllerComponent()
 {
@@ -116,6 +121,21 @@ float UTaxiControllerComponent::StopCurve(float DecelCms2, float RoomCm, float S
 	// the braking eases off over the last metre and it rolls onto the line at a walking pace (16-12-2026, "smooth stopping")
 	const float LeadSeconds = 1.f;
 	return FMath::Sqrt(2.f * DecelCms2 * FMath::Max(RoomCm - SpeedCms * LeadSeconds, 0.f));
+}
+
+float UTaxiControllerComponent::FollowCurve(float CurveCms) const
+{
+	// Below its speed the brakes lag behind the target (UAircraftMovementComponent::UpdateSpeed brakes at sqrt(1.4 j dv)), so
+	// it aims that much lower and really slows down along the curve. Without this a 777 or an A380 reached its stop bar at
+	// 1 kt and stopped at once, 2 m/s2 (21-12-2026); now every type rolls onto the line at under half a knot
+	const float Speed = Movement ? Movement->Speed : 0.f;
+	if (CurveCms >= Speed)
+	{
+		return CurveCms;
+	}
+	const float Planned = GetPlannedDecelCms2();
+	const float Lag = Planned * Planned / (1.4f * FMath::Max(Movement->JerkCms3, 1.f));
+	return FMath::Max(CurveCms - Lag, 0.f);
 }
 
 float UTaxiControllerComponent::GetPlannedDecelCms2() const
@@ -475,24 +495,67 @@ float UTaxiControllerComponent::GetTrafficSpeedLimit(float DeltaTime, float& Out
 	{
 		TrafficRefresh = 0.2f;
 		const float LookAhead = Separation + Movement->Speed * Movement->Speed / (2.f * Decel) + Settings->TrafficLookAheadM * ATCUnits::MetersToCm;
+		const AActor* BlockerBefore = CachedBlocker.Get();
+		const float RoomBefore = Authority < BIG_NUMBER ? Authority - (Movement->Distance + GetNoseOffsetCm()) - 200.f : BIG_NUMBER;
 		CachedBlocker = Traffic->FindTrafficAhead(GetOwner(), LookAhead, CachedGap);
 		CachedAtDistance = Movement->Distance;
 		// The reserved stretch reaches as far as the look for traffic: nobody else drives into it
 		UpdateClaim(LookAhead, Separation);
+		if (CVarLogLateStops.GetValueOnGameThread() && Movement->Speed > 2.f * ATCUnits::KnotsToCms)
+		{
+			// A normal stop from here: the planned braking curve with its second of lead
+			const float Needs = Movement->Speed * Movement->Speed / (2.f * Decel) + Movement->Speed;
+			auto Name = [](const AActor* Actor)
+			{
+				const UAircraftIdentityComponent* Identity = Actor ? Actor->FindComponentByClass<UAircraftIdentityComponent>() : nullptr;
+				return Identity ? Identity->Callsign.ToString() : GetNameSafe(Actor);
+			};
+			const AActor* Now = CachedBlocker.Get();
+			if (Now && Now != BlockerBefore && CachedGap - Separation < Needs)
+			{
+				const AATCAircraft* Other = Cast<AATCAircraft>(Now);
+				const float Along = Other ? float(Other->GetActorForwardVector() | GetOwner()->GetActorForwardVector()) : 0.f;
+				UE_LOG(LogATC, Display, TEXT("LateStop: %s at %.0f kt sees %s ahead %.1f m away (room %.1f m, a normal stop needs %.1f m), heading dot %.2f, before: %s"),
+					*Name(GetOwner()), Movement->Speed / ATCUnits::KnotsToCms, *Name(Now), CachedGap / 100.f, (CachedGap - Separation) / 100.f, Needs / 100.f, Along, *Name(BlockerBefore));
+			}
+			const float RoomNow = Authority < BIG_NUMBER ? Authority - (Movement->Distance + GetNoseOffsetCm()) - 200.f : BIG_NUMBER;
+			if (RoomNow < Needs && RoomBefore >= Needs + Movement->Speed * 0.2f)
+			{
+				UE_LOG(LogATC, Display, TEXT("LateStop: %s at %.0f kt: reservation room %s -> %.1f m (a normal stop needs %.1f m), next piece %s, at %.0f m of %s"),
+					*Name(GetOwner()), Movement->Speed / ATCUnits::KnotsToCms, RoomBefore < BIG_NUMBER ? *FString::Printf(TEXT("%.1f m"), RoomBefore / 100.f) : TEXT("open"),
+					RoomNow / 100.f, Needs / 100.f, *Name(ClaimBlocker.Get()), Movement->Distance / 100.f, *GetNameSafe(Route));
+			}
+		}
 	}
 	AActor* Blocker = CachedBlocker.Get();
 	const float Gap = CachedGap - (Movement->Distance - CachedAtDistance);
-	float Limit = Blocker ? StopCurve(Decel, Gap - Separation, Movement->Speed) : BIG_NUMBER;
+	const float Speed = Movement->Speed;
+	float Limit = BIG_NUMBER;
 	if (Blocker)
 	{
+		const float Curve = StopCurve(Decel, Gap - Separation, Speed);
+		Limit = FollowCurve(Curve);
 		OutStopRoomCm = Gap - Separation;
+		// Seen late, well above its braking curve (traffic that joined the line ahead): no emergency while half the separation
+		// still leaves room for a normal stop. It slows down at about its planned braking until the distance is back, and
+		// otherwise brakes only as hard as that half needs (21-12-2026: "te weinig afstand is geen noodgeval zolang er nog
+		// ruimte is")
+		const float HardRoom = Gap - 0.5f * Separation;
+		if (Curve < Speed - 1.5f * Decel)
+		{
+			OutStopRoomCm = HardRoom;
+			if (HardRoom > Speed * Speed / (2.f * Decel) + Speed)
+			{
+				Limit = Speed - Decel;
+			}
+		}
 	}
 
 	// Never past the end of the reserved stretch: the nose stops 2 m before it
 	const float Reserved = Authority - (Movement->Distance + GetNoseOffsetCm());
 	if (Authority < BIG_NUMBER)
 	{
-		Limit = FMath::Min(Limit, StopCurve(Decel, Reserved - 200.f, Movement->Speed));
+		Limit = FMath::Min(Limit, FollowCurve(StopCurve(Decel, Reserved - 200.f, Speed)));
 		OutStopRoomCm = FMath::Min(OutStopRoomCm, Reserved - 200.f);
 	}
 	LastTrafficRoomCm = Blocker ? Gap - Separation : BIG_NUMBER;
@@ -544,6 +607,10 @@ void UTaxiControllerComponent::UpdateClaim(float LookAheadCm, float SeparationCm
 	Request.NoseOffsetCm = GetNoseOffsetCm();
 	Request.RoomAheadCm = CachedBlocker.IsValid() ? FMath::Max(CachedGap - SeparationCm, 0.f) : BIG_NUMBER;
 	Request.bPriority = bPriority;
+	// The separation the others keep behind this one: 25 % more behind a heavy, 60 % behind an A380
+	const EWakeCategory OwnWake = AircraftType ? AircraftType->WakeCategory : EWakeCategory::Medium;
+	Request.FollowGapCm = GetDefault<UATCSimSettings>()->TaxiSeparationM * ATCUnits::MetersToCm
+		* (OwnWake == EWakeCategory::Super ? 1.6f : OwnWake == EWakeCategory::Heavy ? 1.25f : 1.f);
 	// Standing at its distance behind the aircraft ahead: it waits for that one
 	Request.HeldBy = CachedBlocker.IsValid() && Movement->Speed < 100.f && CachedGap - SeparationCm < 1000.f ? CachedBlocker.Get() : nullptr;
 	AActor* Blocker = nullptr;
@@ -596,7 +663,7 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 	const bool bHasStop = Stops.IsValidIndex(NextStopIndex) && Stops[NextStopIndex].Distance < End - StopToleranceCm;
 	const float StopDistance = bHasStop ? Stops[NextStopIndex].Distance : End;
 	const float Remaining = FMath::Max(StopDistance - D, 0.f);
-	Target = FMath::Min(Target, StopCurve(GetPlannedDecelCms2(), Remaining, Movement->Speed));
+	Target = FMath::Min(Target, FollowCurve(StopCurve(GetPlannedDecelCms2(), Remaining, Movement->Speed)));
 	// Onto the stand: 5 kt over the last part, a walking pace at the end
 	if (!bHasStop && Remaining < DockingLengthCm && Route->RouteTag.ToString().Contains(TEXT(".Arr")))
 	{

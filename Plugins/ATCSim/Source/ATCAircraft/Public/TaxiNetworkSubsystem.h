@@ -44,6 +44,12 @@ struct ATCAIRCRAFT_API FTaxiClaimRequest
 	 * the queues it counts as having waited LandingHeadStartSeconds already.
 	 */
 	bool bPriority = false;
+
+	/**
+	 * The taxi separation behind this aircraft (60 m, more behind a heavy): the claims of the others going the same way stay
+	 * that far behind its tail, so they slow down for it in time, also when it joins their line ahead of them. 0: no rule.
+	 */
+	float FollowGapCm = 0.f;
 };
 
 /**
@@ -329,6 +335,8 @@ private:
 		bool bPriority = false;
 		/** Reserved from the air (a landing's runway exit): it cannot back off after a deadlock. */
 		bool bAirborne = false;
+		/** How far behind its tail the others going the same way keep their claims (FTaxiClaimRequest::FollowGapCm). */
+		float FollowGapCm = 0.f;
 	};
 
 	struct FHeld
@@ -373,6 +381,13 @@ private:
 	float QueueSince(const FClaim& Claim) const;
 	/** No other claim, and nobody who has waited longer for it, in the way of Sample at this half width. */
 	bool IsFree(const TObjectKey<AActor>& Me, const FClaim* MyClaim, int32 Sample, float Radius, TObjectKey<AActor>& OutBlocker) const;
+	/**
+	 * The taxi separation in the claims (21-12-2026): may Next..End of Track be claimed? Not when somebody going the same
+	 * way holds a place on this line less than its FollowGapCm further on (the follower stays behind its tail, also behind
+	 * one that joined the line ahead from the side), and not when it would cut in less than its own FollowGapCm ahead of
+	 * where somebody coming along the line it joins has claimed up to. One who waits for this aircraft is let go first.
+	 */
+	bool KeepsDistance(const TObjectKey<AActor>& Me, const FClaim& MyClaim, int32 TrackIndex, int32 Next, int32 End, TObjectKey<AActor>& OutOther) const;
 	/**
 	 * Can the aircraft enter two-way stretch TwoWay of Track at From? Not while somebody who has locked an opposite
 	 * stretch, or waited longer for one, still has to pass a place close to where this one still has to go.

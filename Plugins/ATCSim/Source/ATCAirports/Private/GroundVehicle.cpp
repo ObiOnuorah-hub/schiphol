@@ -238,17 +238,26 @@ void AGroundVehicle::Tick(float DeltaSeconds)
 
 	if (const AATCAircraft* Aircraft = Towed.Get())
 	{
-		// The tug steers the nose gear: it stands at an angle in the turns of the push
+		// The tug holds the nose wheel (towbarless): it points the way the nose gear rolls over the ground, the wheel's
+		// steering angle, and swings round the gear in the turns. Measured from where the gear went this frame, so it is
+		// exact for a push as well as a tow. Before 21-12-2026 it was guessed from the turn rate without the direction of
+		// travel: pushing back, the tug leaned the wrong way, and a second late (user: "let goed op hoe de trekker draait")
 		const float Yaw = Aircraft->GetActorRotation().Yaw;
-		const float Rate = DeltaSeconds > 0.f ? FMath::DegreesToRadians(FRotator::NormalizeAxis(Yaw - LastTowYaw)) / DeltaSeconds : 0.f;
-		LastTowYaw = Yaw;
-		const float Wheelbase = Aircraft->AircraftType ? Aircraft->AircraftType->GetWheelbaseCm() : 1560.f;
-		const float Want = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Rate * Wheelbase, FMath::Max(Aircraft->Movement->Speed, 60.f))), -50.f, 50.f);
-		TowAngle = FMath::FInterpTo(TowAngle, Want, DeltaSeconds, 1.5f);
-		const FTransform Gear = Aircraft->NoseGear->GetComponentTransform();
+		const FVector Gear = Aircraft->NoseGear->GetComponentLocation();
+		const FVector Rolled = FVector(Gear - LastGear) * FVector(1.f, 1.f, 0.f);
+		LastGear = Gear;
+		if (Rolled.SizeSquared() > 0.04f && Rolled.SizeSquared() < 250000.f)
+		{
+			// A wheel rolls either way along its own direction: the one that points ahead of the aircraft (tail first in a push)
+			const FVector Forward = Aircraft->GetActorForwardVector();
+			const FVector Wheel = (Rolled | Forward) < 0.f ? -Rolled : Rolled;
+			const float Want = FMath::Clamp(FRotator::NormalizeAxis(Wheel.Rotation().Yaw - Yaw), -75.f, 75.f);
+			// A little smoothing against the frame-to-frame noise of a slow push
+			TowAngle = FMath::FInterpTo(TowAngle, Want, DeltaSeconds, 12.f);
+		}
 		const FRotator Rotation(0.f, Yaw + TowAngle, 0.f);
 		const float Reach = Body->GetStaticMesh() ? 0.5f * float(Body->GetStaticMesh()->GetBoundingBox().GetSize().X) - 130.f : 290.f;
-		FVector Place = Gear.GetLocation() + Rotation.Vector() * Reach;
+		FVector Place = Gear + Rotation.Vector() * Reach;
 		Place.Z = Aircraft->GetActorLocation().Z;
 		SetActorLocationAndRotation(Place, Rotation);
 		return;
@@ -315,8 +324,8 @@ void AGroundVehicle::AttachTo(AATCAircraft* Aircraft)
 {
 	StopDriving();
 	Towed = Aircraft;
-	LastTowYaw = Aircraft ? Aircraft->GetActorRotation().Yaw : 0.f;
-	TowAngle = Aircraft ? FRotator::NormalizeAxis(GetActorRotation().Yaw - LastTowYaw) : 0.f;
+	LastGear = Aircraft ? Aircraft->NoseGear->GetComponentLocation() : FVector::ZeroVector;
+	TowAngle = Aircraft ? FMath::Clamp(FRotator::NormalizeAxis(GetActorRotation().Yaw - Aircraft->GetActorRotation().Yaw), -75.f, 75.f) : 0.f;
 	if (Aircraft)
 	{
 		AddTickPrerequisiteActor(Aircraft);

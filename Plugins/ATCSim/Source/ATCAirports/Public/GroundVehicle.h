@@ -100,6 +100,7 @@ private:
 	TFunction<void()> Arrived;
 
 	TWeakObjectPtr<AATCAircraft> Towed;
-	float LastTowYaw = 0.f;
+	/** Where the towed aircraft's nose gear was last frame: the way it rolls sets the tug's angle. */
+	FVector LastGear = FVector::ZeroVector;
 	float TowAngle = 0.f;
 };
