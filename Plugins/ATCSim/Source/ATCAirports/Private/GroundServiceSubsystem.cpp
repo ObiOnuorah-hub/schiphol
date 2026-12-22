@@ -487,6 +487,14 @@ void UGroundServiceSubsystem::ConnectTug(AATCAircraft* Aircraft)
 
 void UGroundServiceSubsystem::ReleaseTug(AATCAircraft* Aircraft)
 {
+	// A tug without a crew (BringHangarTug: a general aviation pushback at Schiphol-Oost, 22-12-2026): off to the side and back to
+	// where it came from, then gone (else it stood there detached for good)
+	if (HangarTugHomes.Contains(Aircraft) && Tugs.Contains(Aircraft))
+	{
+		KeepTowTug(Aircraft);
+		ReleaseTowTug(Aircraft, true);
+		return;
+	}
 	TWeakObjectPtr<AGroundVehicle> Weak;
 	if (!Tugs.RemoveAndCopyValue(Aircraft, Weak) || !Weak.IsValid())
 	{
@@ -669,6 +677,13 @@ void UGroundServiceSubsystem::KeepTowTug(AATCAircraft* Aircraft)
 			}
 		}
 	}
+	// A hangar's own tug (BringHangarTug): its place there
+	FTransform HangarHome;
+	if (!Entry.Stand.IsValid() && HangarTugHomes.RemoveAndCopyValue(Aircraft, HangarHome))
+	{
+		Entry.Home = HangarHome.GetLocation();
+		Entry.HomeYaw = HangarHome.Rotator().Yaw;
+	}
 	TowTugs.Add(Aircraft, Entry);
 }
 
@@ -684,7 +699,7 @@ AGroundVehicle* UGroundServiceSubsystem::GetTowTug(const AATCAircraft* Aircraft)
 	return nullptr;
 }
 
-void UGroundServiceSubsystem::ReleaseTowTug(AATCAircraft* Aircraft)
+void UGroundServiceSubsystem::ReleaseTowTug(AATCAircraft* Aircraft, bool bSideways)
 {
 	FTowTug Entry;
 	if (!TowTugs.RemoveAndCopyValue(Aircraft, Entry) || !Entry.Tug.IsValid())
@@ -700,8 +715,12 @@ void UGroundServiceSubsystem::ReleaseTowTug(AATCAircraft* Aircraft)
 	const FVector Gear = Aircraft ? Aircraft->NoseGear->GetComponentLocation() : Tug->GetActorLocation();
 	const FTransform Axes(FRotator(0.f, Aircraft ? Aircraft->GetActorRotation().Yaw : Tug->GetActorRotation().Yaw, 0.f), Gear);
 	const float Out = HalfSpan + 1200.f;
-	const TArray<FVector> Depart = { Axes.TransformPosition(FVector(1100.f, 0.f, 0.f)), Axes.TransformPosition(FVector(1800.f, 700.f, 0.f)),
-		Axes.TransformPosition(FVector(1100.f, 1500.f, 0.f)), Axes.TransformPosition(FVector(-200.f, Out, 0.f)), Axes.TransformPosition(FVector(-Wheelbase - 1500.f, Out, 0.f)) };
+	// On a stand (a tow back from a hangar) the building is ahead: out to the side from under the nose
+	const TArray<FVector> Depart = bSideways
+		? TArray<FVector>{ Axes.TransformPosition(FVector(500.f, 500.f, 0.f)), Axes.TransformPosition(FVector(400.f, 1500.f, 0.f)),
+			Axes.TransformPosition(FVector(-200.f, Out, 0.f)), Axes.TransformPosition(FVector(-Wheelbase - 1500.f, Out, 0.f)) }
+		: TArray<FVector>{ Axes.TransformPosition(FVector(1100.f, 0.f, 0.f)), Axes.TransformPosition(FVector(1800.f, 700.f, 0.f)),
+			Axes.TransformPosition(FVector(1100.f, 1500.f, 0.f)), Axes.TransformPosition(FVector(-200.f, Out, 0.f)), Axes.TransformPosition(FVector(-Wheelbase - 1500.f, Out, 0.f)) };
 	const FVector HomeAhead = FRotator(0.f, Entry.HomeYaw, 0.f).Vector();
 	const TArray<FVector> Approach = { Entry.Home - HomeAhead * 900.f, Entry.Home };
 	TWeakObjectPtr<UGroundServiceSubsystem> Self(this);
@@ -718,6 +737,13 @@ void UGroundServiceSubsystem::ReleaseTowTug(AATCAircraft* Aircraft)
 		if (URoadTrafficSubsystem* Road = Service->GetWorld()->GetSubsystem<URoadTrafficSubsystem>())
 		{
 			Road->RemoveErrand(Vehicle);
+		}
+		// A hangar's own tug (a tow back to a gate): into its hangar
+		if (!Entry.Stand.IsValid())
+		{
+			UE_LOG(LogATC, Display, TEXT("Tow tug %s is back at the hangar"), *Vehicle->GetName());
+			Vehicle->Destroy();
+			return;
 		}
 		// Its crew's tug again, else into the depot
 		for (FGroundCrew& Crew : Service->Crews)
@@ -742,7 +768,7 @@ void UGroundServiceSubsystem::ReleaseTowTug(AATCAircraft* Aircraft)
 	};
 	++ReturningTugs;
 	URoadTrafficSubsystem* Road = GetWorld()->GetSubsystem<URoadTrafficSubsystem>();
-	if (Entry.Stand.IsValid() && Road && Road->SendErrand(Tug, Depart, Approach, 1.f, Home))
+	if ((Entry.Stand.IsValid() || !Entry.Home.IsZero()) && Road && Road->SendErrand(Tug, Depart, Approach, 1.f, Home))
 	{
 		UE_LOG(LogATC, Display, TEXT("Tow tug %s let go of %s, back to its stand over the service roads"), *Tug->GetName(),
 			Aircraft ? *Aircraft->Identity->Callsign.ToString() : TEXT("?"));
@@ -801,4 +827,38 @@ void UGroundServiceSubsystem::Tick(float DeltaTime)
 			Serve(Aircraft, true);
 		}
 	}
+}
+
+bool UGroundServiceSubsystem::BringHangarTug(AATCAircraft* Aircraft)
+{
+	if (!Aircraft || !Aircraft->AircraftType || !Aircraft->Identity || Tugs.Contains(Aircraft) || CVarGroundVehicles.GetValueOnGameThread() == 0)
+	{
+		return false;
+	}
+	// Beside the nose, then past it and backwards onto the nose gear: the same way as a stand's tug (ConnectTug)
+	const bool bWide = Aircraft->AircraftType->AerodromeCode >= EAerodromeCode::E;
+	const FTransform Origin(FRotator(0.f, Aircraft->GetActorRotation().Yaw, 0.f), Aircraft->GetActorLocation());
+	const float Gear = Aircraft->AircraftType->GetWheelbaseCm();
+	const FVector Wait(Gear - 300.f, bWide ? 1900.f : 1600.f, 0.f);
+	const int32 Seed = int32(GetTypeHash(Aircraft->Identity->Callsign) & 0xFFFF);
+	AGroundVehicle* Tug = Spawn(EGroundJob::Tug, bWide, Seed, Origin.TransformPosition(Wait), Origin.Rotator().Yaw, LiveryOf(Aircraft, Seed));
+	if (!Tug)
+	{
+		return false;
+	}
+	const float Reach = Tug->Body->GetStaticMesh() ? 0.5f * float(Tug->Body->GetStaticMesh()->GetBoundingBox().GetSize().X) - 130.f : 290.f;
+	const TArray<FVector> Out = { Origin.TransformPosition(FVector(Wait.X + 220.f, Wait.Y - 60.f, 0.f)), Origin.TransformPosition(FVector(FMath::Max(Gear + Reach + 520.f, Wait.X + 420.f), 300.f, 0.f)) };
+	const TArray<FVector> Back = { Origin.TransformPosition(FVector(Gear + Reach + 150.f, 20.f, 0.f)), Origin.TransformPosition(FVector(Gear + Reach, 0.f, 0.f)) };
+	TWeakObjectPtr<AGroundVehicle> Weak = Tug;
+	Tug->Drive(Out, 6.f, false, [Weak, Back]()
+	{
+		if (Weak.IsValid())
+		{
+			Weak->Drive(Back, 2.5f, true);
+		}
+	});
+	Tugs.Add(Aircraft, Tug);
+	HangarTugHomes.Add(Aircraft, FTransform(Origin.Rotator(), Origin.TransformPosition(Wait)));
+	UE_LOG(LogATC, Display, TEXT("Hangar tug %s comes for %s"), *Tug->GetName(), *Aircraft->Identity->Callsign.ToString());
+	return true;
 }

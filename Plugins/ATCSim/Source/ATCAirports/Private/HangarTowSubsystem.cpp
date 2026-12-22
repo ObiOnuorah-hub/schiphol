@@ -13,6 +13,7 @@
 #include "TaxiControllerComponent.h"
 #include "TaxiGraphData.h"
 #include "TaxiRoute.h"
+#include "TrafficDirector.h"
 #include "TrafficSubsystem.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -29,6 +30,23 @@ namespace HangarTow
 		TEXT("Of the airliners that park on a stand: the part that is towed to a maintenance hangar after its turnaround (0: none)."));
 	TAutoConsoleVariable<float> CVarTowSpeedKt(TEXT("atc.TowSpeedKt"), 10.f,
 		TEXT("Towing speed (kt) of a tow to a hangar; the last 60 m at 4 kt."));
+	TAutoConsoleVariable<float> CVarTowBackMinutes(TEXT("atc.TowBackMinutes"), 30.f,
+		TEXT("Minutes (game time, 0.6 to 1.4 times) an aircraft towed to a hangar place stays there; then a tug tows it back to a free gate, from where it departs later (0: it stays)."));
+
+	/** Slowly behind the tug, the last 60 m slower still. */
+	void SetTowSpeeds(ATaxiRoute* Route)
+	{
+		const float Length = Route->GetLength();
+		FSpeedZone Cruise;
+		Cruise.StartDistance = 0.f;
+		Cruise.EndDistance = FMath::Max(0.f, Length - 6000.f);
+		Cruise.MaxSpeedKt = CVarTowSpeedKt.GetValueOnGameThread();
+		FSpeedZone Last;
+		Last.StartDistance = Cruise.EndDistance;
+		Last.EndDistance = Length;
+		Last.MaxSpeedKt = FMath::Min(4.f, Cruise.MaxSpeedKt);
+		Route->SpeedZones = { Cruise, Last };
+	}
 
 	/** Wings, tail and fuselage this far from anything parked (cm). */
 	constexpr float WayMargin = 750.f;
@@ -103,13 +121,36 @@ namespace HangarTow
 		{
 			for (const UHangarTowSubsystem::FTow& Tow : Tows->GetTows())
 			{
-				if (Tow.Aircraft.IsValid() && Tow.State != TEXT("Parked") && Tow.State != TEXT("Failed"))
+				if (Tow.Aircraft.IsValid() && Tow.State != TEXT("Parked") && Tow.State != TEXT("Failed") && Tow.State != TEXT("Done"))
 				{
 					GEngine->Exec(World, *FString::Printf(TEXT("ATC.Watch %s %s"), *Tow.Callsign.ToString(), Args.Num() > 1 ? *Args[1] : TEXT("90")));
 					return;
 				}
 			}
 			UE_LOG(LogATC, Warning, TEXT("ATC.Tow watch: nobody is towed now"));
+			return;
+		}
+		// Back from a hangar place to a gate now
+		if (Args[0].Equals(TEXT("back"), ESearchCase::IgnoreCase))
+		{
+			const FString Which = Args.Num() > 1 ? Args[1].ToUpper() : FString(TEXT("ANY"));
+			int32 Found = INDEX_NONE;
+			for (int32 Index = 0; Index < Tows->GetSpots().Num() && Found == INDEX_NONE; ++Index)
+			{
+				const UHangarTowSubsystem::FSpot& Each = Tows->GetSpots()[Index];
+				if (Each.Parked.IsValid() && Each.ParkedType.IsValid() && (Which == TEXT("ANY") || Each.Name == Which || Each.ParkedCallsign.ToString() == Which))
+				{
+					Found = Index;
+				}
+			}
+			if (Found == INDEX_NONE)
+			{
+				UE_LOG(LogATC, Warning, TEXT("ATC.Tow back %s: no aircraft towed to a hangar place there"), *Which);
+				return;
+			}
+			FString Why;
+			const bool bStarted = Tows->StartTowBack(Found, &Why);
+			UE_LOG(LogATC, Display, TEXT("ATC.Tow back: %s"), bStarted ? *FString::Printf(TEXT("started: %s"), *Why) : *FString::Printf(TEXT("not: %s"), *Why));
 			return;
 		}
 		const FString Spot = Args.Num() > 1 ? Args[1].ToUpper() : FString();
@@ -157,7 +198,7 @@ namespace HangarTow
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs TowCommandObject(TEXT("ATC.Tow"),
-		TEXT("ATC.Tow [list] | <callsign> [C1|C2|A1|A2] | any [place] | watch [m]: the hangar places and the tows, tow one to a hangar now, or watch the tow"),
+		TEXT("ATC.Tow [list] | <callsign> [C1|C2|A1|A2] | any [place] | back [place|callsign|any] | watch [m]: the hangar places and the tows, tow one to a hangar or back to a gate now, or watch the tow"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TowCommand));
 	FAutoConsoleCommandWithWorldAndArgs StartTowCommandObject(TEXT("StartAircraftTow"),
 		TEXT("StartAircraftTow <callsign>|any [C1|C2|A1|A2]: the same as ATC.Tow"),
@@ -260,6 +301,7 @@ void UHangarTowSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 			}
 		}
 	}), 20.f, false);
+	InWorld.GetTimerManager().SetTimer(BackTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { CheckTowBacks(); }), 20.f, true);
 	UE_LOG(LogATC, Display, TEXT("%s"), *Describe());
 }
 
@@ -663,16 +705,7 @@ bool UHangarTowSubsystem::StartTow(AATCAircraft* Aircraft, FString* OutWhy)
 
 	// Slowly behind the tug, the last metres slower still
 	ATaxiRoute* Route = Plan.Taxi;
-	const float Length = Route->GetLength();
-	FSpeedZone Cruise;
-	Cruise.StartDistance = 0.f;
-	Cruise.EndDistance = FMath::Max(0.f, Length - 6000.f);
-	Cruise.MaxSpeedKt = HangarTow::CVarTowSpeedKt.GetValueOnGameThread();
-	FSpeedZone Last;
-	Last.StartDistance = Cruise.EndDistance;
-	Last.EndDistance = Length;
-	Last.MaxSpeedKt = FMath::Min(4.f, Cruise.MaxSpeedKt);
-	Route->SpeedZones = { Cruise, Last };
+	HangarTow::SetTowSpeeds(Route);
 
 	Aircraft->TaxiController->SetTemporaryRoute(Route);
 	Aircraft->PushbackController->SetPlannedPushback(Plan.Push, Plan.Face);
@@ -721,7 +754,14 @@ void UHangarTowSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGa
 	{
 		if (Tow && Aircraft->PushbackController->GetState() == EPushbackState::Completed)
 		{
-			Arrived(Aircraft);
+			if (Tow->bBack)
+			{
+				ArrivedAtGate(Aircraft);
+			}
+			else
+			{
+				Arrived(Aircraft);
+			}
 		}
 		// On its stand after landing: now and then it is towed to a hangar after the turnaround
 		else if (!Tow && IsParkedOnStand(Aircraft) && FMath::FRand() < HangarTow::CVarTowChance.GetValueOnGameThread() && CanTow(Aircraft->AircraftType))
@@ -741,11 +781,21 @@ void UHangarTowSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsign, FGa
 	{
 		Tow->State = Detail == TEXT("Pushing") ? TEXT("Pushing") : Detail == TEXT("TugConnecting") ? TEXT("Tug connecting") : Tow->State;
 	}
+	else if (EventTag == TAG_ATC_Event_Pushback_Completed && Tow->bBack)
+	{
+		// Out of its hangar place: free for the next one
+		if (Spots.IsValidIndex(Tow->Spot) && Spots[Tow->Spot].For.Get() == Aircraft)
+		{
+			Spots[Tow->Spot].For = nullptr;
+			Spots[Tow->Spot].ForType = nullptr;
+		}
+		UE_LOG(LogATC, Display, TEXT("Hangar tow: %s pushed out of %s, %s is free again"), *Callsign.ToString(), *Spots[Tow->Spot].Hangar, *Spots[Tow->Spot].Name);
+	}
 	else if (EventTag == TAG_ATC_Event_Taxi_State && Detail == TEXT("Taxiing") && Aircraft->PushbackController->GetState() == EPushbackState::Completed)
 	{
 		if (Tow->State != TEXT("Towing"))
 		{
-			UE_LOG(LogATC, Display, TEXT("Hangar tow: %s under way to %s, tug %s on the nose gear"), *Callsign.ToString(), *Spots[Tow->Spot].Name,
+			UE_LOG(LogATC, Display, TEXT("Hangar tow: %s under way to %s, tug %s on the nose gear"), *Callsign.ToString(), Tow->bBack ? *Tow->ToStand.ToString() : *Spots[Tow->Spot].Name,
 				*GetNameSafe(GetWorld()->GetSubsystem<UGroundServiceSubsystem>() ? GetWorld()->GetSubsystem<UGroundServiceSubsystem>()->GetTowTug(Aircraft) : nullptr));
 		}
 		Tow->State = TEXT("Towing");
@@ -829,17 +879,21 @@ void UHangarTowSubsystem::ParkAsModel(AATCAircraft* Aircraft)
 	FSpot& Spot = Spots[Tow->Spot];
 	Spot.Parked = Model;
 	Spot.ParkedCallsign = Tow->Callsign;
+	Spot.ParkedType = Aircraft->AircraftType.Get();
+	Spot.ParkedTransform = FTransform(FRotator(0.f, Aircraft->GetActorRotation().Yaw, 0.f), Aircraft->GetActorLocation());
+	const float BackMinutes = HangarTow::CVarTowBackMinutes.GetValueOnGameThread();
+	Spot.BackAt = BackMinutes > 0.f ? GetWorld()->GetTimeSeconds() + BackMinutes * 60.f * FMath::FRandRange(0.6f, 1.4f) : -1.0;
 	Spot.For = nullptr;
 	Tow->State = TEXT("Parked");
 	Tow->Aircraft = nullptr;
-	UE_LOG(LogATC, Display, TEXT("Hangar tow: %s parked on %s at %s (%d of %d places taken)"), *Tow->Callsign.ToString(), *Spot.Name, *Spot.Hangar,
-		GetParkedCount(), Spots.Num());
+	UE_LOG(LogATC, Display, TEXT("Hangar tow: %s parked on %s at %s (%d of %d places taken), %s"), *Tow->Callsign.ToString(), *Spot.Name, *Spot.Hangar,
+		GetParkedCount(), Spots.Num(), Spot.BackAt >= 0.0 ? *FString::Printf(TEXT("back to a gate in %.0f min"), (Spot.BackAt - GetWorld()->GetTimeSeconds()) / 60.0) : TEXT("it stays"));
 	Aircraft->Remove();
 }
 
 UHangarTowSubsystem::FTow* UHangarTowSubsystem::TowOf(const AATCAircraft* Aircraft)
 {
-	return Aircraft ? Tows.FindByPredicate([Aircraft](const FTow& Tow) { return Tow.Aircraft.Get() == Aircraft && Tow.State != TEXT("Parked") && Tow.State != TEXT("Failed"); }) : nullptr;
+	return Aircraft ? Tows.FindByPredicate([Aircraft](const FTow& Tow) { return Tow.Aircraft.Get() == Aircraft && Tow.State != TEXT("Parked") && Tow.State != TEXT("Failed") && Tow.State != TEXT("Done"); }) : nullptr;
 }
 
 void UHangarTowSubsystem::Free(const AATCAircraft* Aircraft, const TCHAR* Why)
@@ -853,6 +907,13 @@ void UHangarTowSubsystem::Free(const AATCAircraft* Aircraft, const TCHAR* Why)
 	{
 		Spots[Tow->Spot].For = nullptr;
 		Spots[Tow->Spot].ForType = nullptr;
+	}
+	if (Tow->bBack)
+	{
+		if (ATrafficDirector* Director = FindDirector())
+		{
+			Director->DropTowGate(Tow->Callsign);
+		}
 	}
 	Tow->State = TEXT("Failed");
 	Tow->Note = Why;
@@ -879,7 +940,8 @@ FString UHangarTowSubsystem::Describe() const
 	for (const FSpot& Spot : Spots)
 	{
 		Text += FString::Printf(TEXT("\n  %s (%s) at %.1f, %.1f m, nose %.0f: %s"), *Spot.Name, *Spot.Hangar, Spot.Place.X / 100.0, Spot.Place.Y / 100.0,
-			Spot.Yaw, Spot.Parked.IsValid() ? *FString::Printf(TEXT("%s parked"), *Spot.ParkedCallsign.ToString())
+			Spot.Yaw, Spot.Parked.IsValid() ? *FString::Printf(TEXT("%s parked%s"), *Spot.ParkedCallsign.ToString(),
+				Spot.BackAt >= 0.0 ? *FString::Printf(TEXT(", back to a gate in %.0f min"), FMath::Max(Spot.BackAt - GetWorld()->GetTimeSeconds(), 0.0) / 60.0) : TEXT(""))
 			: Spot.For.IsValid() ? *FString::Printf(TEXT("kept for %s"), *Spot.For->Identity->Callsign.ToString()) : TEXT("free"));
 		// Whether an A320 would fit there now (debug: what is in the way)
 		FString Why;
@@ -893,8 +955,9 @@ FString UHangarTowSubsystem::Describe() const
 	{
 		const AATCAircraft* Aircraft = Tow.Aircraft.Get();
 		const AGroundVehicle* Tug = Ground && Aircraft ? Ground->GetTowTug(Aircraft) : nullptr;
-		Text += FString::Printf(TEXT("\n  %s %s -> %s: %s%s, route %.0f m, tug %s, %.0f kt, %.0f s%s%s"), *Tow.Callsign.ToString(), *Tow.Type,
-			Spots.IsValidIndex(Tow.Spot) ? *Spots[Tow.Spot].Name : TEXT("?"), *Tow.State,
+		Text += FString::Printf(TEXT("\n  %s %s %s %s: %s%s, route %.0f m, tug %s, %.0f kt, %.0f s%s%s"), *Tow.Callsign.ToString(), *Tow.Type,
+			Tow.bBack ? TEXT("back from") : TEXT("->"), Spots.IsValidIndex(Tow.Spot) ? *Spots[Tow.Spot].Name : TEXT("?"),
+			Tow.bBack ? *FString::Printf(TEXT("to %s, %s"), *Tow.ToStand.ToString(), *Tow.State) : *Tow.State,
 			Aircraft && Aircraft->Identity->Stand ? *FString::Printf(TEXT(" from %s"), *Aircraft->Identity->Stand->StandTag.ToString()) : TEXT(""),
 			Tow.RouteM, Tug ? *Tug->GetName() : TEXT("-"), Aircraft ? Aircraft->Movement->Speed / ATCUnits::KnotsToCms : 0.0,
 			GetWorld()->GetTimeSeconds() - Tow.Since, Tow.Note.IsEmpty() ? TEXT("") : TEXT(", "), *Tow.Note);
@@ -904,4 +967,210 @@ FString UHangarTowSubsystem::Describe() const
 		Text += FString::Printf(TEXT("\n  tugs on their way back over the roads: %d"), Ground->GetReturningTugs());
 	}
 	return Text;
+}
+
+ATrafficDirector* UHangarTowSubsystem::FindDirector() const
+{
+	for (TActorIterator<ATrafficDirector> It(GetWorld()); It; ++It)
+	{
+		return *It;
+	}
+	return nullptr;
+}
+
+void UHangarTowSubsystem::CheckTowBacks()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	for (int32 Index = 0; Index < Spots.Num(); ++Index)
+	{
+		FSpot& Spot = Spots[Index];
+		if (Spot.Parked.IsValid() && Spot.BackAt >= 0.0 && Now >= Spot.BackAt)
+		{
+			FString Why;
+			if (!StartTowBack(Index, &Why))
+			{
+				Spot.BackAt = Now + 300.0;   // again in 5 minutes (no free gate, someone in the way)
+				UE_LOG(LogATC, Display, TEXT("Hangar tow: %s on %s not back yet: %s; again in 5 min"), *Spot.ParkedCallsign.ToString(), *Spot.Name, *Why);
+			}
+		}
+	}
+}
+
+bool UHangarTowSubsystem::StartTowBack(int32 SpotIndex, FString* OutWhy)
+{
+	auto Fail = [OutWhy](const FString& Why)
+	{
+		if (OutWhy)
+		{
+			*OutWhy = Why;
+		}
+		return false;
+	};
+	if (!Spots.IsValidIndex(SpotIndex))
+	{
+		return Fail(TEXT("no such place"));
+	}
+	FSpot& Spot = Spots[SpotIndex];
+	UAircraftTypeData* Type = Spot.ParkedType.Get();
+	if (!Spot.Parked.IsValid() || !Type || Spot.ParkedCallsign.IsNone())
+	{
+		return Fail(FString::Printf(TEXT("%s: no aircraft towed there"), *Spot.Name));
+	}
+	UWorld* World = GetWorld();
+	UTrafficSubsystem* Traffic = World->GetSubsystem<UTrafficSubsystem>();
+	ATrafficDirector* Director = FindDirector();
+	if (!Traffic || !Director)
+	{
+		return Fail(TEXT("no traffic"));
+	}
+	// A new flight of its airline (live run 22-12-2026: with its old callsign a departure timer of its last flight still went off
+	// and the director sent it to the runway while the tug pulled it to its gate)
+	const FString Airline = Spot.ParkedCallsign.ToString().Left(3);
+	FName Callsign;
+	for (int32 Try = 0; Try < 50 && (Callsign.IsNone() || Callsign == Spot.ParkedCallsign || Traffic->FindAircraft(Callsign)); ++Try)
+	{
+		Callsign = FName(*FString::Printf(TEXT("%s%d"), *Airline, FMath::RandRange(100, 1999)));
+	}
+	FString GateWhy, Why;
+	const FGameplayTag StandTag = Director->KeepGateForTow(Callsign, Type, &GateWhy);
+	if (!StandTag.IsValid())
+	{
+		return Fail(GateWhy);
+	}
+	const FTransform Place = Spot.ParkedTransform;
+	const FPlannedDeparture Plan = Traffic->PlanTowToStand(Place, StandTag, TowTag, Type, &Why);
+	// Out of its place clear of the parked ones around it (not its own model): the push and the first 600 m
+	FString Blocked;
+	bool bClear = Plan.Taxi && Plan.Push;
+	if (bClear)
+	{
+		TArray<FHangarTowShape> Avoid = Obstacles(SpotIndex);
+		const FString Own = Spot.Parked->GetName() + TEXT(" ");
+		Avoid.RemoveAll([&Own](const FHangarTowShape& Shape) { return Shape.Name.StartsWith(Own); });
+		TArray<FVector> Way;
+		for (float Distance = 0.f; Distance < Plan.Push->GetLength(); Distance += 200.f)
+		{
+			Way.Add(Plan.Push->GetLocationAt(Distance));
+		}
+		Way.Add(Plan.Push->GetLocationAt(Plan.Push->GetLength()));
+		const int32 PushPoints = Way.Num();
+		for (float Distance = 400.f; Distance < FMath::Min(Plan.Taxi->GetLength(), 60000.f); Distance += 400.f)
+		{
+			Way.Add(Plan.Taxi->GetLocationAt(Distance));
+		}
+		bClear = IsWayClear(Way, PushPoints, Type, Avoid, &Blocked);
+	}
+	if (!bClear)
+	{
+		if (Plan.Taxi)
+		{
+			Plan.Taxi->Destroy();
+		}
+		if (Plan.bOwnPush && Plan.Push)
+		{
+			Plan.Push->Destroy();
+		}
+		Director->DropTowGate(Callsign);
+		return Fail(Plan.Taxi ? FString::Printf(TEXT("its way out of %s: %s"), *Spot.Name, *Blocked) : Why);
+	}
+
+	// The aircraft again in place of the model, cold and dark
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Params.bDeferConstruction = true;
+	const TSubclassOf<AATCAircraft> Class = Director->GetAircraftClass();
+	AATCAircraft* Aircraft = World->SpawnActor<AATCAircraft>(Class ? Class.Get() : AATCAircraft::StaticClass(), Place, Params);
+	if (!Aircraft)
+	{
+		Plan.Taxi->Destroy();
+		Plan.Push->Destroy();
+		Director->DropTowGate(Callsign);
+		return Fail(TEXT("the aircraft could not be made"));
+	}
+	Aircraft->AircraftType = Type;
+	Aircraft->Identity->Callsign = Callsign;
+	Aircraft->Identity->AssignedTaxiRoute = Plan.Taxi->RouteTag;
+	Aircraft->Identity->bRemoveAtRouteEnd = false;
+	Aircraft->Identity->bAutoTaxiAfterPushback = true;
+	Aircraft->Identity->bPushbackNeedsApproval = false;
+	Aircraft->Identity->bWaitForTakeoffClearance = false;
+	Aircraft->FinishSpawning(Place);
+	Spot.Parked->Destroy();
+	Spot.Parked = nullptr;
+	Spot.For = Aircraft;
+	Spot.ForType = Type;
+	Spot.BackAt = -1.0;
+	Director->StartTowIn(Aircraft);
+
+	HangarTow::SetTowSpeeds(Plan.Taxi);
+	Aircraft->TaxiController->SetTemporaryRoute(Plan.Taxi);
+	Aircraft->PushbackController->SetPlannedPushback(Plan.Push, Plan.Face);
+	UGroundServiceSubsystem* Ground = World->GetSubsystem<UGroundServiceSubsystem>();
+	const bool bTug = Ground && Ground->BringHangarTug(Aircraft);
+	FTow& Tow = Tows.AddDefaulted_GetRef();
+	Tow.Aircraft = Aircraft;
+	Tow.Callsign = Callsign;
+	Tow.Type = Type->ICAOType.ToString();
+	Tow.Spot = SpotIndex;
+	Tow.bBack = true;
+	Tow.ToStand = StandTag;
+	Tow.State = TEXT("Planned");
+	Tow.RouteM = Plan.TaxiM;
+	Tow.Note = Why;
+	Tow.Since = World->GetTimeSeconds();
+	FPushbackRequest Request;
+	Request.TaxiRouteAfter = Plan.Taxi;
+	Request.bAutoTaxi = true;
+	Request.bRequiresApproval = false;
+	Request.bTow = true;
+	if (!Aircraft->PushbackController->RequestPushback(Request, nullptr))
+	{
+		Free(Aircraft, TEXT("the pushback was refused"));
+		Spot.For = nullptr;
+		Aircraft->Remove();
+		return Fail(TEXT("the pushback was refused"));
+	}
+	const FString Text = FString::Printf(TEXT("%s (%s) from %s at %s back to %s: %s, %s, tug %s"), *Callsign.ToString(), *Tow.Type, *Spot.Name, *Spot.Hangar,
+		*GateWhy, *Why, Plan.Face.IsEmpty() ? TEXT("pushed out") : *FString::Printf(TEXT("pushed out facing %s"), *Plan.Face), bTug ? TEXT("on its way") : TEXT("none (no ground vehicles)"));
+	UE_LOG(LogATC, Display, TEXT("Hangar tow: %s"), *Text);
+	if (OutWhy)
+	{
+		*OutWhy = Text;
+	}
+	return true;
+}
+
+void UHangarTowSubsystem::ArrivedAtGate(AATCAircraft* Aircraft)
+{
+	FTow* Tow = TowOf(Aircraft);
+	if (!Tow)
+	{
+		return;
+	}
+	const AStand* Stand = Aircraft->Identity->Stand;
+	const FTransform Park = Stand ? Stand->GetParkingTransform() : Aircraft->GetActorTransform();
+	const float Off = FVector::Dist2D(Aircraft->GetActorLocation(), Park.GetLocation()) / 100.f;
+	const float Turn = FMath::Abs(FRotator::NormalizeAxis(Aircraft->GetActorRotation().Yaw - Park.Rotator().Yaw));
+	Tow->State = TEXT("Done");
+	Tow->Note = FString::Printf(TEXT("on %s, %.1f m from the parking point, nose %.0f deg off"), *Tow->ToStand.ToString(), Off, Turn);
+	UE_LOG(LogATC, Display, TEXT("Hangar tow: %s back from the hangar on %s (%.1f m from the parking point, nose %.0f deg off) after %.0f s; the tug lets go"),
+		*Tow->Callsign.ToString(), *Tow->ToStand.ToString(), Off, Turn, GetWorld()->GetTimeSeconds() - Tow->Since);
+	Tow->Aircraft = nullptr;
+	// Parked on its stand like any other: the traffic takes it over (turnaround, departure)
+	Aircraft->PushbackController->ResetAfterTow();
+	if (ATrafficDirector* Director = FindDirector())
+	{
+		Director->TowedOntoGate(Aircraft);
+	}
+	// The tug lets go (the tow bar off, the pin in) and drives off to the side, round the wing and back to its hangar
+	TWeakObjectPtr<AATCAircraft> Weak(Aircraft);
+	FTimerHandle Handle;
+	GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Weak]()
+	{
+		UGroundServiceSubsystem* Ground = GetWorld()->GetSubsystem<UGroundServiceSubsystem>();
+		if (Weak.IsValid() && Ground)
+		{
+			Ground->ReleaseTowTug(Weak.Get(), true);
+		}
+	}), FMath::FRandRange(12.f, 20.f), false);
 }

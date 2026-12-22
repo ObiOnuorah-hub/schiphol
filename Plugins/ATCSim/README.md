@@ -61,6 +61,7 @@ Het ontwerp staat in `Docs/ATC_VR_Bouwblokken.html` in de projectmap.
 | `ATC.LookAt KLM1023 30` | Kijk naar een vliegtuig, met beeldhoek 30° (verrekijker), of naar een torenscherm (`ATC.LookAt Screen2`). `ATC.LookAt Strips` / `RadioLog`: naar de console van baan 27 lopen en ernaar kijken (terug met `ATC.Tower`) |
 | `ATC.Key PageUp 1.5` | Houdt een toets 1,5 s ingedrukt, via de gewone input-mapping (demo's, tests) |
 | `ATC.Watch KLM1023 80` | Volgcamera: kijk van dichtbij (80 m) naar een vliegtuig; terug met `ATC.Tower`. `ATC.Watch landing 300` / `ATC.Watch takeoff 300`: het vliegtuig dat nu landt of opstijgt |
+| `ATC.GA list` | Kleine luchtvaart en zakenjets op Schiphol-Oost: standplaatsen, vluchten en wat ze doen. `ATC.GA depart SR22` / `depart K21` / `depart any` = nu een vertrek, `ATC.GA arrive C750` / `arrive any K15` = nu een aankomst, `watch [callsign\|type] [m]` = erbij kijken, `top` = het GA-platform van boven, `exits 22` = de afritten van een baan. Zie *Kleine luchtvaart en zakenjets* |
 | `ATC.Tow list` | Slepen naar de hangar: de plekken (en wat er in de weg staat) en de sleepacties. `ATC.Tow KLM1023 C1` / `ATC.Tow any A1` = nu slepen, `ATC.Tow watch 90` = meekijken (ook `StartAircraftTow`). Zie *Slepen naar de hangar* |
 | `atc.DualArrivals 0` | Landt 18R, dan landt 18C niet meer mee (standaard `1`: 18R en 18C om en om, starts van 24 en 18L). Geldt vanaf de start van het verkeer |
 | `ATC.Lights 0` | Taxibaanlampen uit (`1` = aan, zonder getal: stand per route in de log) |
@@ -328,8 +329,12 @@ van 36C: die gaan van de Aalsmeerbaan 18L. `atc.DualArrivals 0` = de oude tabel 
 - **Afstand**: per baan een eigen rij (holding stack). Een landing komt pas als die ervoor van de baan af is (85 s, heavy 104 s)
   17 s voordat hij zelf op 500 m van de drempel is, en minstens de wake-afstand erachter (2,5 NM klein, 3 NM, achter een heavy 4-5,
   achter een A380 6-7 NM). Gemeten (live, normale snelheid): 3,3 tot 6,8 NM tussen twee landingen op dezelfde baan, 3 tegelijk op de nadering (2 op 18C, 1 op 18R).
-- **Niet inhalen**: vliegt een snellere minder dan 3,5 NM achter een langzamere op dezelfde nadering, dan vliegt hij diens snelheid
-  (rustig, hoogstens 1 m/s², nooit langzamer dan zijn eigen landingssnelheid).
+- **Minimaal 5 NM** (22-12-2026): een nieuwe landing komt pas als die ervoor minstens `atc.MinLandingGapNM` (5) + 0,25 NM verder op
+  de nadering is (gemeten in afstand, niet in tijd), meer achter een heavy of A380 (de wake-afstand), en nog meer als de nieuwe sneller
+  vliegt (die loopt in tot de voorste geland is). In de log bij elke touchdown: `KLM945 touchdown, landing gap: EZY473 5.3 NM behind`.
+  Gemeten (live, `slomo 3`, 35 spelminuten, 26 landingen, 0 doorstarts): 25 keer 5,2 tot 5,4 NM, 1 keer 6,3 NM, nooit onder 5.
+- **Niet inhalen**: vliegt een snellere minder dan 5,5 NM (`atc.MinLandingGapNM` + 0,5) achter een langzamere op dezelfde nadering,
+  dan vliegt hij diens snelheid (rustig, hoogstens 1 m/s², nooit langzamer dan zijn eigen landingssnelheid).
 - Een vliegtuig op de nadering of in de start houdt zijn baan als de combinatie wisselt; alleen nieuwe landingen en starts gaan naar de nieuwe banen.
 - Live (21-12-2026, 25 spelminuten): 22 landingen, 18R 10, 18C 9, 27 3; 0 doorstarts. Na 14 min: 94 vliegtuigen, 70 aan de gates, 13 taxiënd.
   Beeld: gemiddeld 119 fps (offscreen 1280×720, GTX 1080 Ti), game thread 5,2 ms.
@@ -708,7 +713,7 @@ op de grond, geen auto op een andere).
 Vliegen en rijden (`ATCFlightTests.cpp`): `Departures` (elke maatschappij in de goede richting, 70/30, KLM overal heen), `TakeoffByType` (hele vloot, E190 eerst los:
 VR, pitch, geen schokken, zwaar later los dan licht, eindigt op de koers), `MainGearPivot` (hoofdwielen op de lijn, snelheden, traagheid),
 `LandingRollout` (eerst de hoofdwielen, neus rustig omlaag, geen sprongen),
-`SchipholOperations` (zogturbulentie, pieren, piloten), `Lights`, `GroundVehicles`, `PoliceHelicopter` (zie Politiehelikopters) en `RunwayCombination` (welke banen bij welke wind, en dat de
+`SchipholOperations` (zogturbulentie, pieren, piloten), `Lights`, `GroundVehicles`, `PoliceHelicopter` (zie Politiehelikopters), `GeneralAviation` (zie Kleine luchtvaart en zakenjets) en `RunwayCombination` (welke banen bij welke wind, en dat de
 banen blijven tot de rugwind te groot wordt). `StripPanel` (in `ATCSimTests.cpp`): een vinger op STOP stopt het vliegtuig binnen 60 m, een
 klaring laat het niet gaan, GO wel, ALLES STOP stopt beide. `Clearances`: zonder AUTO wacht een vertrekker op LINE UP en TAKE OFF,
 een landing zonder LAND maakt een doorstart; met AUTO krijgt hij LAND op 4 km en landt hij.
@@ -914,6 +919,40 @@ niet meer in het verkeer, niet in de vloot (`ATC.SetupFleet`), niet in de tests 
 
 Parkeerdata: © OpenStreetMap-bijdragers, ODbL.
 
+## Kleine luchtvaart en zakenjets (22-12-2026)
+GA-spec van de gebruiker ("Alles doen"), zonder ATR 72. `UGeneralAviationSubsystem` laat kleine vliegtuigen en zakenjets echt
+vliegen vanaf het GA-platform van Schiphol-Oost, naast het airlineverkeer van de director.
+- **Types** (`ATC.SetupFleet`): kleine props Cirrus SR22, Piper PA-28, Diamond DA42, Tecnam P2006T; turboprops TBM 930, Cessna 208B,
+  Pilatus PC-12, King Air 350; zakenjets Pilatus PC-24, Falcon 50, Citation X. Elk eigen lengte, spanwijdte, wake (props Light, jets
+  Medium), code A/B, taxi- en naderingssnelheid, start (Vr, startrol: SR22 260-330 m zoals in het handboek) en lakken met een
+  registratie als callsign (PH-CRS, OO-SRB, N750CX ...). Ze zitten niet in de airline-mix.
+- **Standplaatsen**: de K-vakken uit OpenStreetMap. K11-K16 langs het gras alleen kleine props; K20-K28 en K35-K38 de rest
+  (span tot 20,3 m tussen de buren, 3 m vrij). Neus van de taxilijn af. Bij de start staat op ongeveer 2 van de 3 vakken een toestel;
+  de vaste modellen van `ATC.ParkAtHangars` daar worden verborgen (10), de andere blijven staan (8).
+- **Vertrek** (elke `atc.GAMinutes` (6) ongeveer): radio "request start-up", motoren een minuut, een kleine trekker duwt hem de
+  taxilijn op, taxiën over het netwerk naar het holding point, wachten op de klaring (de director: één tegelijk, ook de helikopters),
+  starten met zijn eigen startrol, weg buiten de map. Staat er iemand in de weg (romp of vleugel binnen eigen halve span + 3 m), dan
+  30 s wachten en opnieuw.
+- **Baan**: de Oostbaan tegen de wind in (22 bij wind uit het zuidwesten, anders 04), alleen als hij lang genoeg is (loskomen met
+  15 % marge). Het taxinetwerk heeft geen weg naar de kop van 04: dan vanaf de kruising 1303 m verder (708 m baan over), alleen als
+  het type daar genoeg aan heeft. Gemeten: SR22 los op 544 m, Tecnam op 517 m; een TBM (1117 m nodig) blijft dan staan met de reden in de log.
+- **Aankomst**: een vrij vak wordt vastgehouden (kleine props naar K11-K16), het toestel komt binnen in de wachtrij van de spawn manager
+  (5 NM), landt met eigen snelheid en eigen landingspunt (klein 120-220 m, turboprop 200-300 m), neemt de eerste afrit die het haalt
+  (ook haakse afritten), taxiet naar de lijn achter zijn vak en rijdt er neus eerst op. **Zakenjets en turboprops die op de Oostbaan
+  niet voor een afrit stil kunnen staan** (vanaf 22 ligt de laatste afrit op 728 m) landen op de baan van de airliners (bijvoorbeeld 27)
+  en taxiën naar Oost, zoals echt. Kleine props alleen op de Oostbaan.
+- **Live gemeten** (22-12-2026, 6 runs): elke aankomst 0,1 m van het vak en 0° scheef (PC-12, SR22, DA42, TBM, Citation X, PC-24,
+  Falcon 50). Vertrekken SR22, Tecnam, Caravan van 22 en 04; Citation X tot het holding point. Plaatjes in `Saved/Screenshots/ATC`:
+  `ga6_sr22_85.png` (pushback met trekker), `ga6_sr22_175.png` (taxi over het platform), `ga6_fa50_290.png` (Falcon na landing op 27),
+  `ga_top_start.png` (platform van boven).
+- **Commando** `ATC.GA`: `list`, `depart <callsign|vak|type|any>`, `arrive <type|any> [vak|any]`, `watch [callsign|type] [m]`,
+  `top [m]`, `exits <baan>`. Dat zijn de haakjes voor het VR-paneel van de operator (vertrek klein toestel, aankomst zakenjet,
+  landing Oostbaan, GA-taxi). Cvars: `atc.GAMinutes` (6, 0 = alleen met de hand), `atc.GAParkedShare` (0,65), `atc.GAMaxMoving` (3).
+- Test: `ATCSim.Airports.GeneralAviation` (types in de vloot met wake/code/lakken, baan bij wind en lengte, kleine props alleen
+  Oostbaan, vakken overlappen niet bij de breedste, K11 alleen props).
+- **Niet gedaan**: draaiende propellers (de modellen hebben geen losse prop), een eigen kleine tankwagen voor GA, VFR-routes (ze krijgen
+  nu een gewone SID).
+
 ## Politiehelikopters
 Twee echte types van de Dienst Luchtvaart van de politie, op Schiphol-Oost (16-12-2026): de EC135 P2+ (`Police PXD`, patrouille,
 FLIR-camera en zoeklicht) en de AW139 (`Police PXZ`, helemaal blauw, DSI-inzet, wielen klappen in). Modellen uit FlightGear (zie
@@ -980,7 +1019,14 @@ van KLM E&M (Schiphol-Oost) gesleept, zoals echt gebeurt bij lang stilstaan of o
 - Live (21-12-2026, `slomo 4`): KLM 777 van E4 naar C1 (2,3 km), SAS A320 naar C2 (2,7 km), easyJet A320 van H6 naar A1 (4,8 km).
   Alle drie 0,0 m van de plek en 0° scheef, trekkers terug over de weg. Plaatjes: `Saved/Screenshots/ATC/tow3_c.png`, `tow3_a.png`.
 - Test: `ATCSim.Aircraft.TowToPlace` (route tot op de plek, eindrichting, geen te scherpe bocht, op de lijn, vorm-afstanden, wie mag).
-- **Nog niet** (eerst vragen): terugslepen van de hangar naar een gate.
+- **Terugslepen** (22-12-2026, gedaan onder "Alles doen" van de gebruiker; punt 12 van de spec zei eerst vragen): na
+  `atc.TowBackMinutes` (30) op de plek wordt hij teruggesleept naar een vrije gate (liefst een pier van zijn eigen maatschappij).
+  Een trekker zonder bemanning komt, duwt hem van de plek de taxibaan op (open platform, geen geleidelijn nodig), sleept hem over het
+  netwerk naar de gate (ook over banen, met stopstreep en klaring) en zet hem op de parkeerplek. Daar krijgt hij een **nieuw vluchtnummer**
+  (een oud vertrek-timer van zijn eerste vlucht kan hem dan niet meer wegsturen) en vertrekt hij na een gewone turnaround (25 min).
+  `ATC.Tow back` = nu terugslepen (de eerste die klaar staat), `ATC.Tow back C1` / `ATC.Tow back KLM108` = die.
+  Live (22-12-2026, `slomo 5`): KLC389 (E190) van C1 naar B17, 2,3 km, over 04/22 en 18L, 0,1 m van de parkeerplek (neus 5° scheef),
+  daarna "departs in 25 min". WZZ568 (A320) van A2 naar F6, 4 km. Trekkers terug naar de hangar.
 
 ## Wegennet voor grondvoertuigen (21-12-2026)
 Spec van de gebruiker ("ground vehicle road network") en "geen tunnel, laat ze maar door rijden". Alle grondvoertuigen (bussen,
@@ -1015,6 +1061,7 @@ Geen enkele "stays parked"-waarschuwing: elk voertuig vond een weg. Plaatjes: `S
 uit het midden: naar binnen rijden ze krap langs de muur.
 
 ## Nog niet gedaan
+- Een ingang aan de zuidwestkop van de Oostbaan in het taxinetwerk (nu vertrekt GA bij oostenwind vanaf de kruising halverwege).
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).
 - Multiplayer (instructeur + VR).
 - Instructeurs-UI (nu console-commando's; in een Shipping-build is er geen console).

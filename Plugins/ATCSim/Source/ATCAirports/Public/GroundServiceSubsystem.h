@@ -73,7 +73,14 @@ public:
 	 * roads back to the tug place at its stand (URoadTrafficSubsystem::SendErrand) and is that crew's tug again (or, when the
 	 * crew has another one by then, it goes into the depot: gone).
 	 */
-	void ReleaseTowTug(AATCAircraft* Aircraft);
+	void ReleaseTowTug(AATCAircraft* Aircraft, bool bSideways = false);
+	/**
+	 * A tow from a hangar back to a gate (22-12-2026): one of the hangar's own tugs, beside the nose, drives past it and
+	 * backwards onto the nose gear (as a stand's tug does), pushes it out and tows it to its gate; there ReleaseTowTug
+	 * (bSideways: out from under the nose to the side, the building is ahead) sends it back to the hangar over the service
+	 * roads. False: no ground vehicles.
+	 */
+	bool BringHangarTug(AATCAircraft* Aircraft);
 	/** The tug on a towed aircraft's nose gear (null: none). */
 	AGroundVehicle* GetTowTug(const AATCAircraft* Aircraft) const;
 	/** Tugs on their way back from a tow, over the roads. */
@@ -127,6 +134,8 @@ private:
 		float HomeYaw = 0.f;
 	};
 	TMap<TWeakObjectPtr<AATCAircraft>, FTowTug> TowTugs;
+	/** Hangar tugs (BringHangarTug): where they came from, to go back to. */
+	TMap<TWeakObjectPtr<AATCAircraft>, FTransform> HangarTugHomes;
 	int32 ReturningTugs = 0;
 	float CheckTimer = 0.f;
 

@@ -91,6 +91,8 @@ public:
 	 */
 	void SetPlannedPushback(ATaxiRoute* Route, const FString& Face);
 	ATaxiRoute* GetPlannedPushback() const { return PlannedPush.Get(); }
+	/** Towed onto a stand (from a hangar, 22-12-2026): parked there like any other; its next pushback is a new one. */
+	void ResetAfterTow();
 
 	/** The way the nose points after its pushback (Pushback.FaceNorth -> North): the planned one, else the stand's first option. */
 	FString GetFace() const;

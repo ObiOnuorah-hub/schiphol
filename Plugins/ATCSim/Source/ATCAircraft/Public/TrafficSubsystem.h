@@ -122,6 +122,32 @@ public:
 		const FVector& Place, TFunctionRef<bool(const TArray<FVector>& Way, int32 PushPoints)> Accept, FString* OutWhy = nullptr);
 
 	/**
+	 * The other way (22-12-2026): a tow from Place, a parking place beside the network (a hangar apron: the main gear, X = the
+	 * nose), to Stand: one of the planner's pushbacks from Place (tail first onto the taxiway behind it, as from a stand), over
+	 * the network and nose first along the stand's lead-in line onto it, the main gear on its parking point. Taxi: a new
+	 * temporary route with Tag; Push: the pushback (bOwnPush, the caller's too). OutWhy: what was made, or why nothing.
+	 */
+	FPlannedDeparture PlanTowToStand(const FTransform& Place, FGameplayTag Stand, FGameplayTag Tag, const UAircraftTypeData* Type, FString* OutWhy = nullptr);
+
+	/**
+	 * General aviation (22-12-2026, UGeneralAviationSubsystem): a departure from Place, a parking place beside the network (the
+	 * main gear, X = the nose; a K stand of Schiphol-Oost): one of the planner's pushbacks from it (tail first onto the taxi line
+	 * behind it) and over the network to runway end End, lined up on its centre line. Taxi: a new temporary route with Tag; Push:
+	 * the pushback with PushTag (bOwnPush, the caller's too). OutWhy: what was made, or why nothing.
+	 */
+	FPlannedDeparture PlanDepartureFromPlace(const FTransform& Place, FName End, FGameplayTag Tag, FGameplayTag PushTag, const UAircraftTypeData* Type, FString* OutWhy = nullptr,
+		const FVector& LineupNear = FVector::ZeroVector);
+
+	/**
+	 * General aviation: a landing on runway end End to Place (as above): off the runway over the first exit at least RolloutM past the
+	 * touchdown (TouchdownFromEndM from the threshold), over the network to the taxi line straight behind the place and from there
+	 * nose first onto it, the main gear on its point. Up to three routes over the next exits down (the first is its own). New temporary
+	 * routes with tag RouteTag, the caller's to destroy. Empty when there is no way. OutWhat: what was planned, or why nothing.
+	 */
+	TArray<ATaxiRoute*> PlanLandingToPlace(FGameplayTag RouteTag, const UAircraftTypeData* Type, const FTransform& Place, FName End, float TouchdownFromEndM, float RolloutM,
+		FString* OutWhat = nullptr);
+
+	/**
 	 * Set by UHangarTowSubsystem: called by the traffic director when an aircraft it picked for a tow to a hangar
 	 * (UAircraftIdentityComponent::bTowToHangar) is due to leave its stand. True: the tow has started (or is on its way);
 	 * false: no tow after all, it departs as usual.

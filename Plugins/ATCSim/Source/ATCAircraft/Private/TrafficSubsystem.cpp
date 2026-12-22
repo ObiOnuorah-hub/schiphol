@@ -801,6 +801,385 @@ ATaxiRoute* UTrafficSubsystem::PlanDepartureRouteFromGate(FGameplayTag RouteTag,
 	return Push ? PlanDepartureRoute(Push, RouteTag, Type, StandTag.GetTagName()) : nullptr;
 }
 
+namespace
+{
+	/**
+	 * The node of the taxi network where an aircraft for OwnStand ends, the main gear on Park, and the way it comes there: nose
+	 * first along the stand's lead-in line; when that line is not joined to the network, a node behind the stand in its line
+	 * (the last piece straight in along it, no heading). False: none (OutWhy).
+	 */
+	bool FindStandGoalNode(const UTaxiGraphData* Graph, const FTransform& Park, FName OwnStand, int32& OutGoal, FVector2D& OutHeading, FString& OutWhy)
+	{
+		int32 Goal = INDEX_NONE;
+		for (int32 Node = 0; Node < Graph->Nodes.Num(); ++Node)
+		{
+			if (Graph->Nodes[Node].Stand == OwnStand
+				&& (Goal == INDEX_NONE || FVector::Dist2D(Graph->Nodes[Node].Location, Park.GetLocation()) < FVector::Dist2D(Graph->Nodes[Goal].Location, Park.GetLocation())))
+			{
+				Goal = Node;
+			}
+		}
+		if (Goal == INDEX_NONE)
+		{
+			OutWhy = TEXT("its stand is not in the taxi network");
+			return false;
+		}
+		// Nose first along its lead-in line; a stand whose lead-in line is not in the network (its node on the taxilane where
+		// that line starts, ATC.AddAllStands) any way, the last piece straight onto the stand
+		bool bLeadIn = Graph->Nodes[Goal].Edges.ContainsByPredicate([Graph](int32 Edge) { return Graph->Edges[Edge].Kind == ETaxiEdgeKind::LeadIn; });
+		// A lead-in line that is an island (the bake did not join it to its taxilane, S74 for example): a node of the network
+		// behind the stand in its line instead (15 to 120 m behind the main gear, within 15 m of that line; the nearest), not on
+		// a runway or another stand's line: the last piece straight in along it
+		TSet<int32> Island = { Goal };
+		TArray<int32> Open = { Goal };
+		while (Open.Num() > 0 && Island.Num() <= 12)
+		{
+			const int32 Node = Open.Pop();
+			for (const int32 Edge : Graph->Nodes[Node].Edges)
+			{
+				const int32 Other = Graph->Edges[Edge].A == Node ? Graph->Edges[Edge].B : Graph->Edges[Edge].A;
+				if (!Island.Contains(Other))
+				{
+					Island.Add(Other);
+					Open.Add(Other);
+				}
+			}
+		}
+		if (Island.Num() <= 12)
+		{
+			const FVector2D Forward(Park.GetRotation().GetForwardVector());
+			int32 Nearest = INDEX_NONE;
+			double NearestBehind = 0.0;
+			for (int32 Node = 0; Node < Graph->Nodes.Num(); ++Node)
+			{
+				const FVector2D ToNode = FVector2D(Graph->Nodes[Node].Location - Park.GetLocation());
+				const double Behind = -FVector2D::DotProduct(ToNode, Forward);
+				const double Beside = FMath::Abs(FVector2D::CrossProduct(Forward, ToNode));
+				if (!Island.Contains(Node) && !Graph->Nodes[Node].bOnRunway && Graph->Nodes[Node].Stand.IsNone() && Behind > 1500.0 && Behind < 12000.0 && Beside < 1500.0
+					&& (Nearest == INDEX_NONE || Behind < NearestBehind))
+				{
+					Nearest = Node;
+					NearestBehind = Behind;
+				}
+			}
+			if (Nearest == INDEX_NONE)
+			{
+				OutWhy = TEXT("its stand's lead-in line is not joined to the taxi network");
+				return false;
+			}
+			Goal = Nearest;
+			bLeadIn = false;
+		}
+		OutGoal = Goal;
+		OutHeading = bLeadIn ? FVector2D(Park.GetRotation().GetForwardVector()) : FVector2D::ZeroVector;
+		return true;
+	}
+}
+
+FPlannedDeparture UTrafficSubsystem::PlanTowToStand(const FTransform& Place, FGameplayTag StandTag, FGameplayTag Tag, const UAircraftTypeData* Type, FString* OutWhy)
+{
+	FPlannedDeparture Result;
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	const AStand* Parking = FindStand(StandTag);
+	auto Why = [OutWhy](const FString& What) { if (OutWhy) { *OutWhy = What; } };
+	if (!Graph || !Parking)
+	{
+		Why(!Graph ? TEXT("no taxi network") : TEXT("its stand is not in the map"));
+		return Result;
+	}
+	const FTransform Park = Parking->GetParkingTransform();
+	FTaxiPlanRequest Request;
+	Request.OwnStand = StandTag.GetTagName();
+	Request.WingspanM = Type ? Type->WingspanM : 0.f;
+	{
+		FString Ref;
+		StandTag.ToString().Split(TEXT("."), nullptr, &Ref, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+		Request.WayIn = ATCTaxiRules::WayInTo(Ref, Request.WingspanM);
+	}
+	const FTaxiGraphRunway* Landing = LandingRunwayEnd.IsNone() ? nullptr : ATCTaxiPlanner::FindRunwayEnd(*Graph, LandingRunwayEnd);
+	Request.LandingRunway = Landing ? Landing->Ref : NAME_None;
+	int32 Goal = INDEX_NONE;
+	FString GoalWhy;
+	if (!FindStandGoalNode(Graph, Park, Request.OwnStand, Goal, Request.GoalHeading, GoalWhy))
+	{
+		Why(GoalWhy);
+		return Result;
+	}
+	Request.GoalNodes = { Goal };
+
+	// Out of the place tail first onto the taxiway behind it, then the cheapest way from where the tug lets go of the push
+	const TArray<FTaxiPushback> Pushes = ATCTaxiPlanner::Pushbacks(*Graph, Place, Type ? Type->GetWheelbaseCm() : 1560.f, TArray<FVector>(), true);
+	float BestScore = TNumericLimits<float>::Max();
+	FTaxiPlan Best;
+	int32 BestPush = INDEX_NONE;
+	for (int32 Index = 0; Index < Pushes.Num(); ++Index)
+	{
+		const FTaxiPushback& Push = Pushes[Index];
+		if (Push.Points.Num() < 2)
+		{
+			continue;
+		}
+		float PushLength = 0.f;
+		for (int32 Point = 1; Point < Push.Points.Num(); ++Point)
+		{
+			PushLength += FVector::Dist2D(Push.Points[Point - 1], Push.Points[Point]);
+		}
+		// From the first place straight ahead with a way (as PlanDeparture)
+		const FVector2D Ahead = Push.TaxiHeading.GetSafeNormal();
+		for (float Metres = 0.f; Metres <= 60.f; Metres += 5.f)
+		{
+			Request.Start = Graph->Locate(Push.Points.Last() + FVector(Ahead, 0.0) * Metres * 100.f, Ahead, 400.f);
+			const FTaxiPlan Plan = Request.Start.IsValid() ? ATCTaxiPlanner::FindRoute(*Graph, Request) : FTaxiPlan();
+			if (Plan.IsValid())
+			{
+				if (Plan.Cost + PushLength < BestScore)
+				{
+					BestScore = Plan.Cost + PushLength;
+					Best = Plan;
+					BestPush = Index;
+				}
+				break;
+			}
+		}
+	}
+	if (BestPush == INDEX_NONE)
+	{
+		Why(Pushes.Num() == 0 ? FString(TEXT("no pushback from the place onto a taxiway behind it"))
+			: FString::Printf(TEXT("no way over the taxi network to %s from its %d pushbacks"), *StandTag.ToString(), Pushes.Num()));
+		return Result;
+	}
+	FTaxiRouteSpec Spec;
+	Spec.Tag = Tag;
+	Spec.Type = Type;
+	Spec.From = Pushes[BestPush].Points.Last();
+	Spec.FromHeading = Pushes[BestPush].TaxiHeading;
+	Spec.Then = { Park.GetLocation() };
+	Result.Taxi = ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Best, Spec);
+	Result.Push = Result.Taxi ? ATCTaxiPlanner::SpawnPushbackRoute(GetWorld(), Pushes[BestPush], Tag) : nullptr;
+	if (Result.Taxi && !Result.Push)
+	{
+		Result.Taxi->Destroy();
+		Result.Taxi = nullptr;
+	}
+	Result.bOwnPush = Result.Push != nullptr;
+	Result.TaxiM = Best.LengthCm / 100.f;
+	if (Result.Taxi && NorthYawDeg.IsSet())
+	{
+		const FVector2D Way = Pushes[BestPush].TaxiHeading;
+		const float Bearing = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X)) - NorthYawDeg.GetValue() + 720.f, 360.f);
+		static const TCHAR* Words[] = { TEXT("North"), TEXT("East"), TEXT("South"), TEXT("West") };
+		Result.Face = Words[FMath::RoundToInt(Bearing / 90.f) % 4];
+	}
+	Why(Result.Taxi ? FString::Printf(TEXT("%.0f m to %s after a pushback (%d planned)"), Result.TaxiM, *StandTag.ToString(), Pushes.Num())
+		: FString(TEXT("the route could not be made")));
+	return Result;
+}
+
+namespace
+{
+	/**
+	 * Where the axis straight behind a parking place (main gear, X = the nose) meets the first taxi line, 10 to 150 m back and at
+	 * more than 30 degrees (as ATCTaxiPlanner::Pushbacks): that edge and how far along it (cm, the way the edge goes). False: none.
+	 */
+	bool FindLineBehind(const UTaxiGraphData* Graph, const FTransform& Place, int32& OutEdge, float& OutAlongCm, float& OutBackCm)
+	{
+		const FVector2D Gear(Place.GetLocation());
+		const FVector2D Axis = -FVector2D(Place.GetRotation().GetForwardVector()).GetSafeNormal();
+		OutEdge = INDEX_NONE;
+		double Best = 15000.0;
+		for (int32 EdgeIndex = 0; EdgeIndex < Graph->Edges.Num(); ++EdgeIndex)
+		{
+			const FTaxiGraphEdge& Edge = Graph->Edges[EdgeIndex];
+			if ((Edge.Kind != ETaxiEdgeKind::Taxiway && Edge.Kind != ETaxiEdgeKind::Apron) || (Edge.Shape != ETaxiEdgeShape::Line && Edge.Shape != ETaxiEdgeShape::Osm))
+			{
+				continue;
+			}
+			double Along = 0.0;
+			for (int32 Index = 1; Index < Edge.Points.Num(); ++Index)
+			{
+				const FVector2D A(Edge.Points[Index - 1]), B(Edge.Points[Index]);
+				const double Flat = FVector2D::Distance(A, B);
+				const double Length = FVector::Dist(Edge.Points[Index - 1], Edge.Points[Index]);
+				if (Flat >= 1.0)
+				{
+					const FVector2D Direction = (B - A) / Flat;
+					const double Across = Axis ^ Direction;
+					if (FMath::Abs(Across) >= 0.5)
+					{
+						// Gear + Axis * T = A + Direction * U
+						const FVector2D Offset = A - Gear;
+						const double T = (Offset ^ Direction) / Across;
+						const double U = (Offset ^ Axis) / Across;
+						if (T > 1000.0 && T < Best && U >= 0.0 && U <= Flat)
+						{
+							Best = T;
+							OutEdge = EdgeIndex;
+							OutAlongCm = float(Along + U * Length / Flat);
+							OutBackCm = float(T);
+						}
+					}
+				}
+				Along += Length;
+			}
+		}
+		return OutEdge != INDEX_NONE;
+	}
+}
+
+FPlannedDeparture UTrafficSubsystem::PlanDepartureFromPlace(const FTransform& Place, FName End, FGameplayTag Tag, FGameplayTag PushTag, const UAircraftTypeData* Type, FString* OutWhy,
+	const FVector& LineupNear)
+{
+	FPlannedDeparture Result;
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	auto Why = [OutWhy](const FString& What) { if (OutWhy) { *OutWhy = What; } };
+	FVector2D Way(1.0, 0.0);
+	const FTaxiGraphRunway* Runway = Graph ? ATCTaxiPlanner::FindRunwayEnd(*Graph, End, &Way) : nullptr;
+	if (!Graph || !Runway)
+	{
+		Why(!Graph ? TEXT("no taxi network") : FString::Printf(TEXT("runway %s is not in the taxi network"), *End.ToString()));
+		return Result;
+	}
+	FTaxiPlanRequest Request;
+	Request.WingspanM = Type ? Type->WingspanM : 0.f;
+	const FTaxiGraphRunway* Landing = LandingRunwayEnd.IsNone() ? nullptr : ATCTaxiPlanner::FindRunwayEnd(*Graph, LandingRunwayEnd);
+	Request.LandingRunway = Landing ? Landing->Ref : NAME_None;
+	// Tail first onto the taxi line behind the place (no lead-in line there: an open apron), then the cheapest way to the runway
+	const TArray<FTaxiPushback> Pushes = ATCTaxiPlanner::Pushbacks(*Graph, Place, Type ? Type->GetWheelbaseCm() : 300.f, TArray<FVector>(), true);
+	FTaxiPlan Best;
+	int32 BestPush = INDEX_NONE;
+	float BestScore = TNumericLimits<float>::Max();
+	for (int32 Index = 0; Index < Pushes.Num(); ++Index)
+	{
+		const FTaxiPushback& Push = Pushes[Index];
+		float PushLength = 0.f;
+		for (int32 Point = 1; Point < Push.Points.Num(); ++Point)
+		{
+			PushLength += FVector::Dist2D(Push.Points[Point - 1], Push.Points[Point]);
+		}
+		const FTaxiPlan Plan = ATCTaxiPlanner::PlanDeparture(*Graph, Request, Push.Points.Last(), Push.TaxiHeading, End, LineupNear);
+		if (Plan.IsValid() && Plan.Cost + PushLength < BestScore)
+		{
+			Best = Plan;
+			BestScore = Plan.Cost + PushLength;
+			BestPush = Index;
+		}
+	}
+	if (BestPush == INDEX_NONE)
+	{
+		Why(Pushes.Num() == 0 ? FString(TEXT("no pushback from the place onto a taxi line behind it"))
+			: FString::Printf(TEXT("no way over the taxi network to %s after %d pushbacks"), *End.ToString(), Pushes.Num()));
+		return Result;
+	}
+	const FTaxiPushback& Push = Pushes[BestPush];
+	FTaxiRouteSpec Spec;
+	Spec.Tag = Tag;
+	Spec.Type = Type;
+	Spec.From = Push.Points.Last();
+	Spec.FromHeading = Push.TaxiHeading;
+	Spec.TakeoffEnd = End;
+	Result.Taxi = ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Best, Spec);
+	Result.Push = Result.Taxi ? ATCTaxiPlanner::SpawnPushbackRoute(GetWorld(), Push, PushTag) : nullptr;
+	if (!Result.Taxi || !Result.Push)
+	{
+		if (Result.Taxi)
+		{
+			Result.Taxi->Destroy();
+			Result.Taxi = nullptr;
+		}
+		Why(TEXT("the planned way could not be made into a route"));
+		return Result;
+	}
+	Result.bOwnPush = true;
+	Result.TaxiM = Best.LengthCm / 100.f;
+	const float NorthYaw = NorthYawDeg.IsSet() ? NorthYawDeg.GetValue() : FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X)) - 10.f * FCString::Atof(*End.ToString());
+	const float Bearing = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Push.TaxiHeading.Y, Push.TaxiHeading.X)) - NorthYaw + 720.f, 360.f);
+	static const TCHAR* Words[] = { TEXT("North"), TEXT("East"), TEXT("South"), TEXT("West") };
+	Result.Face = Words[FMath::RoundToInt(Bearing / 90.f) % 4];
+	Why(FString::Printf(TEXT("pushed out facing %s, %.0f m to runway %s (%d pushbacks planned)"), *Result.Face, Result.TaxiM, *End.ToString(), Pushes.Num()));
+	return Result;
+}
+
+TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingToPlace(FGameplayTag RouteTag, const UAircraftTypeData* Type, const FTransform& Place, FName End, float TouchdownFromEndM, float RolloutM,
+	FString* OutWhat)
+{
+	TArray<ATaxiRoute*> Landing;
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	const FTaxiGraphRunway* Runway = Graph ? ATCTaxiPlanner::FindRunwayEnd(*Graph, End) : nullptr;
+	auto Why = [OutWhat](const FString& What) { if (OutWhat) { *OutWhat = What; } };
+	if (!Graph || !Runway)
+	{
+		Why(!Graph ? TEXT("no taxi network") : FString::Printf(TEXT("runway %s is not in the taxi network"), *End.ToString()));
+		return Landing;
+	}
+	int32 JoinEdge = INDEX_NONE;
+	float JoinAlong = 0.f, BackCm = 0.f;
+	if (!FindLineBehind(Graph, Place, JoinEdge, JoinAlong, BackCm))
+	{
+		Why(TEXT("no taxi line straight behind the place"));
+		return Landing;
+	}
+	const FTaxiGraphEdge& Join = Graph->Edges[JoinEdge];
+	FTaxiPlanRequest Request;
+	Request.WingspanM = Type ? Type->WingspanM : 0.f;
+	const float Touchdown = ATCTaxiPlanner::TouchdownFromEnd(*Graph, End, TouchdownFromEndM * ATCUnits::MetersToCm);
+	// Its exits, the right-angle ones too (general aviation: a small aircraft that has slowed down; the Oostbaan has few others)
+	TArray<FTaxiRunwayExit> Exits = ATCTaxiPlanner::RunwayExits(*Graph, End, -0.2);
+	Exits.RemoveAll([Touchdown, RolloutM](const FTaxiRunwayExit& Exit) { return Exit.TurnOffCm < Touchdown + RolloutM * ATCUnits::MetersToCm; });
+	Exits.Sort([](const FTaxiRunwayExit& A, const FTaxiRunwayExit& B) { return A.TurnOffCm < B.TurnOffCm; });
+	TArray<float> Vacated;
+	for (const FTaxiRunwayExit& Exit : Exits)
+	{
+		// Along the line behind the place either way, up to the point behind it (the rest of the line is not driven)
+		FTaxiPlan Best;
+		for (const bool bReverse : { false, true })
+		{
+			const float EndCm = bReverse ? Join.LengthCm - JoinAlong : JoinAlong;
+			if (EndCm < 100.f || (Join.IsOneWay() && Join.IsAgainst(bReverse)))
+			{
+				continue;
+			}
+			FTaxiPlanRequest Each = Request;
+			Each.GoalNodes = { Graph->ToNode(JoinEdge, bReverse) };
+			Each.GoalEdge = JoinEdge;
+			FTaxiPlan Plan = ATCTaxiPlanner::PlanArrival(*Graph, Each, End, Exit);
+			if (!Plan.IsValid() || Plan.Edges.Last() != JoinEdge || Plan.Reverse.Last() != bReverse || (Plan.Edges.Num() == 1 && Plan.StartCm >= EndCm - 100.f))
+			{
+				continue;
+			}
+			const float Beyond = Join.LengthCm - EndCm;
+			Plan.EndCm = EndCm;
+			Plan.LengthCm -= Beyond;
+			Plan.Cost -= Beyond;
+			if (!Best.IsValid() || Plan.Cost < Best.Cost)
+			{
+				Best = Plan;
+			}
+		}
+		FTaxiRouteSpec Spec;
+		Spec.Tag = RouteTag;
+		Spec.Type = Type;
+		Spec.TouchdownFromEndCm = Touchdown;
+		Spec.To = Place.GetLocation();
+		if (ATaxiRoute* Route = Best.IsValid() ? ATCTaxiPlanner::SpawnLandingRoute(GetWorld(), *Graph, Best, End, Spec) : nullptr)
+		{
+			Landing.Add(Route);
+			Vacated.Add(Exit.VacatedCm / 100.f);
+			if (Landing.Num() >= 3)
+			{
+				break;
+			}
+		}
+	}
+	if (Landing.Num() == 0)
+	{
+		Why(FString::Printf(TEXT("no way from any of the %d exits of %s past %.0f m to the place"), Exits.Num(), *End.ToString(), Touchdown / 100.f + RolloutM));
+		return Landing;
+	}
+	Why(FString::Printf(TEXT("touchdown %.0f m past the threshold of %s, off it %.0f m down (%.0f m to taxi), %d other exits"), Touchdown / 100.f, *End.ToString(), Vacated[0],
+		Landing[0]->GetLength() / 100.f, Landing.Num() - 1));
+	return Landing;
+}
+
 TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, const UAircraftTypeData* Type, FGameplayTag Stand, FName End, float TouchdownFromEndM,
 	bool bEarlyExit, FString* OutWhat)
 {
@@ -827,67 +1206,13 @@ TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, 
 		Request.WayIn = ATCTaxiRules::WayInTo(Ref, Request.WingspanM);
 	}
 	int32 Goal = INDEX_NONE;
-	for (int32 Node = 0; Node < Graph->Nodes.Num(); ++Node)
+	FString GoalWhy;
+	if (!FindStandGoalNode(Graph, Park, Request.OwnStand, Goal, Request.GoalHeading, GoalWhy))
 	{
-		if (Graph->Nodes[Node].Stand == Request.OwnStand
-			&& (Goal == INDEX_NONE || FVector::Dist2D(Graph->Nodes[Node].Location, Park.GetLocation()) < FVector::Dist2D(Graph->Nodes[Goal].Location, Park.GetLocation())))
-		{
-			Goal = Node;
-		}
-	}
-	if (Goal == INDEX_NONE)
-	{
-		Why(TEXT("its stand is not in the taxi network"));
+		Why(GoalWhy);
 		return Landing;
 	}
-	// Nose first along its lead-in line; a stand whose lead-in line is not in the network (its node on the taxilane where
-	// that line starts, ATC.AddAllStands) any way, the last piece straight onto the stand
-	bool bLeadIn = Graph->Nodes[Goal].Edges.ContainsByPredicate([Graph](int32 Edge) { return Graph->Edges[Edge].Kind == ETaxiEdgeKind::LeadIn; });
-	// A lead-in line that is an island (the bake did not join it to its taxilane, S74 for example): a node of the network
-	// behind the stand in its line instead (15 to 120 m behind the main gear, within 15 m of that line; the nearest), not on
-	// a runway or another stand's line: the last piece straight in along it
-	TSet<int32> Island = { Goal };
-	TArray<int32> Open = { Goal };
-	while (Open.Num() > 0 && Island.Num() <= 12)
-	{
-		const int32 Node = Open.Pop();
-		for (const int32 Edge : Graph->Nodes[Node].Edges)
-		{
-			const int32 Other = Graph->Edges[Edge].A == Node ? Graph->Edges[Edge].B : Graph->Edges[Edge].A;
-			if (!Island.Contains(Other))
-			{
-				Island.Add(Other);
-				Open.Add(Other);
-			}
-		}
-	}
-	if (Island.Num() <= 12)
-	{
-		const FVector2D Forward(Park.GetRotation().GetForwardVector());
-		int32 Nearest = INDEX_NONE;
-		double NearestBehind = 0.0;
-		for (int32 Node = 0; Node < Graph->Nodes.Num(); ++Node)
-		{
-			const FVector2D ToNode = FVector2D(Graph->Nodes[Node].Location - Park.GetLocation());
-			const double Behind = -FVector2D::DotProduct(ToNode, Forward);
-			const double Beside = FMath::Abs(FVector2D::CrossProduct(Forward, ToNode));
-			if (!Island.Contains(Node) && !Graph->Nodes[Node].bOnRunway && Graph->Nodes[Node].Stand.IsNone() && Behind > 1500.0 && Behind < 12000.0 && Beside < 1500.0
-				&& (Nearest == INDEX_NONE || Behind < NearestBehind))
-			{
-				Nearest = Node;
-				NearestBehind = Behind;
-			}
-		}
-		if (Nearest == INDEX_NONE)
-		{
-			Why(TEXT("its stand's lead-in line is not joined to the taxi network"));
-			return Landing;
-		}
-		Goal = Nearest;
-		bLeadIn = false;
-	}
 	Request.GoalNodes = { Goal };
-	Request.GoalHeading = bLeadIn ? FVector2D(Park.GetRotation().GetForwardVector()) : FVector2D::ZeroVector;
 
 	// The exits it can make: at least 450 m of rollout from the touchdown to where it turns off. Exits within 60 m of each
 	// other are one choice (both sides of the runway, two curves onto one line): the one that leads nearer its stand first

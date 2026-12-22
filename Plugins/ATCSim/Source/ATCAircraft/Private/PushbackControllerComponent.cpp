@@ -306,3 +306,16 @@ void UPushbackControllerComponent::Finish()
 		}), ActiveRequest.bTow ? FMath::FRandRange(1.f, 3.f) : FMath::Max(FMath::FRandRange(float(TaxiClearanceSeconds.X), float(TaxiClearanceSeconds.Y)), 0.01f), false);
 	}
 }
+
+void UPushbackControllerComponent::ResetAfterTow()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(Timer);
+	}
+	PushRoute = nullptr;
+	SetPlannedPushback(nullptr, FString());
+	Stand = nullptr;
+	PushStartedAt = -1.f;
+	State = EPushbackState::Parked;
+}

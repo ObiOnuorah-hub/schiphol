@@ -35,6 +35,7 @@
 #include "RoadNetworkData.h"
 #include "PlatformBusSubsystem.h"
 #include "HangarTowSubsystem.h"
+#include "GeneralAviationSubsystem.h"
 #include "ParkedCarData.h"
 #include "TaxiShape.h"
 #include "TaxiRules.h"
@@ -2580,5 +2581,107 @@ bool FATCTaxiRulesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("to H3: by A19E"), Takes(), Long);
 	const FTaxiPlan In = ATCTaxiPlanner::FindRoute(*Graph, Request);
 	TestTrue(TEXT("the check agrees"), ATCTaxiRules::Check(*Graph, In, TEXT("H3"), 36.f, true).IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCGeneralAviationTest, "ATCSim.Airports.GeneralAviation", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * General aviation at Schiphol-Oost (UGeneralAviationSubsystem, 22-12-2026; no ATR 72): the eleven types are in the fleet with
+ * their wake (Light, the business jets Medium), code A or B and Oostbaan-sized performance; the runway goes with the wind and
+ * the length (a small prop never gets another runway); the K stands do not overlap at their widest aircraft, and the small
+ * stands only take small props.
+ */
+bool FATCGeneralAviationTest::RunTest(const FString& Parameters)
+{
+	struct FExpect
+	{
+		const TCHAR* ICAO;
+		EGAClass Class;
+		EWakeCategory Wake;
+	};
+	const FExpect Types[] = {
+		{ TEXT("SR22"), EGAClass::SmallProp, EWakeCategory::Light }, { TEXT("P28A"), EGAClass::SmallProp, EWakeCategory::Light },
+		{ TEXT("DA42"), EGAClass::SmallProp, EWakeCategory::Light }, { TEXT("P06T"), EGAClass::SmallProp, EWakeCategory::Light },
+		{ TEXT("TBM9"), EGAClass::Turboprop, EWakeCategory::Light }, { TEXT("C208"), EGAClass::Turboprop, EWakeCategory::Light },
+		{ TEXT("PC12"), EGAClass::Turboprop, EWakeCategory::Light }, { TEXT("B350"), EGAClass::Turboprop, EWakeCategory::Light },
+		{ TEXT("PC24"), EGAClass::BusinessJet, EWakeCategory::Medium }, { TEXT("FA50"), EGAClass::BusinessJet, EWakeCategory::Medium },
+		{ TEXT("C750"), EGAClass::BusinessJet, EWakeCategory::Medium },
+	};
+	TestTrue(TEXT("an A320 is no general aviation"), UGeneralAviationSubsystem::ClassOf(TEXT("A320")) == EGAClass::None);
+	TestTrue(TEXT("neither is an ATR 72 (not in the fleet)"), UGeneralAviationSubsystem::ClassOf(TEXT("AT76")) == EGAClass::None);
+	const float Oostbaan = 2014.f;
+	for (const FExpect& Expect : Types)
+	{
+		TestTrue(FString::Printf(TEXT("%s: its kind"), Expect.ICAO), UGeneralAviationSubsystem::ClassOf(Expect.ICAO) == Expect.Class);
+		const FString Path = FString::Printf(TEXT("/Game/Aircraft/%s/DA_AircraftType_%s.DA_AircraftType_%s"), Expect.ICAO, Expect.ICAO, Expect.ICAO);
+		const UAircraftTypeData* Type = LoadObject<UAircraftTypeData>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!TestNotNull(FString::Printf(TEXT("%s is in the fleet (ATC.SetupFleet)"), Expect.ICAO), Type))
+		{
+			continue;
+		}
+		TestTrue(FString::Printf(TEXT("%s: wake"), Expect.ICAO), Type->WakeCategory == Expect.Wake);
+		TestTrue(FString::Printf(TEXT("%s: code A or B (%.1f m)"), Expect.ICAO, Type->WingspanM),
+			(Type->AerodromeCode == EAerodromeCode::A || Type->AerodromeCode == EAerodromeCode::B) && Type->WingspanM < 24.f);
+		TestTrue(FString::Printf(TEXT("%s: liveries with a registration"), Expect.ICAO), Type->Liveries.Num() >= 2 && Type->Liveries[0].Airline.Len() >= 4);
+		TestTrue(FString::Printf(TEXT("%s: an approach speed of its own (%.0f kt)"), Expect.ICAO, Type->ApproachSpeedKt), Type->ApproachSpeedKt >= 60.f && Type->ApproachSpeedKt <= 140.f);
+		TestTrue(FString::Printf(TEXT("%s: takeoff and landing fit the Oostbaan (%.0f m, %.0f m)"), Expect.ICAO, UGeneralAviationSubsystem::RequiredRunwayM(Type, false),
+			UGeneralAviationSubsystem::RequiredRunwayM(Type, true)), UGeneralAviationSubsystem::RequiredRunwayM(Type, false) < Oostbaan && UGeneralAviationSubsystem::RequiredRunwayM(Type, true) < Oostbaan);
+		TestEqual(FString::Printf(TEXT("%s: wind from 240 -> 22"), Expect.ICAO), UGeneralAviationSubsystem::PickRunway(Type, false, 240.f, Oostbaan), FName(TEXT("22")));
+		TestEqual(FString::Printf(TEXT("%s: wind from 060 -> 04"), Expect.ICAO), UGeneralAviationSubsystem::PickRunway(Type, true, 60.f, Oostbaan), FName(TEXT("04")));
+		FString Why;
+		TestTrue(FString::Printf(TEXT("%s: not on 400 m of runway"), Expect.ICAO), UGeneralAviationSubsystem::PickRunway(Type, false, 240.f, 400.f, &Why).IsNone() && Why.Contains(TEXT("too short")));
+		if (Expect.Class == EGAClass::SmallProp)
+		{
+			TestTrue(TEXT("a small prop only uses the Oostbaan"), Why.Contains(TEXT("only uses the Oostbaan")));
+		}
+	}
+	// Small props need less runway than turboprops, and those less than the jets
+	const UAircraftTypeData* SR22 = LoadObject<UAircraftTypeData>(nullptr, TEXT("/Game/Aircraft/SR22/DA_AircraftType_SR22.DA_AircraftType_SR22"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	const UAircraftTypeData* PC12 = LoadObject<UAircraftTypeData>(nullptr, TEXT("/Game/Aircraft/PC12/DA_AircraftType_PC12.DA_AircraftType_PC12"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	const UAircraftTypeData* C750 = LoadObject<UAircraftTypeData>(nullptr, TEXT("/Game/Aircraft/C750/DA_AircraftType_C750.DA_AircraftType_C750"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (SR22 && PC12 && C750)
+	{
+		TestTrue(TEXT("landing: SR22 < PC12 < C750"), UGeneralAviationSubsystem::RequiredRunwayM(SR22, true) < UGeneralAviationSubsystem::RequiredRunwayM(PC12, true)
+			&& UGeneralAviationSubsystem::RequiredRunwayM(PC12, true) < UGeneralAviationSubsystem::RequiredRunwayM(C750, true));
+	}
+
+	// The stands in a map of Schiphol (north along -Y, as in EHAM)
+	UAirportData* Airport = NewObject<UAirportData>();
+	const TStrongObjectPtr<UAirportData> KeepAirport(Airport);
+	Airport->Latitude = 52.3105;
+	Airport->Longitude = 4.8050;
+	Airport->NorthOffsetDeg = -90.f;
+	const TArray<UGeneralAviationSubsystem::FPlace> Places = UGeneralAviationSubsystem::PlacesAt(*Airport);
+	TestEqual(TEXT("19 K stands"), Places.Num(), 19);
+	int32 Small = 0;
+	for (int32 A = 0; A < Places.Num(); ++A)
+	{
+		Small += Places[A].bSmallOnly ? 1 : 0;
+		for (int32 B = A + 1; B < Places.Num(); ++B)
+		{
+			const float Apart = FVector::Dist2D(Places[A].Gear, Places[B].Gear) / 100.f;
+			const float Needed = (Places[A].MaxSpanM + Places[B].MaxSpanM) / 2.f + 2.5f;
+			if (Apart < Needed)
+			{
+				AddError(FString::Printf(TEXT("%s and %s are %.1f m apart, their widest need %.1f m"), *Places[A].Name, *Places[B].Name, Apart, Needed));
+			}
+		}
+	}
+	TestEqual(TEXT("six small stands along the grass (K11-K16)"), Small, 6);
+	const UGeneralAviationSubsystem::FPlace* K11 = Places.FindByPredicate([](const UGeneralAviationSubsystem::FPlace& Place) { return Place.Name == TEXT("K11"); });
+	const UGeneralAviationSubsystem::FPlace* K21 = Places.FindByPredicate([](const UGeneralAviationSubsystem::FPlace& Place) { return Place.Name == TEXT("K21"); });
+	if (TestNotNull(TEXT("K11"), K11) && TestNotNull(TEXT("K21"), K21))
+	{
+		// K11 north-west (bearing 311: -90 + 311 = 221 yaw), K21 the other way
+		TestTrue(FString::Printf(TEXT("K11 points north-west (yaw %.0f)"), K11->Yaw), FMath::Abs(FRotator::NormalizeAxis(K11->Yaw - 221.f)) < 1.f);
+		TestTrue(FString::Printf(TEXT("K21 points south-east (yaw %.0f)"), K21->Yaw), FMath::Abs(FRotator::NormalizeAxis(K21->Yaw - 41.f)) < 1.f);
+		if (SR22 && PC12 && C750)
+		{
+			TestTrue(TEXT("an SR22 fits K11"), UGeneralAviationSubsystem::Fits(*K11, SR22));
+			TestFalse(TEXT("a PC-12 does not fit K11 (small props only)"), UGeneralAviationSubsystem::Fits(*K11, PC12));
+			TestTrue(TEXT("a Citation X fits K21"), UGeneralAviationSubsystem::Fits(*K21, C750));
+		}
+	}
 	return true;
 }

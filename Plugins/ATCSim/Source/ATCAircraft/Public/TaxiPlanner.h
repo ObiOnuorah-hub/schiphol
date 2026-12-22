@@ -135,8 +135,10 @@ namespace ATCTaxiPlanner
 	 * that line and along it until the aircraft stands straight on it. One with the nose each way along the line, where the
 	 * line goes on that far; the main gear within 12 m of a taxi line and 20 m from the main gear of every other stand
 	 * (OtherStands). Empty when there is no taxilane straight behind the stand: then the stand's own pushback stays.
+	 * bOpenApron: a place on an open platform without a lead-in line (a hangar place, 22-12-2026): the way need not stay near a
+	 * taxi line before it reaches the taxilane (the caller checks it against the parked aircraft).
 	 */
-	ATCAIRCRAFT_API TArray<FTaxiPushback> Pushbacks(const UTaxiGraphData& Graph, const FTransform& Park, float WheelbaseCm, const TArray<FVector>& OtherStands);
+	ATCAIRCRAFT_API TArray<FTaxiPushback> Pushbacks(const UTaxiGraphData& Graph, const FTransform& Park, float WheelbaseCm, const TArray<FVector>& OtherStands, bool bOpenApron = false);
 
 	/** A pushback as a route (transient, Tag): from the stand to where the tug lets go, like the stands' own. */
 	ATCAIRCRAFT_API ATaxiRoute* SpawnPushbackRoute(UWorld* World, const FTaxiPushback& Push, FGameplayTag Tag);
@@ -186,8 +188,10 @@ namespace ATCTaxiPlanner
 	 * The exits of runway end End for a landing (step 7 part 2): exit edges that leave its centre line the landing way, in
 	 * the order the runway is vacated. An exit edge is a curve of the network from the centre line to the painted exit line
 	 * (where the paint stops at the runway edge), or a hop onto a painted lead-off line that starts on the centre line.
+	 * MinDot: how far ahead the exit must point (0.5: at most 60 degrees off the landing way, the airliners; about 0: right-angle
+	 * exits too, for a small aircraft that has slowed to a walk, general aviation on the Oostbaan 22-12-2026).
 	 */
-	ATCAIRCRAFT_API TArray<FTaxiRunwayExit> RunwayExits(const UTaxiGraphData& Graph, FName End);
+	ATCAIRCRAFT_API TArray<FTaxiRunwayExit> RunwayExits(const UTaxiGraphData& Graph, FName End, double MinDot = 0.5);
 
 	/**
 	 * A landing on End that leaves it by Exit and taxis to Request's goal (its stand; Request also gives the own stand and

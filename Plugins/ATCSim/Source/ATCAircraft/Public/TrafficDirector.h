@@ -411,6 +411,21 @@ public:
 	 */
 	void UpdateClearances();
 
+	/**
+	 * A tow from a hangar back to a gate (UHangarTowSubsystem, 22-12-2026): a free gate for Type (a wide-body gate for code E
+	 * and up, else a narrow-body one; cargo stands for freighters only), the airline's own pier first. Kept for Callsign from
+	 * now on. Invalid: none free (OutWhy).
+	 */
+	FGameplayTag KeepGateForTow(FName Callsign, const UAircraftTypeData* Type, FString* OutWhy = nullptr);
+	/** The aircraft of that tow stands at the hangar now: its gate's stand is its own from now on (as for an arrival). */
+	void StartTowIn(AATCAircraft* Aircraft);
+	/** Towed onto its gate: the turnaround starts, and it departs later like every other aircraft there. */
+	void TowedOntoGate(AATCAircraft* Aircraft);
+	/** The tow did not come after all: its gate is free again. */
+	void DropTowGate(FName Callsign);
+	/** The class the traffic's aircraft are made of (the traffic mix's). */
+	TSubclassOf<AATCAircraft> GetAircraftClass() const;
+
 private:
 	void ScheduleArrival();
 	void SpawnArrival();
@@ -566,6 +581,9 @@ private:
 
 	/** Callsign -> gate it is going to or standing on. */
 	TMap<FName, int32> GateOf;
+
+	/** Towed from a hangar to their gate (KeepGateForTow) until they are on it: their pushback out of the hangar keeps the gate. */
+	TSet<FName> TowingIn;
 
 	/** Aircraft that take the place of a parked model, until they are spawned. */
 	TSet<FName> ParkedModelStandIns;

@@ -1517,7 +1517,7 @@ void ATrafficDirector::PrePlanNext()
 		AATCAircraft* Aircraft = Cast<AATCAircraft>(Traffic->FindAircraft(Callsign));
 		const int32* Gate = GateOf.Find(Callsign);
 		if (!Aircraft || !Gate || !Aircraft->Identity->Stand || Aircraft->PushbackController->GetState() != EPushbackState::Parked
-			|| Aircraft->Identity->bTowToHangar)
+			|| Aircraft->Identity->bTowToHangar || TowingIn.Contains(Callsign))
 		{
 			continue;   // gone, on its way already, or towed to a hangar: the next one
 		}
@@ -1532,7 +1532,8 @@ void ATrafficDirector::Depart(FName Callsign)
 	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	AATCAircraft* Aircraft = Traffic ? Cast<AATCAircraft>(Traffic->FindAircraft(Callsign)) : nullptr;
 	const int32* Gate = GateOf.Find(Callsign);
-	if (!bRunning || !Aircraft || !Gate)
+	// Not while it is towed back onto its gate from a hangar (UHangarTowSubsystem): TowedOntoGate plans its departure
+	if (!bRunning || !Aircraft || !Gate || TowingIn.Contains(Callsign))
 	{
 		return;
 	}
@@ -1696,7 +1697,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 		PrePlan.AddUnique(Callsign);   // its way out planned right away (step C)
 	}
 	// Pushed back and on its own: the gate is free for the next arrival
-	else if (EventTag == TAG_ATC_Event_Pushback_Completed && Gate)
+	else if (EventTag == TAG_ATC_Event_Pushback_Completed && Gate && !TowingIn.Contains(Callsign))
 	{
 		GateOf.Remove(Callsign);
 		BoardingDone.Remove(Callsign);
@@ -1728,6 +1729,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 	else if (EventTag == TAG_ATC_Event_Traffic_Removed)
 	{
 		GateOf.Remove(Callsign);
+		TowingIn.Remove(Callsign);
 		DepartingTo.Remove(Callsign);
 		TaxiWays.Remove(Callsign);
 	}
@@ -2046,4 +2048,98 @@ FString ATrafficDirector::Describe() const
 			Occupant ? TEXT("occupied") : TEXT("free"));
 	}
 	return Text;
+}
+
+FGameplayTag ATrafficDirector::KeepGateForTow(FName Callsign, const UAircraftTypeData* Type, FString* OutWhy)
+{
+	auto Why = [OutWhy](const FString& What) { if (OutWhy) { *OutWhy = What; } };
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	if (!Traffic || !Type || Callsign.IsNone() || GateOf.Contains(Callsign))
+	{
+		Why(!Type ? TEXT("no type") : GateOf.Contains(Callsign) ? TEXT("it has a gate already") : TEXT("no traffic"));
+		return FGameplayTag();
+	}
+	// Free gates of its kind, as PickFreeGate and PickType choose them; its airline's own piers first
+	const bool bWide = Type->AerodromeCode >= EAerodromeCode::E;
+	const FString Piers = PiersOf(Callsign.ToString().Left(3), bWide);
+	TArray<int32> Own, Others;
+	for (int32 Index = 0; Index < Gates.Num(); ++Index)
+	{
+		const AStand* Stand = Traffic->FindStand(Gates[Index].Stand);
+		bool bTaken = !Stand || Stand->GetOccupant() != nullptr || IsSharedStandTaken(Index);
+		for (const TPair<FName, int32>& Pair : GateOf)
+		{
+			bTaken |= Pair.Value == Index;
+		}
+		if (bTaken || Gates[Index].bWideBody != bWide || IsCargoGate(Index) != Type->IsFreighter()
+			|| (bWide && Type->AerodromeCode >= EAerodromeCode::F && Type->WingspanM > GetLargestSpanM(Index)))
+		{
+			continue;
+		}
+		const FString Name = Gates[Index].Stand.ToString();
+		const FString Pier = Name.Mid(Name.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1, 1);
+		(!Piers.IsEmpty() && Piers.Contains(Pier) ? Own : Others).Add(Index);
+	}
+	const TArray<int32>& From = Own.Num() > 0 ? Own : Others;
+	if (From.Num() == 0)
+	{
+		Why(FString::Printf(TEXT("no free %s gate for a %s"), Type->IsFreighter() ? TEXT("cargo") : bWide ? TEXT("wide-body") : TEXT("narrow-body"), *Type->ICAOType.ToString()));
+		return FGameplayTag();
+	}
+	const int32 Gate = From[Random.RandRange(0, From.Num() - 1)];
+	GateOf.Add(Callsign, Gate);
+	TowingIn.Add(Callsign);
+	Why(FString::Printf(TEXT("%s (%s)"), *Gates[Gate].Stand.ToString(), Own.Num() > 0 ? TEXT("a pier of its airline") : TEXT("a free gate")));
+	return Gates[Gate].Stand;
+}
+
+void ATrafficDirector::StartTowIn(AATCAircraft* Aircraft)
+{
+	const int32* Gate = Aircraft && Aircraft->Identity ? GateOf.Find(Aircraft->Identity->Callsign) : nullptr;
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	AStand* Stand = Gate && Traffic ? Traffic->FindStand(Gates[*Gate].Stand) : nullptr;
+	if (!Stand)
+	{
+		return;
+	}
+	// As HandleSpawned for an arrival: nobody else is sent there while it is on its way
+	Aircraft->Identity->Stand = Stand;
+	Aircraft->Identity->RemoveDelaySeconds = LineUpSeconds;
+	Stand->SetOccupant(Aircraft);
+}
+
+void ATrafficDirector::TowedOntoGate(AATCAircraft* Aircraft)
+{
+	if (!Aircraft || !Aircraft->Identity)
+	{
+		return;
+	}
+	const FName Callsign = Aircraft->Identity->Callsign;
+	TowingIn.Remove(Callsign);
+	const int32* Gate = GateOf.Find(Callsign);
+	if (!Gate || !bRunning)
+	{
+		return;
+	}
+	// On its stand like an arrival that has parked: crew and passengers, a turnaround, then it departs
+	Aircraft->Identity->AssignedTaxiRoute = Gates[*Gate].DepartureRoute;
+	TaxiWays.Remove(Callsign);
+	const float Turnaround = Random.FRandRange(TurnaroundSeconds.X, FMath::Max(TurnaroundSeconds.Y, TurnaroundSeconds.X));
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign]() { Depart(Callsign); }), Turnaround, false);
+	PrePlan.AddUnique(Callsign);
+	UE_LOG(LogATC, Display, TEXT("%s: %s towed from a hangar onto %s, departs in %.0f min"), *GetName(), *Callsign.ToString(), *Gates[*Gate].Stand.ToString(), Turnaround / 60.f);
+}
+
+void ATrafficDirector::DropTowGate(FName Callsign)
+{
+	if (TowingIn.Remove(Callsign) > 0)
+	{
+		GateOf.Remove(Callsign);
+	}
+}
+
+TSubclassOf<AATCAircraft> ATrafficDirector::GetAircraftClass() const
+{
+	return TrafficMix ? TrafficMix->AircraftClass.LoadSynchronous() : nullptr;
 }

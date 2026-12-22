@@ -1308,7 +1308,7 @@ namespace ATCTaxiPlanner
 		return Frame.Length >= 240000.0 ? 40000.f : 30000.f;
 	}
 
-	TArray<FTaxiRunwayExit> RunwayExits(const UTaxiGraphData& Graph, FName End)
+	TArray<FTaxiRunwayExit> RunwayExits(const UTaxiGraphData& Graph, FName End, double MinDot)
 	{
 		TArray<FTaxiRunwayExit> Exits;
 		const FRunwayFrame Frame(Graph, End);
@@ -1327,7 +1327,7 @@ namespace ATCTaxiPlanner
 				// From a node of its centre line, leaving it the landing way (not a line made for landings the other way)
 				const FTaxiGraphNode& From = Graph.Nodes[Graph.FromNode(Edge, bReverse)];
 				const FVector2D To(Graph.Nodes[Graph.ToNode(Edge, bReverse)].Location);
-				if (!From.bOnRunway || From.Runway != Frame.Runway->Ref || FVector2D::DotProduct(Graph.StartTangent(Edge, bReverse), Frame.Way) < 0.5
+				if (!From.bOnRunway || From.Runway != Frame.Runway->Ref || FVector2D::DotProduct(Graph.StartTangent(Edge, bReverse), Frame.Way) < MinDot
 					|| Frame.Along(To) < Frame.Along(FVector2D(From.Location)) - 500.0)
 				{
 					continue;
@@ -1531,7 +1531,7 @@ namespace ATCTaxiPlanner
 		}
 	}
 
-	TArray<FTaxiPushback> Pushbacks(const UTaxiGraphData& Graph, const FTransform& Park, float WheelbaseCm, const TArray<FVector>& OtherStands)
+	TArray<FTaxiPushback> Pushbacks(const UTaxiGraphData& Graph, const FTransform& Park, float WheelbaseCm, const TArray<FVector>& OtherStands, bool bOpenApron)
 	{
 		TArray<FTaxiPushback> Result;
 		const FVector2D Gear(Park.GetLocation());
@@ -1648,7 +1648,7 @@ namespace ATCTaxiPlanner
 				for (int32 Index = 0; Index < Points.Num() && bGood; ++Index)
 				{
 					const FVector2D At(Points[Index]);
-					bGood = NearestTo(Near, At) < 1200.0
+					bGood = (bOpenApron || NearestTo(Near, At) < 1200.0)
 						&& !OtherStands.ContainsByPredicate([&At](const FVector& Other) { return FVector2D::DistSquared(FVector2D(Other), At) < FMath::Square(2000.0); });
 				}
 				if (bGood)

@@ -656,6 +656,69 @@ namespace ATCExample
 		AddPaints(E190, TEXT("SM_Body_E190"), { TEXT("KLC"), TEXT("LOT"), TEXT("AUA"), TEXT("DLA"), TEXT("OAW") });
 		// No ATR 72 (21-12-2026 the user: "just remove the atr plane i dont want it")
 
+		// General aviation and business jets of Schiphol-Oost (user 22-12-2026, GA spec): the FlightGear models of Art/GA (GPL,
+		// import_ga.py), nose along +X, origin in the middle on the ground. Not in the traffic mix: they never go to an airline gate,
+		// UGeneralAviationSubsystem parks them on the K stands. Every livery has its own registration, which is its callsign
+		// (FAircraftLivery::IsFor). Wake: Light up to 7 t, the three jets Medium
+		struct FGAType
+		{
+			const TCHAR* ICAO;
+			const TCHAR* Name;
+			EAerodromeCode Code;
+			EWakeCategory Wake;
+			float Span, Length, Wheelbase, TaxiKt;
+		};
+		const FGAType GATypes[] = {
+			{ TEXT("SR22"), TEXT("Cirrus SR22"), EAerodromeCode::A, EWakeCategory::Light, 11.58f, 7.91f, 1.9f, 15.f },
+			{ TEXT("P28A"), TEXT("Piper PA-28 Cherokee"), EAerodromeCode::A, EWakeCategory::Light, 10.52f, 7.15f, 1.9f, 14.f },
+			{ TEXT("DA42"), TEXT("Diamond DA42 Twin Star"), EAerodromeCode::A, EWakeCategory::Light, 13.31f, 8.55f, 1.9f, 15.f },
+			{ TEXT("P06T"), TEXT("Tecnam P2006T"), EAerodromeCode::A, EWakeCategory::Light, 11.38f, 8.68f, 2.2f, 15.f },
+			{ TEXT("TBM9"), TEXT("Daher TBM 930"), EAerodromeCode::A, EWakeCategory::Light, 13.32f, 10.68f, 2.9f, 18.f },
+			{ TEXT("C208"), TEXT("Cessna 208B Grand Caravan"), EAerodromeCode::B, EWakeCategory::Light, 15.69f, 12.68f, 3.5f, 18.f },
+			{ TEXT("PC12"), TEXT("Pilatus PC-12"), EAerodromeCode::B, EWakeCategory::Light, 16.21f, 14.39f, 5.2f, 18.f },
+			{ TEXT("B350"), TEXT("Beechcraft King Air 350"), EAerodromeCode::B, EWakeCategory::Light, 18.12f, 14.14f, 4.6f, 20.f },
+			{ TEXT("PC24"), TEXT("Pilatus PC-24"), EAerodromeCode::B, EWakeCategory::Medium, 16.94f, 16.8f, 6.5f, 20.f },
+			{ TEXT("FA50"), TEXT("Dassault Falcon 50"), EAerodromeCode::B, EWakeCategory::Medium, 19.72f, 19.01f, 7.2f, 20.f },
+			{ TEXT("C750"), TEXT("Cessna Citation X"), EAerodromeCode::B, EWakeCategory::Medium, 19.64f, 21.94f, 9.2f, 20.f } };
+		// Civil liveries only (the air forces stay in the gallery): the first one is the type's own model
+		const TCHAR* GALiveries[][3] = {
+			{ TEXT("SR22"), TEXT("Basis"), TEXT("PHCRS") }, { TEXT("SR22"), TEXT("Rood"), TEXT("PHSRR") }, { TEXT("SR22"), TEXT("Groen"), TEXT("DESRG") }, { TEXT("SR22"), TEXT("blue"), TEXT("OOSRB") },
+			{ TEXT("P28A"), TEXT("Basis"), TEXT("PHPAB") }, { TEXT("P28A"), TEXT("aeroclub"), TEXT("PHAEC") }, { TEXT("P28A"), TEXT("Highibonu"), TEXT("PHHIB") },
+			{ TEXT("DA42"), TEXT("Basis"), TEXT("PHDAA") }, { TEXT("DA42"), TEXT("Groen"), TEXT("PHDAG") }, { TEXT("DA42"), TEXT("Grey"), TEXT("DGDAY") }, { TEXT("DA42"), TEXT("red"), TEXT("OODAR") },
+			{ TEXT("P06T"), TEXT("Basis"), TEXT("PHTEC") }, { TEXT("P06T"), TEXT("FullWhite"), TEXT("PHTEW") }, { TEXT("P06T"), TEXT("TecnamDemo"), TEXT("ITECN") },
+			{ TEXT("TBM9"), TEXT("Basis"), TEXT("PHTBM") }, { TEXT("TBM9"), TEXT("Blauw"), TEXT("FHTBB") }, { TEXT("TBM9"), TEXT("Groen"), TEXT("PHTBG") }, { TEXT("TBM9"), TEXT("FullWhite"), TEXT("DETBW") },
+			{ TEXT("C208"), TEXT("Wit"), TEXT("PHCAR") }, { TEXT("C208"), TEXT("Blauw"), TEXT("PHCAB") },
+			{ TEXT("PC12"), TEXT("Basis"), TEXT("HBFPA") }, { TEXT("PC12"), TEXT("civil1"), TEXT("PHPCA") }, { TEXT("PC12"), TEXT("civil2"), TEXT("DFPCB") }, { TEXT("PC12"), TEXT("civil3"), TEXT("OOPCC") },
+			{ TEXT("PC12"), TEXT("civil4"), TEXT("GPCDD") }, { TEXT("PC12"), TEXT("civil5"), TEXT("PHPCE") }, { TEXT("PC12"), TEXT("civil6"), TEXT("HBFPF") }, { TEXT("PC12"), TEXT("orange"), TEXT("PHPCO") },
+			{ TEXT("B350"), TEXT("Basis"), TEXT("PHKAA") }, { TEXT("B350"), TEXT("DCH"), TEXT("PHDCH") }, { TEXT("B350"), TEXT("SC"), TEXT("DCSCA") }, { TEXT("B350"), TEXT("WheelsUp"), TEXT("N350WU") },
+			{ TEXT("PC24"), TEXT("Blauw"), TEXT("HBVPB") }, { TEXT("PC24"), TEXT("Wit"), TEXT("PHPCW") }, { TEXT("PC24"), TEXT("Oranje"), TEXT("PHPCX") }, { TEXT("PC24"), TEXT("Groen"), TEXT("OOPCG") },
+			{ TEXT("PC24"), TEXT("Geel"), TEXT("HBVPG") },
+			{ TEXT("FA50"), TEXT("Basic"), TEXT("PHFAL") }, { TEXT("FA50"), TEXT("N116GB"), TEXT("N116GB") }, { TEXT("FA50"), TEXT("MVGIN"), TEXT("MVGIN") },
+			{ TEXT("C750"), TEXT("Paars"), TEXT("N750CX") }, { TEXT("C750"), TEXT("Blauw"), TEXT("PHCXB") }, { TEXT("C750"), TEXT("Groen"), TEXT("DCXGR") }, { TEXT("C750"), TEXT("Oranje"), TEXT("PHCXO") } };
+		TMap<FString, UAircraftTypeData*> GA;
+		for (const FGAType& Each : GATypes)
+		{
+			UAircraftTypeData* Type = MakeAircraftType(Each.ICAO, Each.Name, Each.Code, Each.Wake, Each.Span, Each.Length, Each.Wheelbase, Each.TaxiKt, 2.f);
+			Type->Liveries.Reset();
+			bool bOwn = false;
+			for (const auto& Livery : GALiveries)
+			{
+				if (FCString::Strcmp(Livery[0], Each.ICAO) != 0)
+				{
+					continue;
+				}
+				const FString GAModel = FString::Printf(TEXT("%s_%s"), Each.ICAO, Livery[1]);
+				const FString Path = FString::Printf(TEXT("/Game/Airports/GA/%s/SM_%s.SM_%s"), *GAModel, *GAModel, *GAModel);
+				if (!bOwn)
+				{
+					FitMesh(Type, *Path, FRotator::ZeroRotator);
+					bOwn = true;
+				}
+				AddLivery(Type, Livery[2], *Path, FRotator::ZeroRotator);
+			}
+			GA.Add(Each.ICAO, Type);
+		}
+
 		// Wide-bodies (code E gates) and the A380 (code F)
 		UAircraftTypeData* B789 = MakeAircraftType(TEXT("B789"), TEXT("Boeing 787-9"), EAerodromeCode::E, EWakeCategory::Heavy, 60.1f, 62.8f, 25.9f, 25.f, 2.5f);
 		FitMesh(B789, *Model(TEXT("787-9_KLM/787-9_KLM/Geometries/Group_2.Group_2")), FRotator(0.f, -90.f, 0.f));
@@ -746,7 +809,19 @@ namespace ATCExample
 			{ B77W, V2(155, 180), V2(8, 10),  1.8f, V2(2050, 2400), 6.2f, 0.65f, 14.5f, V2(20, 90),  2.2f, 1.2f, 0.75f, 0.30f, 3.6f, 21.f, 0.36f, 0.75f, 0.24f },
 			{ B77L, V2(155, 180), V2(8, 10),  1.8f, V2(2100, 2450), 6.0f, 0.65f, 13.5f, V2(10, 60),  1.8f, 1.2f, 0.75f, 0.30f, 3.6f, 21.f, 0.36f, 0.75f, 0.24f },
 			{ B744, V2(160, 185), V2(8, 10),  1.6f, V2(2200, 2500), 5.2f, 0.90f, 14.0f, V2(15, 80),  2.0f, 1.1f, 0.90f, 0.27f, 3.2f, 20.f, 0.32f, 0.70f, 0.22f },
-			{ A388, V2(160, 185), V2(8, 10),  1.5f, V2(2250, 2550), 5.0f, 1.00f, 17.0f, V2(40, 130), 2.4f, 1.05f, 1.10f, 0.24f, 2.8f, 18.f, 0.28f, 0.65f, 0.20f } };
+			{ A388, V2(160, 185), V2(8, 10),  1.5f, V2(2250, 2550), 5.0f, 1.00f, 17.0f, V2(40, 130), 2.4f, 1.05f, 1.10f, 0.24f, 2.8f, 18.f, 0.28f, 0.65f, 0.20f },
+			// General aviation (22-12-2026, GA spec: every type its own takeoff and landing): short rolls, quick rotation, light steering
+			{ GA[TEXT("SR22")], V2(65, 72),   V2(8, 10),  4.0f, V2(260, 330),   7.0f, 0.05f,  3.0f, V2(20, 80),  1.5f, 2.5f, 0.15f, 0.90f, 8.0f, 15.f, 1.60f, 1.30f, 0.45f },
+			{ GA[TEXT("P28A")], V2(55, 62),   V2(7, 9),   3.8f, V2(270, 340),   5.5f, 0.05f,  2.5f, V2(20, 80),  1.5f, 2.5f, 0.15f, 0.90f, 8.0f, 14.f, 1.20f, 1.30f, 0.45f },
+			{ GA[TEXT("DA42")], V2(70, 75),   V2(8, 10),  3.8f, V2(350, 420),   6.5f, 0.05f,  3.0f, V2(20, 70),  1.5f, 2.4f, 0.15f, 0.90f, 8.0f, 15.f, 1.40f, 1.30f, 0.45f },
+			{ GA[TEXT("P06T")], V2(60, 66),   V2(7, 9),   3.8f, V2(260, 330),   5.5f, 0.05f,  2.8f, V2(20, 70),  1.5f, 2.4f, 0.15f, 0.90f, 8.0f, 15.f, 1.30f, 1.30f, 0.45f },
+			{ GA[TEXT("TBM9")], V2(80, 88),   V2(8, 10),  3.6f, V2(500, 700),   8.0f, 0.06f,  3.5f, V2(15, 60),  1.3f, 2.3f, 0.18f, 0.80f, 7.5f, 18.f, 1.50f, 1.20f, 0.42f },
+			{ GA[TEXT("C208")], V2(65, 72),   V2(7, 9),   3.5f, V2(450, 650),   5.5f, 0.06f,  3.5f, V2(15, 60),  1.3f, 2.2f, 0.20f, 0.80f, 7.0f, 18.f, 1.20f, 1.20f, 0.40f },
+			{ GA[TEXT("PC12")], V2(80, 88),   V2(8, 10),  3.5f, V2(550, 750),   7.0f, 0.08f,  4.0f, V2(15, 60),  1.3f, 2.2f, 0.20f, 0.80f, 7.0f, 18.f, 1.40f, 1.20f, 0.40f },
+			{ GA[TEXT("B350")], V2(95, 102),  V2(8, 10),  3.3f, V2(650, 900),   7.5f, 0.08f,  4.5f, V2(15, 60),  1.3f, 2.2f, 0.22f, 0.80f, 7.0f, 20.f, 1.30f, 1.10f, 0.38f },
+			{ GA[TEXT("PC24")], V2(100, 110), V2(10, 12), 3.2f, V2(800, 950),   9.0f, 0.10f,  5.0f, V2(10, 50),  1.2f, 2.2f, 0.25f, 0.70f, 6.5f, 20.f, 1.20f, 1.10f, 0.35f },
+			{ GA[TEXT("FA50")], V2(110, 120), V2(10, 12), 3.0f, V2(900, 1200),  8.0f, 0.12f,  6.0f, V2(10, 50),  1.3f, 2.0f, 0.28f, 0.65f, 6.0f, 20.f, 1.00f, 1.00f, 0.33f },
+			{ GA[TEXT("C750")], V2(120, 130), V2(10, 12), 3.0f, V2(1000, 1300), 9.0f, 0.12f,  6.5f, V2(10, 50),  1.3f, 2.0f, 0.30f, 0.65f, 6.0f, 20.f, 1.00f, 1.00f, 0.33f } };
 		for (const FHandlingRow& Row : Rows)
 		{
 			FAircraftHandling& Handling = Row.Type->Handling;
@@ -771,7 +846,9 @@ namespace ATCExample
 
 		// Final approach speeds, about Vref + 5 kt at a typical landing weight (user 18-11-2026: different speeds like real life)
 		const TPair<UAircraftTypeData*, float> Speeds[] = { { E190, 125.f }, { A320, 135.f }, { B738, 145.f }, { B788, 140.f }, { B789, 145.f }, { B78X, 150.f },
-			{ A333, 140.f }, { A359, 140.f }, { B77W, 150.f }, { B77L, 150.f }, { B744, 155.f }, { A388, 140.f } };
+			{ A333, 140.f }, { A359, 140.f }, { B77W, 150.f }, { B77L, 150.f }, { B744, 155.f }, { A388, 140.f },
+			{ GA[TEXT("SR22")], 80.f }, { GA[TEXT("P28A")], 70.f }, { GA[TEXT("DA42")], 85.f }, { GA[TEXT("P06T")], 75.f }, { GA[TEXT("TBM9")], 90.f }, { GA[TEXT("C208")], 85.f },
+			{ GA[TEXT("PC12")], 95.f }, { GA[TEXT("B350")], 105.f }, { GA[TEXT("PC24")], 115.f }, { GA[TEXT("FA50")], 120.f }, { GA[TEXT("C750")], 130.f } };
 		for (const TPair<UAircraftTypeData*, float>& Speed : Speeds)
 		{
 			Speed.Key->ApproachSpeedKt = Speed.Value;
