@@ -107,6 +107,111 @@ def words(text, x, y, z, size, color, label, folder):
     return a
 
 
+# F-16 met de wielen in: een kopie zonder de losse stukken van het landingsgestel (wielen, poten, stangen, kleppen). Dat zijn de
+# stukken die helemaal in een van deze blokken liggen (cm: onder de neus en rond de hoofdwielen; uitgezocht op plaatjes van het
+# model), behalve de rompbak en de pylons (extra1_0).
+GEAR = [[-45, -305, -10, 45, -115, 115], [-160, -60, -10, 160, 180, 150]]
+# het neuswielluik zat aan de poot vast, dus zonder poot zit er een gat in de buik. Alle open randen in dit blok (cm) zijn de rand
+# van dat gat; daar komt een plat luik in, in de kleur van de buik ernaast.
+HOLE = [-30, -273, 85, 30, -115, 105]
+
+
+def gear_up(src, dst):
+    path = dst.split('.')[0]
+    if lib.does_asset_exist(path):
+        lib.delete_asset(path)
+    m = lib.duplicate_asset(src.split('.')[0], path)
+    md = m.get_static_mesh_description(0)
+    slots = [str(s.material_slot_name) for s in m.static_materials]
+    n = md.get_polygon_count()
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    owner, polys = {}, []
+    for i in range(n):
+        vs = [v.id_value for v in md.get_polygon_vertices(unreal.PolygonID(i))]
+        polys.append((vs, slots[md.get_polygon_polygon_group(unreal.PolygonID(i)).id_value]))
+        for v in vs:
+            if v in owner:
+                parent[find(i)] = find(owner[v])
+            else:
+                owner[v] = i
+    pos = {}
+    for v in owner:
+        p = md.get_vertex_position(unreal.VertexID(v))
+        pos[v] = (p.x, p.y, p.z)
+    parts = {}
+    for i, (vs, mat) in enumerate(polys):
+        c = parts.setdefault(find(i), {'polys': [], 'lo': [1e9] * 3, 'hi': [-1e9] * 3, 'mats': set()})
+        c['polys'].append(i)
+        c['mats'].add(mat)
+        for v in vs:
+            for a in range(3):
+                c['lo'][a] = min(c['lo'][a], pos[v][a])
+                c['hi'][a] = max(c['hi'][a], pos[v][a])
+    gone = []
+    for c in parts.values():
+        inside = any(all(b[a] <= c['lo'][a] and c['hi'][a] <= b[a + 3] for a in range(3)) for b in GEAR)
+        if (inside and 'extra1_0' not in c['mats']) or c['mats'] == {'wheel_0'}:
+            gone += c['polys']
+    gone_set = set(gone)
+    # rand van het gat: randen die maar bij een overgebleven vlak horen, (a, b, vlak) met a -> b zoals in dat vlak
+    count, rim = {}, []
+    for i, (vs, mat) in enumerate(polys):
+        if i not in gone_set:
+            for k in range(len(vs)):
+                e = tuple(sorted((vs[k], vs[k - 1])))
+                count[e] = count.get(e, 0) + 1
+    for i, (vs, mat) in enumerate(polys):
+        if i not in gone_set:
+            for k in range(len(vs)):
+                a, b = vs[k - 1], vs[k]
+                if count[tuple(sorted((a, b)))] == 1 and all(HOLE[x] <= pos[v][x] <= HOLE[x + 3] for v in (a, b) for x in range(3)):
+                    rim.append((a, b, i))
+    rim_vs = sorted({v for a, b, i in rim for v in (a, b)})
+    mid = [sum(pos[v][x] for v in rim_vs) / max(len(rim_vs), 1) for x in range(3)]
+    dump = os.environ.get('GALLARY_F16_DUMP')
+    if dump:
+        import struct
+        with open(dump, 'wb') as f:
+            f.write(struct.pack('<i', 3))
+            for name, tris in (('kept', [polys[i][0][:3] for i in range(n) if i not in gone_set]), ('gone', [polys[i][0][:3] for i in gone]),
+                               ('lid', [(b, a, 'mid') for a, b, i in rim])):
+                f.write(struct.pack('<iii', len(name), 3 * len(tris), 3 * len(tris)))
+                f.write(name.encode())
+                for t in tris:
+                    for v in t:
+                        p = mid if v == 'mid' else pos[v]
+                        f.write(struct.pack('<8f', p[0], p[1], p[2], 0, 0, 0, 0, 0))
+                f.write(struct.pack('<%di' % (3 * len(tris)), *range(3 * len(tris))))
+    for i in gone:
+        md.delete_polygon(unreal.PolygonID(i))
+    # het luik: driehoeken van elke rand naar het midden, andersom dan het vlak ernaast (zelfde kant buiten), overal de kleur van
+    # een punt op de rand
+    if rim:
+        uv = md.get_vertex_instance_uv(md.get_vertex_instance_for_polygon_vertex(unreal.PolygonID(rim[0][2]), unreal.VertexID(rim[0][0])), 0)
+        group = md.get_polygon_polygon_group(unreal.PolygonID(rim[0][2]))
+        c = md.create_vertex()
+        md.set_vertex_position(c, unreal.Vector(*mid))
+        inst = {}
+        for v in rim_vs + [c.id_value]:
+            inst[v] = md.create_vertex_instance(unreal.VertexID(v))
+            md.set_vertex_instance_uv(inst[v], uv, 0)
+        for a, b, i in rim:
+            md.create_triangle(group, [inst[b], inst[a], inst[c.id_value]])
+    m.build_from_static_mesh_descriptions([md])
+    lib.save_loaded_asset(m)
+    unreal.log('GALLARY %s: %d van de %d vlakken weg (landingsgestel), %d stukken, luik van %d randen' % (path, len(gone), n, len(parts), len(rim)))
+
+
+for p in planes:
+    if p.get('gear_up_of'):
+        gear_up(p['gear_up_of'], p['mesh'])
+
 # de rijen: neus naar +X, de kleinste vliegtuigen vooraan
 types = []
 for p in planes:
@@ -138,6 +243,13 @@ for kind in types:
         for slot, mat in (p.get('slots') or {}).items():
             if slot in slots:
                 comp.set_material(slots.index(slot), unreal.load_asset(mat))
+        # losse delen (rotors en wielen van de helikopters) op hun socket
+        for part in p.get('parts') or []:
+            pa = spawn(unreal.StaticMeshActor, (0, 0, 0), label='%s %s %s' % (p['airline'], kind, part['name']), folder=folder)
+            pa.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)
+            pa.static_mesh_component.set_static_mesh(unreal.load_asset(part['mesh']))
+            pa.attach_to_actor(a, '', unreal.AttachmentRule.KEEP_RELATIVE, unreal.AttachmentRule.KEEP_RELATIVE, unreal.AttachmentRule.KEEP_RELATIVE, False)
+            pa.set_actor_relative_location(unreal.Vector(*part['loc']), False, True)
         words(p['airline'], (x + 7) * M, y * M, 260, 260, (255, 255, 255), 'Bordje %s %s' % (p['airline'], kind), folder + '/Bordjes')
         words(p['typename'], (x + 7) * M, y * M, 110, 130, (190, 205, 220), 'Type %s %s' % (p['airline'], kind), folder + '/Bordjes')
     x -= row[0]['length'] + 32.0

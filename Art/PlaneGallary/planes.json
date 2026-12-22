@@ -1,5 +1,2097 @@
 [
  {
+  "type": "F16",
+  "typename": "F-16D Block 60",
+  "paint": null,
+  "rot": [
+   0,
+   0,
+   90
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 9.8,
+  "length": 15.0,
+  "wheelbase": 3.8,
+  "airline": "Gear down",
+  "mesh": "/Game/f16e/general_dynamics_f-16d_block_60/StaticMeshes/general_dynamics_f-16d_block_60.general_dynamics_f-16d_block_60",
+  "loc": [
+   116,
+   0,
+   0
+  ]
+ },
+ {
+  "type": "F16",
+  "typename": "F-16D Block 60",
+  "paint": null,
+  "rot": [
+   0,
+   0,
+   90
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 9.8,
+  "length": 15.0,
+  "wheelbase": 3.8,
+  "airline": "Gear up",
+  "mesh": "/Game/f16e/general_dynamics_f-16d_block_60/StaticMeshes/general_dynamics_f-16d_block_60_GearUp.general_dynamics_f-16d_block_60_GearUp",
+  "loc": [
+   116,
+   0,
+   300
+  ],
+  "gear_up_of": "/Game/f16e/general_dynamics_f-16d_block_60/StaticMeshes/general_dynamics_f-16d_block_60"
+ },
+ {
+  "type": "P28A",
+  "typename": "Piper PA-28 Cherokee",
+  "airline": "Basis",
+  "mesh": "/Game/Airports/GA/P28A_Basis/SM_P28A_Basis.SM_P28A_Basis",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 10.52,
+  "length": 7.15,
+  "wheelbase": 2.717,
+  "parts": []
+ },
+ {
+  "type": "P28A",
+  "typename": "Piper PA-28 Cherokee",
+  "airline": "Highibonu",
+  "mesh": "/Game/Airports/GA/P28A_Highibonu/SM_P28A_Highibonu.SM_P28A_Highibonu",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 10.52,
+  "length": 7.15,
+  "wheelbase": 2.717,
+  "parts": []
+ },
+ {
+  "type": "P28A",
+  "typename": "Piper PA-28 Cherokee",
+  "airline": "aeroclub",
+  "mesh": "/Game/Airports/GA/P28A_aeroclub/SM_P28A_aeroclub.SM_P28A_aeroclub",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 10.52,
+  "length": 7.15,
+  "wheelbase": 2.717,
+  "parts": []
+ },
+ {
+  "type": "SR22",
+  "typename": "Cirrus SR22",
+  "airline": "Basis",
+  "mesh": "/Game/Airports/GA/SR22_Basis/SM_SR22_Basis.SM_SR22_Basis",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.58,
+  "length": 7.91,
+  "wheelbase": 3.0058000000000002,
+  "parts": []
+ },
+ {
+  "type": "SR22",
+  "typename": "Cirrus SR22",
+  "airline": "Rood",
+  "mesh": "/Game/Airports/GA/SR22_Rood/SM_SR22_Rood.SM_SR22_Rood",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.58,
+  "length": 7.91,
+  "wheelbase": 3.0058000000000002,
+  "parts": []
+ },
+ {
+  "type": "SR22",
+  "typename": "Cirrus SR22",
+  "airline": "Groen",
+  "mesh": "/Game/Airports/GA/SR22_Groen/SM_SR22_Groen.SM_SR22_Groen",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.58,
+  "length": 7.91,
+  "wheelbase": 3.0058000000000002,
+  "parts": []
+ },
+ {
+  "type": "SR22",
+  "typename": "Cirrus SR22",
+  "airline": "arraial",
+  "mesh": "/Game/Airports/GA/SR22_arraial/SM_SR22_arraial.SM_SR22_arraial",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.58,
+  "length": 7.91,
+  "wheelbase": 3.0058000000000002,
+  "parts": []
+ },
+ {
+  "type": "SR22",
+  "typename": "Cirrus SR22",
+  "airline": "blue",
+  "mesh": "/Game/Airports/GA/SR22_blue/SM_SR22_blue.SM_SR22_blue",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.58,
+  "length": 7.91,
+  "wheelbase": 3.0058000000000002,
+  "parts": []
+ },
+ {
+  "type": "DA42",
+  "typename": "Diamond DA42 Twin Star",
+  "airline": "Basis",
+  "mesh": "/Game/Airports/GA/DA42_Basis/SM_DA42_Basis.SM_DA42_Basis",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.31,
+  "length": 8.55,
+  "wheelbase": 3.249,
+  "parts": []
+ },
+ {
+  "type": "DA42",
+  "typename": "Diamond DA42 Twin Star",
+  "airline": "Groen",
+  "mesh": "/Game/Airports/GA/DA42_Groen/SM_DA42_Groen.SM_DA42_Groen",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.31,
+  "length": 8.55,
+  "wheelbase": 3.249,
+  "parts": []
+ },
+ {
+  "type": "DA42",
+  "typename": "Diamond DA42 Twin Star",
+  "airline": "ASSE",
+  "mesh": "/Game/Airports/GA/DA42_ASSE/SM_DA42_ASSE.SM_DA42_ASSE",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.31,
+  "length": 8.55,
+  "wheelbase": 3.249,
+  "parts": []
+ },
+ {
+  "type": "DA42",
+  "typename": "Diamond DA42 Twin Star",
+  "airline": "Grey",
+  "mesh": "/Game/Airports/GA/DA42_Grey/SM_DA42_Grey.SM_DA42_Grey",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.31,
+  "length": 8.55,
+  "wheelbase": 3.249,
+  "parts": []
+ },
+ {
+  "type": "DA42",
+  "typename": "Diamond DA42 Twin Star",
+  "airline": "red",
+  "mesh": "/Game/Airports/GA/DA42_red/SM_DA42_red.SM_DA42_red",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.31,
+  "length": 8.55,
+  "wheelbase": 3.249,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "Basis",
+  "mesh": "/Game/Airports/GA/P06T_Basis/SM_P06T_Basis.SM_P06T_Basis",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "3AMTC",
+  "mesh": "/Game/Airports/GA/P06T_3AMTC/SM_P06T_3AMTC.SM_P06T_3AMTC",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "BAFC",
+  "mesh": "/Game/Airports/GA/P06T_BAFC/SM_P06T_BAFC.SM_P06T_BAFC",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "FullWhite",
+  "mesh": "/Game/Airports/GA/P06T_FullWhite/SM_P06T_FullWhite.SM_P06T_FullWhite",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "Grupo7",
+  "mesh": "/Game/Airports/GA/P06T_Grupo7/SM_P06T_Grupo7.SM_P06T_Grupo7",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "ITELT",
+  "mesh": "/Game/Airports/GA/P06T_ITELT/SM_P06T_ITELT.SM_P06T_ITELT",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "TecnamDemo",
+  "mesh": "/Game/Airports/GA/P06T_TecnamDemo/SM_P06T_TecnamDemo.SM_P06T_TecnamDemo",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "bartolini",
+  "mesh": "/Game/Airports/GA/P06T_bartolini/SM_P06T_bartolini.SM_P06T_bartolini",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "fey",
+  "mesh": "/Game/Airports/GA/P06T_fey/SM_P06T_fey.SM_P06T_fey",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "P06T",
+  "typename": "Tecnam P2006T",
+  "airline": "portonov",
+  "mesh": "/Game/Airports/GA/P06T_portonov/SM_P06T_portonov.SM_P06T_portonov",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 11.38,
+  "length": 8.68,
+  "wheelbase": 3.2984,
+  "parts": []
+ },
+ {
+  "type": "EC135",
+  "typename": "Airbus Helicopters EC135 P2+",
+  "airline": "Politie",
+  "mesh": "/Game/Airports/GA/EC135_Politie/SM_EC135_Politie.SM_EC135_Politie",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 10.2,
+  "length": 10.16,
+  "wheelbase": 3.8608000000000002,
+  "parts": [
+   {
+    "name": "Rotor",
+    "mesh": "/Game/Airports/GA/EC135_Politie/SM_EC135_Politie_Rotor.SM_EC135_Politie_Rotor",
+    "loc": [
+     175.11,
+     0.06,
+     315.39
+    ]
+   },
+   {
+    "name": "Tail",
+    "mesh": "/Game/Airports/GA/EC135_Politie/SM_EC135_Politie_Tail.SM_EC135_Politie_Tail",
+    "loc": [
+     -408.90000000000003,
+     -9.69,
+     223.03000000000003
+    ]
+   }
+  ]
+ },
+ {
+  "type": "TBM9",
+  "typename": "Daher TBM 930",
+  "airline": "Basis",
+  "mesh": "/Game/Airports/GA/TBM9_Basis/SM_TBM9_Basis.SM_TBM9_Basis",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.32,
+  "length": 10.68,
+  "wheelbase": 4.0584,
+  "parts": []
+ },
+ {
+  "type": "TBM9",
+  "typename": "Daher TBM 930",
+  "airline": "Blauw",
+  "mesh": "/Game/Airports/GA/TBM9_Blauw/SM_TBM9_Blauw.SM_TBM9_Blauw",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.32,
+  "length": 10.68,
+  "wheelbase": 4.0584,
+  "parts": []
+ },
+ {
+  "type": "TBM9",
+  "typename": "Daher TBM 930",
+  "airline": "Groen",
+  "mesh": "/Game/Airports/GA/TBM9_Groen/SM_TBM9_Groen.SM_TBM9_Groen",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.32,
+  "length": 10.68,
+  "wheelbase": 4.0584,
+  "parts": []
+ },
+ {
+  "type": "TBM9",
+  "typename": "Daher TBM 930",
+  "airline": "FullWhite",
+  "mesh": "/Game/Airports/GA/TBM9_FullWhite/SM_TBM9_FullWhite.SM_TBM9_FullWhite",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.32,
+  "length": 10.68,
+  "wheelbase": 4.0584,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "Wit",
+  "mesh": "/Game/Airports/GA/C208_Wit/SM_C208_Wit.SM_C208_Wit",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "Blauw",
+  "mesh": "/Game/Airports/GA/C208_Blauw/SM_C208_Blauw.SM_C208_Blauw",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "CNTYR",
+  "mesh": "/Game/Airports/GA/C208_CNTYR/SM_C208_CNTYR.SM_C208_CNTYR",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "CloneAir",
+  "mesh": "/Game/Airports/GA/C208_CloneAir/SM_C208_CloneAir.SM_C208_CloneAir",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "FedEx",
+  "mesh": "/Game/Airports/GA/C208_FedEx/SM_C208_FedEx.SM_C208_FedEx",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "Mokulele",
+  "mesh": "/Game/Airports/GA/C208_Mokulele/SM_C208_Mokulele.SM_C208_Mokulele",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "SSP",
+  "mesh": "/Game/Airports/GA/C208_SSP/SM_C208_SSP.SM_C208_SSP",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "SoundsAir",
+  "mesh": "/Game/Airports/GA/C208_SoundsAir/SM_C208_SoundsAir.SM_C208_SoundsAir",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "C208",
+  "typename": "Cessna 208B Grand Caravan",
+  "airline": "TSC",
+  "mesh": "/Game/Airports/GA/C208_TSC/SM_C208_TSC.SM_C208_TSC",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 15.69,
+  "length": 12.68,
+  "wheelbase": 4.8184,
+  "parts": []
+ },
+ {
+  "type": "AW139",
+  "typename": "Leonardo AW139",
+  "airline": "Politie",
+  "mesh": "/Game/Airports/GA/AW139_Politie/SM_AW139_Politie.SM_AW139_Politie",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 13.8,
+  "length": 13.74,
+  "wheelbase": 5.2212000000000005,
+  "parts": [
+   {
+    "name": "Rotor",
+    "mesh": "/Game/Airports/GA/AW139_Politie/SM_AW139_Politie_Rotor.SM_AW139_Politie_Rotor",
+    "loc": [
+     244.13,
+     0.9400000000000001,
+     362.33
+    ]
+   },
+   {
+    "name": "Tail",
+    "mesh": "/Game/Airports/GA/AW139_Politie/SM_AW139_Politie_Tail.SM_AW139_Politie_Tail",
+    "loc": [
+     -637.97,
+     42.64,
+     380.03
+    ]
+   },
+   {
+    "name": "Gear0",
+    "mesh": "/Game/Airports/GA/AW139_Politie/SM_AW139_Politie_Gear0.SM_AW139_Politie_Gear0",
+    "loc": [
+     521.23,
+     0.9400000000000001,
+     90.23
+    ]
+   },
+   {
+    "name": "Gear1",
+    "mesh": "/Game/Airports/GA/AW139_Politie/SM_AW139_Politie_Gear1.SM_AW139_Politie_Gear1",
+    "loc": [
+     68.13,
+     -135.06,
+     97.92999999999999
+    ]
+   },
+   {
+    "name": "Gear2",
+    "mesh": "/Game/Airports/GA/AW139_Politie/SM_AW139_Politie_Gear2.SM_AW139_Politie_Gear2",
+    "loc": [
+     68.13,
+     136.94,
+     97.92999999999999
+    ]
+   }
+  ]
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "Basis",
+  "mesh": "/Game/Airports/GA/B350_Basis/SM_B350_Basis.SM_B350_Basis",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "AG",
+  "mesh": "/Game/Airports/GA/B350_AG/SM_B350_AG.SM_B350_AG",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "DCH",
+  "mesh": "/Game/Airports/GA/B350_DCH/SM_B350_DCH.SM_B350_DCH",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "IrishCG",
+  "mesh": "/Game/Airports/GA/B350_IrishCG/SM_B350_IrishCG.SM_B350_IrishCG",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "LA",
+  "mesh": "/Game/Airports/GA/B350_LA/SM_B350_LA.SM_B350_LA",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "Norlandair",
+  "mesh": "/Game/Airports/GA/B350_Norlandair/SM_B350_Norlandair.SM_B350_Norlandair",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "RFDS",
+  "mesh": "/Game/Airports/GA/B350_RFDS/SM_B350_RFDS.SM_B350_RFDS",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "SAS",
+  "mesh": "/Game/Airports/GA/B350_SAS/SM_B350_SAS.SM_B350_SAS",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "SC",
+  "mesh": "/Game/Airports/GA/B350_SC/SM_B350_SC.SM_B350_SC",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "WheelsUp",
+  "mesh": "/Game/Airports/GA/B350_WheelsUp/SM_B350_WheelsUp.SM_B350_WheelsUp",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "B350",
+  "typename": "Beechcraft Super King Air 350",
+  "airline": "airinuit",
+  "mesh": "/Game/Airports/GA/B350_airinuit/SM_B350_airinuit.SM_B350_airinuit",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 18.12,
+  "length": 14.14,
+  "wheelbase": 5.373200000000001,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "Basis",
+  "mesh": "/Game/Airports/GA/PC12_Basis/SM_PC12_Basis.SM_PC12_Basis",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "LionsAir",
+  "mesh": "/Game/Airports/GA/PC12_LionsAir/SM_PC12_LionsAir.SM_PC12_LionsAir",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "civil1",
+  "mesh": "/Game/Airports/GA/PC12_civil1/SM_PC12_civil1.SM_PC12_civil1",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "civil2",
+  "mesh": "/Game/Airports/GA/PC12_civil2/SM_PC12_civil2.SM_PC12_civil2",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "civil3",
+  "mesh": "/Game/Airports/GA/PC12_civil3/SM_PC12_civil3.SM_PC12_civil3",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "civil4",
+  "mesh": "/Game/Airports/GA/PC12_civil4/SM_PC12_civil4.SM_PC12_civil4",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "civil5",
+  "mesh": "/Game/Airports/GA/PC12_civil5/SM_PC12_civil5.SM_PC12_civil5",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "civil6",
+  "mesh": "/Game/Airports/GA/PC12_civil6/SM_PC12_civil6.SM_PC12_civil6",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "orange",
+  "mesh": "/Game/Airports/GA/PC12_orange/SM_PC12_orange.SM_PC12_orange",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC12",
+  "typename": "Pilatus PC-12",
+  "airline": "rfds",
+  "mesh": "/Game/Airports/GA/PC12_rfds/SM_PC12_rfds.SM_PC12_rfds",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.21,
+  "length": 14.39,
+  "wheelbase": 5.4682,
+  "parts": []
+ },
+ {
+  "type": "PC24",
+  "typename": "Pilatus PC-24",
+  "airline": "Blauw",
+  "mesh": "/Game/Airports/GA/PC24_Blauw/SM_PC24_Blauw.SM_PC24_Blauw",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.94,
+  "length": 16.8,
+  "wheelbase": 6.384,
+  "parts": []
+ },
+ {
+  "type": "PC24",
+  "typename": "Pilatus PC-24",
+  "airline": "Wit",
+  "mesh": "/Game/Airports/GA/PC24_Wit/SM_PC24_Wit.SM_PC24_Wit",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.94,
+  "length": 16.8,
+  "wheelbase": 6.384,
+  "parts": []
+ },
+ {
+  "type": "PC24",
+  "typename": "Pilatus PC-24",
+  "airline": "MarineNationale",
+  "mesh": "/Game/Airports/GA/PC24_MarineNationale/SM_PC24_MarineNationale.SM_PC24_MarineNationale",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.94,
+  "length": 16.8,
+  "wheelbase": 6.384,
+  "parts": []
+ },
+ {
+  "type": "PC24",
+  "typename": "Pilatus PC-24",
+  "airline": "Oranje",
+  "mesh": "/Game/Airports/GA/PC24_Oranje/SM_PC24_Oranje.SM_PC24_Oranje",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.94,
+  "length": 16.8,
+  "wheelbase": 6.384,
+  "parts": []
+ },
+ {
+  "type": "PC24",
+  "typename": "Pilatus PC-24",
+  "airline": "Groen",
+  "mesh": "/Game/Airports/GA/PC24_Groen/SM_PC24_Groen.SM_PC24_Groen",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.94,
+  "length": 16.8,
+  "wheelbase": 6.384,
+  "parts": []
+ },
+ {
+  "type": "PC24",
+  "typename": "Pilatus PC-24",
+  "airline": "Geel",
+  "mesh": "/Game/Airports/GA/PC24_Geel/SM_PC24_Geel.SM_PC24_Geel",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 16.94,
+  "length": 16.8,
+  "wheelbase": 6.384,
+  "parts": []
+ },
+ {
+  "type": "FA50",
+  "typename": "Dassault Falcon 50",
+  "airline": "N116GB",
+  "mesh": "/Game/Airports/GA/FA50_N116GB/SM_FA50_N116GB.SM_FA50_N116GB",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.72,
+  "length": 19.01,
+  "wheelbase": 7.223800000000001,
+  "parts": []
+ },
+ {
+  "type": "FA50",
+  "typename": "Dassault Falcon 50",
+  "airline": "MVGIN",
+  "mesh": "/Game/Airports/GA/FA50_MVGIN/SM_FA50_MVGIN.SM_FA50_MVGIN",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.72,
+  "length": 19.01,
+  "wheelbase": 7.223800000000001,
+  "parts": []
+ },
+ {
+  "type": "FA50",
+  "typename": "Dassault Falcon 50",
+  "airline": "Basic",
+  "mesh": "/Game/Airports/GA/FA50_Basic/SM_FA50_Basic.SM_FA50_Basic",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.72,
+  "length": 19.01,
+  "wheelbase": 7.223800000000001,
+  "parts": []
+ },
+ {
+  "type": "FA50",
+  "typename": "Dassault Falcon 50",
+  "airline": "PetroVZ",
+  "mesh": "/Game/Airports/GA/FA50_PetroVZ/SM_FA50_PetroVZ.SM_FA50_PetroVZ",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.72,
+  "length": 19.01,
+  "wheelbase": 7.223800000000001,
+  "parts": []
+ },
+ {
+  "type": "FA50",
+  "typename": "Dassault Falcon 50",
+  "airline": "SwissAF",
+  "mesh": "/Game/Airports/GA/FA50_SwissAF/SM_FA50_SwissAF.SM_FA50_SwissAF",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.72,
+  "length": 19.01,
+  "wheelbase": 7.223800000000001,
+  "parts": []
+ },
+ {
+  "type": "FA50",
+  "typename": "Dassault Falcon 50",
+  "airline": "PortAF",
+  "mesh": "/Game/Airports/GA/FA50_PortAF/SM_FA50_PortAF.SM_FA50_PortAF",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.72,
+  "length": 19.01,
+  "wheelbase": 7.223800000000001,
+  "parts": []
+ },
+ {
+  "type": "FA50",
+  "typename": "Dassault Falcon 50",
+  "airline": "SpanishAF",
+  "mesh": "/Game/Airports/GA/FA50_SpanishAF/SM_FA50_SpanishAF.SM_FA50_SpanishAF",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.72,
+  "length": 19.01,
+  "wheelbase": 7.223800000000001,
+  "parts": []
+ },
+ {
+  "type": "C750",
+  "typename": "Cessna Citation X",
+  "airline": "Paars",
+  "mesh": "/Game/Airports/GA/C750_Paars/SM_C750_Paars.SM_C750_Paars",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.64,
+  "length": 21.94,
+  "wheelbase": 8.337200000000001,
+  "parts": []
+ },
+ {
+  "type": "C750",
+  "typename": "Cessna Citation X",
+  "airline": "Blauw",
+  "mesh": "/Game/Airports/GA/C750_Blauw/SM_C750_Blauw.SM_C750_Blauw",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.64,
+  "length": 21.94,
+  "wheelbase": 8.337200000000001,
+  "parts": []
+ },
+ {
+  "type": "C750",
+  "typename": "Cessna Citation X",
+  "airline": "Groen",
+  "mesh": "/Game/Airports/GA/C750_Groen/SM_C750_Groen.SM_C750_Groen",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.64,
+  "length": 21.94,
+  "wheelbase": 8.337200000000001,
+  "parts": []
+ },
+ {
+  "type": "C750",
+  "typename": "Cessna Citation X",
+  "airline": "Oranje",
+  "mesh": "/Game/Airports/GA/C750_Oranje/SM_C750_Oranje.SM_C750_Oranje",
+  "paint": null,
+  "loc": [
+   0,
+   0,
+   0
+  ],
+  "rot": [
+   0,
+   0,
+   0
+  ],
+  "scale": [
+   1,
+   1,
+   1
+  ],
+  "span": 19.64,
+  "length": 21.94,
+  "wheelbase": 8.337200000000001,
+  "parts": []
+ },
+ {
   "type": "E190",
   "typename": "Embraer 190",
   "airline": "KLM Cityhopper",
