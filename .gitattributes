@@ -1,0 +1,2 @@
+# Shell-scripts houden LF, anders werken ze niet in Git Bash
+*.sh text eol=lf
