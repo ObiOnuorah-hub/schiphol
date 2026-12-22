@@ -6,6 +6,12 @@
 
 ATCSIMCORE_API DECLARE_LOG_CATEGORY_EXTERN(LogATC, Log, All);
 
+namespace ATCSim
+{
+	/** atc.EasterEggs: the flyby and the pigeon may come by themselves (off in the operator's Training mode). */
+	ATCSIMCORE_API bool AutoEasterEggsAllowed();
+}
+
 /** The only place with conversion factors. Assets use aviation units, code uses Unreal units (cm, cm/s). */
 namespace ATCUnits
 {

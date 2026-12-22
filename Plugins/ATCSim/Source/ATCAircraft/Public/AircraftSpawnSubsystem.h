@@ -59,6 +59,10 @@ struct ATCAIRCRAFT_API FAircraftSpawnRequest
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
 	bool bRemoveAtRouteEnd = true;
 
+	/** Waiting: first in the queue (an emergency), before the others for its place. Its spacing still holds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
+	bool bPriority = false;
+
 	/** Wait this long at the route end before the takeoff roll (lined up, waiting for the gap). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn", meta = (Units = "s"))
 	float RemoveDelaySeconds = 30.f;

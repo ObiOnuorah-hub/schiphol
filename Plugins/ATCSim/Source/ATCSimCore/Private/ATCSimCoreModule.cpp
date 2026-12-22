@@ -6,6 +6,15 @@
 
 DEFINE_LOG_CATEGORY(LogATC);
 
+// The operator's Training mode (UOperatorSubsystem, 22-12-2026) sets it to 0: no flyby or pigeon comes by itself then
+static TAutoConsoleVariable<int32> CVarEasterEggs(TEXT("atc.EasterEggs"), 1,
+	TEXT("1 (default): the easter eggs may come by themselves (F-16 flyby after atc.FlybyMinutes, the pigeon). 0: not (the operator's Training mode)"));
+
+bool ATCSim::AutoEasterEggsAllowed()
+{
+	return CVarEasterEggs.GetValueOnGameThread() != 0;
+}
+
 UATCSimSettings::UATCSimSettings()
 {
 	// Lumen, SSGI and volumetric fog are too heavy for 90 Hz: see section J of the design document

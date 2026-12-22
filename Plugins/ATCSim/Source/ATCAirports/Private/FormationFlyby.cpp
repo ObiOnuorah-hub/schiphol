@@ -515,7 +515,26 @@ void UFlybySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	const float Minutes = CVarFlybyMinutes.GetValueOnGameThread();
 	if (Minutes > 0.f && Airport && Airport->ICAO == FName(TEXT("EHAM")))
 	{
-		InWorld.GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this]() { StartFlyby(); }), Minutes * 60.f, false);
+		// Not while the operator is in Training mode (atc.EasterEggs 0): it looks again every minute
+		FTimerDelegate Check;
+		Check.BindWeakLambda(this, [this]()
+		{
+			if (ATCSim::AutoEasterEggsAllowed() && !Flyby.IsValid())
+			{
+				StartFlyby();
+				return;
+			}
+			UE_LOG(LogATC, Display, TEXT("F-16 flyby: not now, the operator is in Training mode (atc.EasterEggs 0); again in a minute"));
+			GetWorld()->GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				if (ATCSim::AutoEasterEggsAllowed() && !Flyby.IsValid())
+				{
+					GetWorld()->GetTimerManager().ClearTimer(Timer);
+					StartFlyby();
+				}
+			}), 60.f, true);
+		});
+		InWorld.GetTimerManager().SetTimer(Timer, Check, Minutes * 60.f, false);
 		UE_LOG(LogATC, Display, TEXT("F-16 flyby over runway 27 in %.1f minutes (atc.FlybyMinutes)"), Minutes);
 	}
 }

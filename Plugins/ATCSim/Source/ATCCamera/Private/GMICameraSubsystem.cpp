@@ -15,6 +15,7 @@
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "InputTriggers.h"
 #include "Kismet/KismetRenderingLibrary.h"
 #include "Misc/Paths.h"
 #include "Components/StaticMeshComponent.h"
@@ -532,6 +533,22 @@ void UGMICameraSubsystem::SetupInput(APlayerController* Controller)
 	{
 		return;
 	}
+	// The number keys pick a preset on the press itself, not when they turn "down" later: with CTRL or ALT held they are the
+	// operator's keys (CTRL+1..5 weather, ALT+1..3 easter eggs), and the engine's chord blocker holds the preset back only on
+	// the frame that chord fires (22-12-2026: CTRL+4 gave the thunderstorm and, a frame later, preset 4). On a copy of the
+	// context, so the input asset stays as it is
+	if (InputContext->GetOuter() != this)
+	{
+		InputContext = DuplicateObject<UInputMappingContext>(InputContext, this, TEXT("IMC_GMI_Session"));
+	}
+	for (int32 Index = 0; Index < InputContext->GetMappings().Num(); ++Index)
+	{
+		FEnhancedActionKeyMapping& Mapping = InputContext->GetMapping(Index);
+		if (Mapping.Action == Actions.Preset && !Mapping.Triggers.ContainsByPredicate([](const UInputTrigger* Trigger) { return Trigger && Trigger->IsA<UInputTriggerPressed>(); }))
+		{
+			Mapping.Triggers.Add(NewObject<UInputTriggerPressed>(InputContext));
+		}
+	}
 	// Above the project's own mappings, without taking their keys away (the actions do not consume input)
 	Input->AddMappingContext(InputContext, 1);
 	InputComponent = NewObject<UEnhancedInputComponent>(Controller, TEXT("GMICameraInput"));
@@ -616,6 +633,7 @@ void UGMICameraSubsystem::OnPreset(const FInputActionValue& Value)
 	AGMICamera* Camera = OperatedCamera();
 	if (Camera && Number >= 1)
 	{
+		UE_LOG(LogATC, Display, TEXT("GMI: preset %d on %s"), Number, *Camera->CameraId.ToString());
 		Camera->PTZ->GoToPresetIndex(Number - 1);
 		RefreshLabels();
 	}

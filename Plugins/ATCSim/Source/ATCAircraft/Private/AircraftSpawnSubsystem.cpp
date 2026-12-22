@@ -178,7 +178,14 @@ FName UAircraftSpawnSubsystem::RequestSpawn(const FAircraftSpawnRequest& InReque
 		return NAME_None;   // stand not found: waiting does not help
 	}
 
-	Queue.Add(Request);
+	if (Request.bPriority)
+	{
+		Queue.Insert(Request, 0);
+	}
+	else
+	{
+		Queue.Add(Request);
+	}
 	UE_LOG(LogATC, Display, TEXT("%s %s %s"), *Request.Callsign.ToString(), *TAG_ATC_Event_Traffic_Queued.GetTag().ToString(),
 		Blocker ? *FString::Printf(TEXT("(behind %s)"), *Blocker->GetName()) : TEXT(""));
 	if (UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>())

@@ -1085,8 +1085,59 @@ Geen enkele "stays parked"-waarschuwing: elk voertuig vond een weg. Plaatjes: `S
 (vrachtwagen de Kaagbaan-tunnel in), `road4_south.png` (bovenaanzicht met de weglijn). De weglijn ligt in de tunnelbak ongeveer 2,4 m
 uit het midden: naar binnen rijden ze krap langs de muur.
 
+## Operatorpaneel en scenario's (22-12-2026)
+
+Module `ATCOperator`. Een instructeur bedient de sim vanaf de monitor; de trainee zit in de VR-bril en ziet het paneel niet (het paneel staat nooit in de VR-wereld).
+
+**Twee monitoren:** met 2 of meer monitoren opent het paneel in een eigen venster op monitor 2, de game blijft op monitor 1 (`atc.OperatorWindow 1`, standaard). Eén monitor: het paneel ligt over het beeld (F1 aan/uit). `atc.OperatorWindow 2` = altijd een eigen venster (ook op 1 monitor, om te testen), `0` = altijd over het beeld. Klik je in het paneelvenster, dan gaan de F-toetsen en de VR-controllers gewoon door naar de game (niet tijdens typen in een tekstveld).
+
+**Toetsen** (aan te passen in Project Settings > Plugins > ATC Operator; dubbele toetsen ziet de Save-tab):
+
+| Toets | Wat |
+|---|---|
+| F1 | paneel aan/uit |
+| F2 | scenario-menu, daarna 1-8 (alleen dan zijn 1-8 scenario's, anders GMI-camera-presets) |
+| F3 / F4 / F5 / F6 | weer en tijd / banen / vliegtuigen en verkeer / easter eggs |
+| F7 | pauze (het paneel blijft werken) |
+| F8 | scenario opnieuw |
+| F9 | Training / Free |
+| F10 | debug-info |
+| F11 | snel opslaan ("Quick") |
+| CTRL+1..5 | weer: helder, regen, mist, onweer, sneeuw |
+| CTRL+R / N / D | willekeurig weer (past bij maand en uur) / nacht / dag |
+| ALT+1 / 2 / 3 | F-16 flyby, duif, willekeurige easter egg (alleen in Free) |
+
+De engine gebruikte F1-F5, F9 en F11 zelf (wireframe, unlit, screenshot, immersive). Die staan in `Config/DefaultInput.ini` uit (`-DebugExecBindings`).
+
+**Scenario's** (allemaal met eigen stand, baan, maatschappij, callsign, registratie, type, vertraging, drukte, weer en tijd in de Scenarios-tab):
+
+| # | Scenario | Standaard |
+|---|---|---|
+| 1 | Pushback demo | KLM 737-800 op D57 |
+| 2 | Taxi demo | D57 naar de holding point van 24 |
+| 3 | Runway crossing | D57, de baan kiest het scenario zelf: een die nu mag en waarvan de route een baan kruist (D57 naar 36L kruist 18C/36C; naar 24, 36C of 18L niks) |
+| 4 | Towing | D57 naar een KLM-hangarplek |
+| 5 | Peak hour | 18R + 18C landen, 24 + 18L starten, druk |
+| 6 | Arrival | landing op 18R, naar D57 |
+| 7 | Departure | D57 naar 24 |
+| 8 | Emergency | MAYDAY op 18R, baan dicht voor inspectie, daarna weer open |
+
+Kiest de operator een baan zonder vertrekroute vanaf die stand, dan zegt het paneel dat meteen ("no departure route ... it goes by ..."). Voor een kruising zonder baan op de route ook. Blijft een scenariotoestel 2 minuten bij de gate staan, dan meldt het paneel dat (na 6 minuten: scenario mislukt).
+
+**Instructeur-events** (Events-tab, of `ATC.Op event <naam> start [doel] [s]`): technical issue, taxi stop, runway closure, alternative taxi route, blocked service road, go-around, crossing traffic, pushback delay. Elk met start / stop / repeat, en "Reset all".
+
+**Weer en tijd:** de map zonder scenario heeft zijn eigen zon en lucht. De eerste weer- of tijdwijziging van de operator zet een environment rig neer (zoals een scenario), vanaf dan zie je nacht, mist, regen en sneeuw echt in beeld. Overgangen duren 20 s.
+
+**VR-hulpmiddelen** (VR-tab): verrekijker (6x), ooghoogte hoger/lager, vliegtuig markeren, labels (callsign + type), beeld resetten.
+
+**Opslaan:** F11 of de Save-tab. Bestanden in `Saved/SaveGames/ATCOperator_<naam>.sav`, met versienummer (oude versies worden bijgewerkt, nieuwere geweigerd).
+
+**Console** (`ATC.Op`, ook voor tests): `status`, `panel [0-8|off]`, `key <actie>`, `slatekey [ctrl+|alt+]<toets>`, `later <s> <cmd>` (echte tijd, werkt ook in pauze), `shot <naam>` (screenshot van het paneel naar `Saved/Screenshots/ATC/`), `scenario <n> [start|stop|remove|restart|set <veld> <waarde>]`, `weather`, `time`, `wind`, `runways [list|preset <naam>]`, `runway close|open <baan>`, `egg`, `mode`, `pause`, `save`/`load [start]`/`saves`, `select`, `cmd <callsign|taxiing|held|parked|final> <opdracht>`, `density`, `rate`, `gen arrival|departure`, `event ...`, `events reset`, `vr ...`, `info [callsign]` (met de banen die de route kruist), `conflicts`, `roadblocks`, `window`.
+
+Tests: `ATCSim.Operator.*` (8). Testverslag en bekende grenzen: [Docs/Operator_QA.md](../../Docs/Operator_QA.md). UE 5.9-notities: [Docs/Operator_UE59.md](../../Docs/Operator_UE59.md).
+
 ## Nog niet gedaan
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).
 - Multiplayer (instructeur + VR).
-- Instructeurs-UI (nu console-commando's; in een Shipping-build is er geen console).
+- Het operatorpaneel op een echte tweede monitor en met een echte VR-bril testen (hier alleen met 1 monitor, `atc.OperatorWindow 2` en `-nohmd`).
 - De EHGG- en EHBK-modellen ×100 schalen, zodat de echte modellen gebruikt kunnen worden.

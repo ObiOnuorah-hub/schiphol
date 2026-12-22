@@ -115,6 +115,9 @@ struct ATCAIRCRAFT_API FRunwayCombination
 	bool bPeak = false;
 };
 
+/** Something the operator should know (UOperatorSubsystem): who, and what. */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDirectorNote, FName /*Callsign*/, const FString& /*Text*/);
+
 /** The clearance an aircraft waits for: the button on its strip (ATowerStripPanel). */
 UENUM(BlueprintType)
 enum class EATCClearance : uint8
@@ -426,7 +429,89 @@ public:
 	/** The class the traffic's aircraft are made of (the traffic mix's). */
 	TSubclassOf<AATCAircraft> GetAircraftClass() const;
 
+	// --- The operator (UOperatorSubsystem, 22-12-2026) ---
+
+	/**
+	 * Closes a runway (both ways: "24" closes 06/24) or opens it again. Closed: no line-up, takeoff or landing on it. A landing
+	 * still more than ClosedRunwayCommittedM out goes around, a closer one lands (committed), one lined up takes off. Departures
+	 * that taxi there wait at the holding point; the combinations that use it are not chosen. Crossings stay possible.
+	 */
+	void SetRunwayClosed(const FString& Runway, bool bClosed);
+	bool IsRunwayClosed(const FString& Runway) const;
+	const TSet<FString>& GetClosedRunways() const { return ClosedRunways; }
+
+	/** A landing this close (or closer) when its runway closes lands anyway. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic|Runways", meta = (Units = "m"))
+	float ClosedRunwayCommittedM = 2000.f;
+
+	/** Whether this combination lands or departs on a closed runway. */
+	bool UsesClosedRunway(int32 Combination) const;
+
+	/** This departure takes Runway ("18L") instead of its combination's from its next planning on; empty: none any more. */
+	void SetDepartureRunway(FName Callsign, const FString& Runway);
+	FString GetDepartureRunway(FName Callsign) const { return DepartureRunwayFor.FindRef(Callsign); }
+
+	/**
+	 * The simulated colleague leaves this aircraft at its holding point (the taxi demo stops there): no automatic line-up
+	 * clearance; the trainee or the operator gives it (GiveClearance). Crossings on its way are cleared as usual.
+	 */
+	void SetHoldAtHoldingPoint(FName Callsign, bool bHold);
+
+	/**
+	 * A departure parked on this gate now (the operator's scenarios): Type and Airline (nullptr / empty: as the traffic picks),
+	 * Callsign (none or in use: a new one). It departs by itself after DepartAfterSeconds (below 0: only with DepartNow).
+	 * False and OutWhy when the gate is not free or the type does not fit.
+	 */
+	bool SpawnParkedNow(FGameplayTag Stand, UAircraftTypeData* Type, const FString& Airline, FName Callsign, float DepartAfterSeconds,
+		FName* OutCallsign = nullptr, FString* OutWhy = nullptr);
+
+	/** Landings an hour from now on (the operator's density); from 0 to more the next one is planned at once. */
+	void SetArrivalsPerHour(float PerHour);
+
+	/** The runway combination chosen again now (after atc.Runways, atc.PeakHour or a closure changed), not at the next 10 s. */
+	void RefreshRunways() { UpdateRunwayCombination(); }
+
+	/** Whether this combination (atc.Runways name, or "Peak") can be used now; else OutWhy (no routes, a closed runway). */
+	bool CanUseCombination(const FString& Name, FString* OutWhy = nullptr) const;
+
+	/** A departure of this director, still parked at its gate: it pushes back now (boarding done; the path checks as usual). */
+	bool DepartNow(FName Callsign, FString* OutWhy = nullptr);
+
+	/**
+	 * One landing now: to Stand (invalid: a free gate) on Runway (empty: the one in use), of Type with Callsign or one of Airline
+	 * (null or empty: the traffic mix). False and OutWhy when the gate is taken, the runway closed or no way could be planned.
+	 */
+	bool SpawnArrivalNow(FGameplayTag Stand, const FString& Runway, UAircraftTypeData* Type, const FString& Airline, FName Callsign = NAME_None,
+		FName* OutCallsign = nullptr, FString* OutWhy = nullptr, bool bPriority = false);
+
+	/**
+	 * The swept area of a pushback: Aircraft (wingspan, length and tail of its type) along Push, tail first, every 2 m, against
+	 * every other aircraft on the ground, MarginCm to spare. Empty: clear; else who is in the way and where.
+	 */
+	FString CheckPushbackClearance(const AATCAircraft* Aircraft, const ATaxiRoute* Push, float MarginCm = 300.f) const;
+
+	/** The gate of a stand (Stand.EHAM.D57); INDEX_NONE when it is none. */
+	int32 FindGate(FGameplayTag Stand) const;
+	/** The widest wing (m) that fits on this gate's stand (GetLargestSpanM); 0: not a gate. */
+	float GetLargestSpanOnStand(const FGameplayTag& StandTag) const { const int32 Gate = FindGate(StandTag); return Gate == INDEX_NONE ? 0.f : GetLargestSpanM(Gate); }
+
+	/** Whether a gate has an aircraft or one on its way to it. */
+	bool IsGateTaken(int32 Gate) const;
+
+	/** What the operator should know: a pushback that waits for an aircraft in its way, a landing sent around for a closed runway. */
+	FOnDirectorNote OnNote;
+
 private:
+	TSet<FString> ClosedRunways;
+	TSet<FName> HoldAtHoldingPoint;
+	TMap<FName, FString> DepartureRunwayFor;
+	/** RunwayCombinations index that is available and not closed. */
+	bool IsUsableCombination(int32 Index) const;
+	/** The departure route of this aircraft from its gate: its own runway (SetDepartureRunway) or DepartureRouteOf. */
+	FGameplayTag DepartureRouteFor(FName Callsign, int32 Gate) const;
+	/** SpawnArrival without the schedule: one landing, the gate, type and airline given or chosen. */
+	bool SpawnOneArrival(int32 ForcedGate, UAircraftTypeData* ForcedType, const FString& ForcedAirline, FName ForcedCallsign, FName* OutCallsign, FString* OutWhy);
+
 	void ScheduleArrival();
 	void SpawnArrival();
 
@@ -455,6 +540,8 @@ private:
 	bool bNextOnSecond = false;
 	/** The runway of the landing being spawned now (ArrivalRouteOf); empty: ArrivalRunway. */
 	FString SpawnRunway;
+	/** SpawnArrivalNow for an emergency: first in the spawn queue. */
+	bool bSpawnPriority = false;
 
 	/** The last combination with those landings: its departures go on while the landings wait to change (DepartureRouteOf). */
 	int32 LandingCombination = INDEX_NONE;
@@ -629,6 +716,8 @@ private:
 
 	/** Aircraft whose boarding is completed: the doors are closing, the next call of Depart pushes them back. */
 	TSet<FName> BoardingDone;
+	/** Sent by the operator (DepartNow): no waiting at the gate for the departure planning, only for real conflicts. */
+	TSet<FName> OperatorDepartures;
 
 	/** The fleet's models, loaded in the background at the start and kept: a spawn never waits for its model. */
 	TSharedPtr<FStreamableHandle> FleetModels;

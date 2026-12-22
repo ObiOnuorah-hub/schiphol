@@ -1004,6 +1004,36 @@ float URoadTrafficSubsystem::AircraftNear(const FVector& Point, float Radius) co
 	return Widest;
 }
 
+bool URoadTrafficSubsystem::BlockRoadNear(const FVector& Point, float RadiusCm, FVector& OutWhere)
+{
+	if (!Roads)
+	{
+		return false;
+	}
+	double Best = FMath::Square(30000.0);
+	bool bFound = false;
+	for (const FRoadEdge& Edge : Roads->Edges)
+	{
+		for (int32 Index = 0; Index + 1 < Edge.Points.Num(); ++Index)
+		{
+			const FVector Closest = FMath::ClosestPointOnSegment(Point, Edge.Points[Index], Edge.Points[Index + 1]);
+			const double Dist = FVector::DistSquared2D(Closest, Point);
+			if (Dist < Best)
+			{
+				Best = Dist;
+				OutWhere = Closest;
+				bFound = true;
+			}
+		}
+	}
+	if (bFound)
+	{
+		RoadBlocks.Add(FVector4f(float(OutWhere.X), float(OutWhere.Y), float(OutWhere.Z), RadiusCm));
+		UE_LOG(LogATC, Display, TEXT("Road traffic: road blocked at %.0f %.0f m (%.0f m), vehicles wait before it"), OutWhere.X / 100.0, OutWhere.Y / 100.0, RadiusCm / 100.f);
+	}
+	return bFound;
+}
+
 void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<FIntPoint, TArray<int32>>& Grid)
 {
 	FCar& Car = Cars[Index];
@@ -1172,6 +1202,24 @@ void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<F
 			Limit(Line, 4);   // past its line already (under where the wing comes): on and over, not stand there
 		}
 		break;
+	}
+
+	// A road the instructor blocked (BlockRoadNear): stop before it; one that is in it already drives out
+	for (const FVector4f& Block : RoadBlocks)
+	{
+		const FVector Centre(Block.X, Block.Y, Block.Z);
+		if (FVector::DistSquared2D(Vehicle->GetActorLocation(), Centre) < FMath::Square(Block.W))
+		{
+			continue;
+		}
+		for (float At = Distance + Half; At <= FMath::Min(Distance + Half + Brake + 3000.f, Total); At += 300.f)
+		{
+			if (FVector::DistSquared2D(Vehicle->PointAt(At), Centre) < FMath::Square(Block.W))
+			{
+				Limit(At - Half - 300.f, 6);
+				break;
+			}
+		}
 	}
 
 	// Waiting too long for another vehicle or a junction (they wait for each other): go anyway, carefully

@@ -69,6 +69,12 @@ namespace ATCTaxiPlanner
 	/** The taxiway between Z and the de-icing pads south of 36C. */
 	const FName DeIcingLink(TEXT("W"));
 
+	TSet<FName>& AvoidedTaxiways()
+	{
+		static TSet<FName> Avoided;
+		return Avoided;
+	}
+
 	float StepCost(const UTaxiGraphData& Graph, const FTaxiPlanRequest& Request, int32 EdgeIndex, bool bReverse, const TSet<int32>& OwnLeadIn)
 	{
 		const FTaxiGraphEdge& Edge = Graph.Edges[EdgeIndex];
@@ -134,6 +140,11 @@ namespace ATCTaxiPlanner
 		else if (Edge.Taxiway == DeIcingLink && Graph.NearEmptyApron(EdgeIndex))
 		{
 			Factor *= 3.f;
+		}
+		// Closed for planning by the instructor: only when there is no other way
+		if (AvoidedTaxiways().Num() > 0 && AvoidedTaxiways().Contains(Edge.Taxiway))
+		{
+			Factor *= 25.f;
 		}
 		// Keep right: on the wrong one of a pair of taxiways a metre counts double. Against the one-way of A and B (the
 		// chart's standard routing; 11-12-2026 the A-apron departures drove up to 270 m against A to reach B): 20 times

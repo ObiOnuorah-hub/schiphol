@@ -40,7 +40,7 @@ ACameraPigeon::ACameraPigeon()
 
 bool ACameraPigeon::IsEnabled()
 {
-	return CVarPigeon.GetValueOnGameThread() != 0;
+	return CVarPigeon.GetValueOnGameThread() != 0 && ATCSim::AutoEasterEggsAllowed();
 }
 
 ACameraPigeon::EVariant ACameraPigeon::RollVariant()

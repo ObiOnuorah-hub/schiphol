@@ -353,14 +353,14 @@ void ATrafficDirector::UpdateRunwayCombination()
 	if (!Forced.IsEmpty())
 	{
 		Choice = RunwayCombinations.IndexOfByPredicate([&Forced](const FRunwayCombination& Combination) { return Combination.Name.Equals(Forced, ESearchCase::IgnoreCase); });
-		Choice = CombinationAvailable.IsValidIndex(Choice) && CombinationAvailable[Choice] ? Choice : INDEX_NONE;
+		Choice = IsUsableCombination(Choice) ? Choice : INDEX_NONE;
 	}
 	// No weather (user 08-12-2026): the next one every atc.RunwayRotationMinutes, in the order of the list
 	const float RotationMinutes = CVarRunwayRotationMinutes.GetValueOnGameThread();
 	if (Choice == INDEX_NONE && IsPeakHour())
 	{
 		Choice = RunwayCombinations.IndexOfByPredicate([](const FRunwayCombination& Combination) { return Combination.bPeak; });
-		Choice = CombinationAvailable.IsValidIndex(Choice) && CombinationAvailable[Choice] ? Choice : INDEX_NONE;
+		Choice = IsUsableCombination(Choice) ? Choice : INDEX_NONE;
 	}
 	if (Choice == INDEX_NONE)
 	{
@@ -369,12 +369,17 @@ void ATrafficDirector::UpdateRunwayCombination()
 	TArray<bool> NotPeak = CombinationAvailable;
 	for (int32 Index = 0; Index < NotPeak.Num() && Index < RunwayCombinations.Num(); ++Index)
 	{
-		NotPeak[Index] &= !RunwayCombinations[Index].bPeak;
+		NotPeak[Index] &= !RunwayCombinations[Index].bPeak && !UsesClosedRunway(Index);
 	}
 	if (Choice == INDEX_NONE)
 	{
 		Choice = ChooseRunwayCombination(RunwayCombinations, NotPeak, RunwayCombination, Traffic ? Traffic->WindSpeedKt : 0.f,
 			Traffic ? Traffic->WindFromDeg : 240.f, MaxTailwindKt, MaxCrosswindKt, Own);
+	}
+	// Every combination uses a closed runway (operator): the one in use stays
+	if (Choice == INDEX_NONE && ClosedRunways.Num() > 0)
+	{
+		Choice = RunwayCombination;
 	}
 	if (Choice != RunwayCombination)
 	{
@@ -435,7 +440,7 @@ void ATrafficDirector::UpdateRunwayCombination()
 int32 ATrafficDirector::CombinationAt(float Time) const
 {
 	const int32 Peak = RunwayCombinations.IndexOfByPredicate([](const FRunwayCombination& Combination) { return Combination.bPeak; });
-	return IsPeakHour(Time - Now()) && CombinationAvailable.IsValidIndex(Peak) && CombinationAvailable[Peak] ? Peak : RotationAt(Time);
+	return IsPeakHour(Time - Now()) && IsUsableCombination(Peak) ? Peak : RotationAt(Time);
 }
 
 int32 ATrafficDirector::RotationAt(float Time) const
@@ -449,7 +454,7 @@ int32 ATrafficDirector::RotationAt(float Time) const
 	for (int32 Try = 0; Try < RunwayCombinations.Num(); ++Try)
 	{
 		const int32 Index = (Step + Try) % RunwayCombinations.Num();
-		if (CombinationAvailable.IsValidIndex(Index) && CombinationAvailable[Index] && !RunwayCombinations[Index].bPeak)
+		if (IsUsableCombination(Index) && !RunwayCombinations[Index].bPeak)
 		{
 			return Index;
 		}
@@ -506,7 +511,7 @@ FGameplayTag ATrafficDirector::DepartureRouteOf(int32 Gate) const
 		for (const FString& Runway : Runways)
 		{
 			const FGameplayTag Tag = ForRunway(Of.DepartureRoute, Runway);
-			if (Tag.IsValid() && (UTrafficSubsystem::UsesDynamicRoutes() || Traffic->FindRoute(Tag)) && (Pass == 1 || !HoldsComingLandings(Gate, Runway)))
+			if (Tag.IsValid() && !IsRunwayClosed(Runway) && (UTrafficSubsystem::UsesDynamicRoutes() || Traffic->FindRoute(Tag)) && (Pass == 1 || !HoldsComingLandings(Gate, Runway)))
 			{
 				return Tag;
 			}
@@ -1318,6 +1323,17 @@ void ATrafficDirector::SpawnArrival()
 	SpawnRunway = !SecondArrivalRunway.IsEmpty() && bNextOnSecond ? SecondArrivalRunway : FString();
 	bNextOnSecond = !SecondArrivalRunway.IsEmpty() && !bNextOnSecond;
 	ON_SCOPE_EXIT { SpawnRunway.Reset(); };
+	// No landings on a closed runway (operator): this one is skipped
+	if (IsRunwayClosed(SpawnRunway.IsEmpty() ? ArrivalRunway : SpawnRunway))
+	{
+		UE_LOG(LogATC, Display, TEXT("%s: arrival skipped, runway %s is closed"), *GetName(), SpawnRunway.IsEmpty() ? *ArrivalRunway : *SpawnRunway);
+		return;
+	}
+	SpawnOneArrival(INDEX_NONE, nullptr, FString(), NAME_None, nullptr, nullptr);
+}
+
+bool ATrafficDirector::SpawnOneArrival(int32 ForcedGate, UAircraftTypeData* ForcedType, const FString& ForcedAirline, FName ForcedCallsign, FName* OutCallsign, FString* OutWhy)
+{
 	UAircraftSpawnSubsystem* Spawner = GetWorld()->GetSubsystem<UAircraftSpawnSubsystem>();
 	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	UAircraftTypeData* Type = nullptr;
@@ -1340,12 +1356,18 @@ void ATrafficDirector::SpawnArrival()
 	int32 Gate = INDEX_NONE;
 	TArray<FTransform> ArrivalWay;
 	TSet<int32> Blocked;
-	for (int32 Try = 0; Spawner && Traffic && Try < 8 && Gate == INDEX_NONE; ++Try)
+	for (int32 Try = 0; Spawner && Traffic && Try < (ForcedGate != INDEX_NONE ? 1 : 8) && Gate == INDEX_NONE; ++Try)
 	{
-		const int32 Candidate = PickFreeGate(true, Blocked);
+		const int32 Candidate = ForcedGate != INDEX_NONE ? ForcedGate : PickFreeGate(true, Blocked);
 		if (Candidate == INDEX_NONE || !PickType(Candidate, Type, Airlines))
 		{
 			break;
+		}
+		// The operator's type and airline (SpawnArrivalNow)
+		Type = ForcedType ? ForcedType : Type;
+		if (!ForcedAirline.IsEmpty())
+		{
+			Airlines = { ForcedAirline };
 		}
 		const FGameplayTag Tag = ArrivalRouteOf(Gates[Candidate].ArrivalRoute);
 		const ATaxiRoute* Route = nullptr;
@@ -1406,11 +1428,16 @@ void ATrafficDirector::SpawnArrival()
 	{
 		DropPlanned();
 		UE_LOG(LogATC, Display, TEXT("%s: arrival skipped, no free gate"), *GetName());
-		return;
+		if (OutWhy)
+		{
+			*OutWhy = ForcedGate != INDEX_NONE ? FString::Printf(TEXT("no way to %s from runway %s, or something stands in its way (see the log)"),
+				*Gates[ForcedGate].Stand.ToString(), SpawnRunway.IsEmpty() ? *ArrivalRunway : *SpawnRunway) : TEXT("no free gate");
+		}
+		return false;
 	}
 	FAircraftSpawnRequest Request;
 	Request.Type = Type;
-	Request.Callsign = Spawner->MakeCallsign(Airlines);
+	Request.Callsign = !ForcedCallsign.IsNone() && !Spawner->IsCallsignInUse(ForcedCallsign) ? ForcedCallsign : Spawner->MakeCallsign(Airlines);
 	Request.AircraftClass = TrafficMix->AircraftClass.LoadSynchronous();
 	Request.RouteTag = ArrivalRouteOf(Gates[Gate].ArrivalRoute);
 	if (bPlanned)
@@ -1456,11 +1483,20 @@ void ATrafficDirector::SpawnArrival()
 	}
 	Request.bRemoveAtRouteEnd = false;
 	GateOf.Add(Request.Callsign, Gate);
+	Request.bPriority = bSpawnPriority;
 	if (Spawner->RequestSpawn(Request).IsNone())
 	{
 		GateOf.Remove(Request.Callsign);
 		DropPlanned();
-		return;
+		if (OutWhy)
+		{
+			*OutWhy = TEXT("the spawn manager refused it (see the log)");
+		}
+		return false;
+	}
+	if (OutCallsign)
+	{
+		*OutCallsign = Request.Callsign;
 	}
 	TaxiWays.Add(Request.Callsign, MoveTemp(ArrivalWay));
 	if (GateUses.IsValidIndex(Gate))
@@ -1480,6 +1516,7 @@ void ATrafficDirector::SpawnArrival()
 		Traffic->BroadcastAircraftEvent(nullptr, TAG_ATC_Event_Traffic_GateAssigned, FString::Printf(TEXT("%s %s"), *Request.Callsign.ToString(),
 			*Gates[Gate].Stand.ToString()));
 	}
+	return true;
 }
 
 void ATrafficDirector::HandleSpawned(AATCAircraft* Aircraft, FName Callsign)
@@ -1521,7 +1558,7 @@ void ATrafficDirector::PrePlanNext()
 		{
 			continue;   // gone, on its way already, or towed to a hangar: the next one
 		}
-		Traffic->PrepareDepartureRoute(Aircraft, Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption), DepartureRouteOf(*Gate));
+		Traffic->PrepareDepartureRoute(Aircraft, Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption), DepartureRouteFor(Callsign, *Gate));
 		return;
 	}
 }
@@ -1534,6 +1571,12 @@ void ATrafficDirector::Depart(FName Callsign)
 	const int32* Gate = GateOf.Find(Callsign);
 	// Not while it is towed back onto its gate from a hangar (UHangarTowSubsystem): TowedOntoGate plans its departure
 	if (!bRunning || !Aircraft || !Gate || TowingIn.Contains(Callsign))
+	{
+		return;
+	}
+	// Already on its way (the operator's DepartNow, then its own turnaround timer): nothing more to do
+	const EPushbackState PushNow = Aircraft->PushbackController->GetState();
+	if (PushNow != EPushbackState::Parked && PushNow != EPushbackState::Completed)
 	{
 		return;
 	}
@@ -1567,7 +1610,7 @@ void ATrafficDirector::Depart(FName Callsign)
 		return;
 	}
 	UpdateRunwayCombination();
-	const FGameplayTag DepartureRoute = DepartureRouteOf(*Gate);
+	const FGameplayTag DepartureRoute = DepartureRouteFor(Callsign, *Gate);
 	// Its way from the stand, planned once and kept while it waits (again only when its runway changed before the pushback).
 	// With it the pushback that suits that runway: the stand's own or one the planner made (step C)
 	ATaxiRoute* Push = Aircraft->Identity->Stand ? Aircraft->Identity->Stand->FindPushbackRoute(Gates[*Gate].PushbackOption) : nullptr;
@@ -1607,7 +1650,10 @@ void ATrafficDirector::Depart(FName Callsign)
 		Taxiing += Other && Other != Aircraft && !Other->IsTakingOff() && ((bPushing && Other->Identity->AssignedTaxiRoute.ToString().EndsWith(Runway))
 			|| (bTaxiingOut && Other->TaxiController->GetState() != ETaxiState::Arrived)) ? 1 : 0;
 	}
-	bPathClear = bPathClear && (MaxDeparturesTaxiing <= 0 || Taxiing < MaxDeparturesTaxiing);
+	// The operator's departure (a training scenario) does not wait for the planning: not for the others to the same runway,
+	// nor for landings that come later (they wait for it, DepartsAgainst). It does for landings on its runway the other way now
+	const bool bOperator = OperatorDepartures.Contains(Callsign);
+	bPathClear = bPathClear && (bOperator || MaxDeparturesTaxiing <= 0 || Taxiing < MaxDeparturesTaxiing);
 
 	// Never against the landings: with landings on 06 a gate whose only route goes to 24 waits at the gate until the runways
 	// change (06 and 24 are the same runway, the Kaagbaan)
@@ -1619,7 +1665,7 @@ void ATrafficDirector::Depart(FName Callsign)
 	}
 	// Nor when it would keep the coming landings the other way waiting too long and no other runway is better now: the next
 	// combination gives it one
-	else if (HoldsComingLandings(*Gate, Runway.RightChop(4)))
+	else if (!bOperator && HoldsComingLandings(*Gate, Runway.RightChop(4)))
 	{
 		UE_LOG(LogATC, Display, TEXT("%s waits at the gate: on %s (%.0f min to its takeoff) it would keep the coming landings the other way waiting"),
 			*Callsign.ToString(), *Runway.RightChop(4), ExpectedTaxiMinutes(*Gate, Runway.RightChop(4)));
@@ -1649,10 +1695,12 @@ void ATrafficDirector::Depart(FName Callsign)
 		{
 			UE_LOG(LogATC, Display, TEXT("%s: pushback waits, %s stands in the way (%d places checked)"), *Callsign.ToString(),
 				*InTheWay->Identity->Callsign.ToString(), Way.Num());
+			OnNote.Broadcast(Callsign, FString::Printf(TEXT("pushback waits: %s stands in its way"), *InTheWay->Identity->Callsign.ToString()));
 		}
 		else if (!Oncoming.IsNone())
 		{
 			UE_LOG(LogATC, Display, TEXT("%s: pushback waits, %s comes the other way over the platform"), *Callsign.ToString(), *Oncoming.ToString());
+			OnNote.Broadcast(Callsign, FString::Printf(TEXT("pushback waits: %s comes the other way over the platform"), *Oncoming.ToString()));
 		}
 		bPathClear = Taxi && !InTheWay && Oncoming.IsNone();
 		if (bPathClear)
@@ -1701,6 +1749,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 	{
 		GateOf.Remove(Callsign);
 		BoardingDone.Remove(Callsign);
+		OperatorDepartures.Remove(Callsign);
 	}
 	// Waiting at a stop bar: the simulated colleague clears it after a moment
 	else if (EventTag == TAG_ATC_Event_Taxi_StopReached && bAutoClearances && Detail.Contains(TEXT("waiting for clearance")))
@@ -1731,6 +1780,7 @@ void ATrafficDirector::HandleAircraftEvent(AActor* Actor, FName Callsign, FGamep
 		GateOf.Remove(Callsign);
 		TowingIn.Remove(Callsign);
 		DepartingTo.Remove(Callsign);
+		OperatorDepartures.Remove(Callsign);
 		TaxiWays.Remove(Callsign);
 	}
 	// A landing appears on final (it may have waited for its runway exit): its runway stays closed for crossings from now
@@ -1765,6 +1815,26 @@ void ATrafficDirector::TryClear(FName Callsign, FString StopName)
 	const TArray<FString> Runways = RunwaysOf(StopName);
 	const float Since = HoldingSince.FindOrAdd(Callsign, Now());
 	const bool bDeparture = StopName.StartsWith(TEXT("Holding point"));
+	// Left at its holding point by the operator (the taxi demo): the trainee or the operator clears it
+	if (bDeparture && HoldAtHoldingPoint.Contains(Callsign))
+	{
+		HoldingSince.Remove(Callsign);
+		return;
+	}
+	// A closed runway (operator): no line-up until it opens again; crossings go on
+	if (bDeparture && Runways.ContainsByPredicate([this](const FString& Runway) { return IsRunwayClosed(Runway); }))
+	{
+		const FString Why = FString::Printf(TEXT("runway %s is closed"), *FString::Join(Runways, TEXT("/")));
+		if (RunwayWaitLogged.FindRef(Callsign) != Why)
+		{
+			RunwayWaitLogged.Add(Callsign, Why);
+			UE_LOG(LogATC, Display, TEXT("%s: %s waits at %s: %s"), *GetName(), *Callsign.ToString(), *StopName, *Why);
+			OnNote.Broadcast(Callsign, FString::Printf(TEXT("waits at %s: %s"), *StopName, *Why));
+		}
+		FTimerHandle Handle;
+		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign, StopName]() { TryClear(Callsign, StopName); }), 5.f, false);
+		return;
+	}
 	const EWakeCategory Wake = Aircraft->AircraftType ? Aircraft->AircraftType->WakeCategory : EWakeCategory::Medium;
 	float FreeAt = 0.f;
 	for (const FString& Runway : Runways)
@@ -1927,6 +1997,17 @@ bool ATrafficDirector::GiveClearance(AATCAircraft* Aircraft)
 		return false;
 	}
 	const FName Callsign = Aircraft->Identity->Callsign;
+	// Not onto a closed runway (operator): no line-up or takeoff from the holding point, no landing further out than committed
+	const FString Waiting = Aircraft->TaxiController->GetWaitingStopName();
+	const FString Landing = Aircraft->IsLanding() && Aircraft->GetLandingRoute() ? Aircraft->GetLandingRoute()->RouteTag.ToString() : FString();
+	const FString ClosedFor = (Clearance == EATCClearance::LineUp || Clearance == EATCClearance::Takeoff) && Waiting.StartsWith(TEXT("Holding point ")) ? Waiting.RightChop(14)
+		: Clearance == EATCClearance::Land && Landing.Contains(TEXT(".Arr")) && Aircraft->GetLandingToGoM() > ClosedRunwayCommittedM
+		? Landing.Mid(Landing.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 4) : FString();
+	if (!ClosedFor.IsEmpty() && IsRunwayClosed(ClosedFor))
+	{
+		OnNote.Broadcast(Callsign, FString::Printf(TEXT("no %s clearance: runway %s is closed"), *ClearanceLabel(Clearance), *ClosedFor));
+		return false;
+	}
 	UE_LOG(LogATC, Display, TEXT("%s: clearance %s for %s%s"), *GetName(), *ClearanceLabel(Clearance), *Callsign.ToString(), bAutoClearances ? TEXT(" (AUTO)") : TEXT(""));
 	switch (Clearance)
 	{
@@ -1987,6 +2068,21 @@ void ATrafficDirector::UpdateClearances()
 	for (AActor* Actor : Traffic->GetAllAircraft())
 	{
 		AATCAircraft* Aircraft = Cast<AATCAircraft>(Actor);
+		// Its runway was closed (operator): still further out than committed, a missed approach (cleared or not)
+		if (ClosedRunways.Num() > 0 && Aircraft && Aircraft->IsLanding() && !Aircraft->IsOnRunway() && !Aircraft->IsGoingAround()
+			&& Aircraft->GetLandingToGoM() > ClosedRunwayCommittedM && Aircraft->GetLandingRoute())
+		{
+			const FString Tag = Aircraft->GetLandingRoute()->RouteTag.ToString();
+			const int32 Arr = Tag.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+			if (Arr != INDEX_NONE && IsRunwayClosed(Tag.Mid(Arr + 4)))
+			{
+				UE_LOG(LogATC, Display, TEXT("%s: %s goes around, runway %s is closed (%.1f km out)"), *GetName(), *Aircraft->Identity->Callsign.ToString(),
+					*Tag.Mid(Arr + 4), Aircraft->GetLandingToGoM() / 1000.f);
+				OnNote.Broadcast(Aircraft->Identity->Callsign, FString::Printf(TEXT("goes around: runway %s is closed"), *Tag.Mid(Arr + 4)));
+				Aircraft->GoAround(TEXT("runway closed"));
+				continue;
+			}
+		}
 		const EATCClearance Pending = PendingClearance(Aircraft);
 		if (Pending == EATCClearance::Land)
 		{
@@ -2142,4 +2238,347 @@ void ATrafficDirector::DropTowGate(FName Callsign)
 TSubclassOf<AATCAircraft> ATrafficDirector::GetAircraftClass() const
 {
 	return TrafficMix ? TrafficMix->AircraftClass.LoadSynchronous() : nullptr;
+}
+
+// --- The operator (UOperatorSubsystem, 22-12-2026) ---
+
+bool ATrafficDirector::IsRunwayClosed(const FString& Runway) const
+{
+	return !Runway.IsEmpty() && ClosedRunways.Num() > 0 && (ClosedRunways.Contains(Runway) || ClosedRunways.Contains(OtherWay(Runway)));
+}
+
+void ATrafficDirector::SetRunwayClosed(const FString& Runway, bool bClosed)
+{
+	if (Runway.IsEmpty() || bClosed == IsRunwayClosed(Runway))
+	{
+		return;
+	}
+	if (bClosed)
+	{
+		ClosedRunways.Add(Runway);
+	}
+	else
+	{
+		ClosedRunways.Remove(Runway);
+		ClosedRunways.Remove(OtherWay(Runway));
+	}
+	UE_LOG(LogATC, Display, TEXT("%s: runway %s/%s %s"), *GetName(), *Runway, *OtherWay(Runway), bClosed ? TEXT("closed") : TEXT("open again"));
+	if (bRunning)
+	{
+		UpdateRunwayCombination();
+		// Waiting departures look again now (a reopened runway)
+		if (!bClosed && bAutoClearances)
+		{
+			SetAutoClearances(true);
+		}
+	}
+}
+
+bool ATrafficDirector::UsesClosedRunway(int32 Combination) const
+{
+	if (ClosedRunways.Num() == 0 || !RunwayCombinations.IsValidIndex(Combination))
+	{
+		return false;
+	}
+	const FRunwayCombination& Of = RunwayCombinations[Combination];
+	if (IsRunwayClosed(Of.Arrival) || IsRunwayClosed(Of.SecondArrival))
+	{
+		return true;
+	}
+	// The departure runways: the gates' own ones, or what the combination makes of them
+	TSet<FString> Own;
+	for (const FTrafficGate& Gate : Gates)
+	{
+		const FString Route = Gate.DepartureRoute.ToString();
+		const int32 Rwy = Route.Find(TEXT(".Rwy"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+		if (Rwy != INDEX_NONE)
+		{
+			Own.Add(Route.Mid(Rwy + 4));
+		}
+	}
+	for (const FString& Runway : Own)
+	{
+		const FString* Swap = Of.Departures.Find(Runway);
+		if (IsRunwayClosed(Swap ? *Swap : Runway))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ATrafficDirector::IsUsableCombination(int32 Index) const
+{
+	return CombinationAvailable.IsValidIndex(Index) && CombinationAvailable[Index] && !UsesClosedRunway(Index);
+}
+
+void ATrafficDirector::SetArrivalsPerHour(float PerHour)
+{
+	const bool bWasOff = ArrivalsPerHour <= 0.f;
+	ArrivalsPerHour = FMath::Max(PerHour, 0.f);
+	if (bRunning && ArrivalsPerHour > 0.f && (bWasOff || !GetWorldTimerManager().IsTimerActive(ArrivalTimer)))
+	{
+		ScheduleArrival();
+	}
+	else if (ArrivalsPerHour <= 0.f)
+	{
+		GetWorldTimerManager().ClearTimer(ArrivalTimer);
+	}
+}
+
+bool ATrafficDirector::CanUseCombination(const FString& Name, FString* OutWhy) const
+{
+	const bool bPeak = Name.Equals(TEXT("Peak"), ESearchCase::IgnoreCase);
+	const int32 Index = RunwayCombinations.IndexOfByPredicate([&Name, bPeak](const FRunwayCombination& Combination)
+	{
+		return bPeak ? Combination.bPeak : Combination.Name.Equals(Name, ESearchCase::IgnoreCase);
+	});
+	const FString Why = Index == INDEX_NONE ? FString::Printf(TEXT("no runway combination %s"), *Name)
+		: bRunning && CombinationAvailable.IsValidIndex(Index) && !CombinationAvailable[Index] ? FString::Printf(TEXT("the map has no landing routes for %s"), *RunwayCombinations[Index].Arrival)
+		: UsesClosedRunway(Index) ? FString::Printf(TEXT("%s uses a closed runway"), *RunwayCombinations[Index].Name) : FString();
+	if (OutWhy)
+	{
+		*OutWhy = Why;
+	}
+	return Why.IsEmpty();
+}
+
+void ATrafficDirector::SetHoldAtHoldingPoint(FName Callsign, bool bHold)
+{
+	if (bHold)
+	{
+		HoldAtHoldingPoint.Add(Callsign);
+	}
+	else
+	{
+		HoldAtHoldingPoint.Remove(Callsign);
+	}
+}
+
+void ATrafficDirector::SetDepartureRunway(FName Callsign, const FString& Runway)
+{
+	if (Runway.IsEmpty())
+	{
+		DepartureRunwayFor.Remove(Callsign);
+	}
+	else
+	{
+		DepartureRunwayFor.Add(Callsign, Runway);
+	}
+}
+
+FGameplayTag ATrafficDirector::DepartureRouteFor(FName Callsign, int32 Gate) const
+{
+	if (const FString* Runway = DepartureRunwayFor.Find(Callsign))
+	{
+		const FGameplayTag Tag = ForRunway(Gates[Gate].DepartureRoute, *Runway);
+		if (Tag.IsValid())
+		{
+			return Tag;
+		}
+	}
+	return DepartureRouteOf(Gate);
+}
+
+bool ATrafficDirector::DepartNow(FName Callsign, FString* OutWhy)
+{
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const AATCAircraft* Aircraft = Traffic ? Cast<AATCAircraft>(Traffic->FindAircraft(Callsign)) : nullptr;
+	const FString Why = !bRunning ? TEXT("the traffic does not run") : !Aircraft ? TEXT("no such aircraft")
+		: !GateOf.Contains(Callsign) ? TEXT("not one of the traffic's aircraft at a gate")
+		: Aircraft->PushbackController->GetState() != EPushbackState::Parked ? TEXT("already on its way")
+		: TowingIn.Contains(Callsign) ? TEXT("being towed onto its gate") : FString();
+	if (!Why.IsEmpty())
+	{
+		if (OutWhy)
+		{
+			*OutWhy = Why;
+		}
+		return false;
+	}
+	BoardingDone.Add(Callsign);
+	OperatorDepartures.Add(Callsign);
+	Depart(Callsign);
+	return true;
+}
+
+bool ATrafficDirector::SpawnParkedNow(FGameplayTag StandTag, UAircraftTypeData* Type, const FString& Airline, FName Callsign, float DepartAfterSeconds,
+	FName* OutCallsign, FString* OutWhy)
+{
+	auto Fail = [OutWhy](const FString& Why)
+	{
+		if (OutWhy)
+		{
+			*OutWhy = Why;
+		}
+		return false;
+	};
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	UAircraftSpawnSubsystem* Spawner = GetWorld()->GetSubsystem<UAircraftSpawnSubsystem>();
+	if (!bRunning || !Traffic || !Spawner || !TrafficMix)
+	{
+		return Fail(TEXT("the traffic does not run"));
+	}
+	const int32 Gate = FindGate(StandTag);
+	if (Gate == INDEX_NONE)
+	{
+		return Fail(FString::Printf(TEXT("%s is not a gate of the traffic"), *StandTag.ToString()));
+	}
+	if (IsGateTaken(Gate) || IsSharedStandTaken(Gate))
+	{
+		return Fail(FString::Printf(TEXT("%s is taken"), *StandTag.ToString()));
+	}
+	UAircraftTypeData* Chosen = Type;
+	TArray<FString> Airlines;
+	if (!Airline.IsEmpty())
+	{
+		Airlines.Add(Airline);
+	}
+	if (!Chosen)
+	{
+		TArray<FString> Picked;
+		if (!PickType(Gate, Chosen, Picked) || !Chosen)
+		{
+			return Fail(FString::Printf(TEXT("no type of the traffic fits on %s"), *StandTag.ToString()));
+		}
+		Airlines = Airlines.Num() > 0 ? Airlines : Picked;
+	}
+	if (Chosen->WingspanM > GetLargestSpanM(Gate))
+	{
+		return Fail(FString::Printf(TEXT("a %s (%.0f m wing) does not fit on %s (%.0f m)"), *Chosen->ICAOType.ToString(), Chosen->WingspanM, *StandTag.ToString(), GetLargestSpanM(Gate)));
+	}
+	if (Airlines.Num() == 0)
+	{
+		Airlines.Add(TEXT("KLM"));
+	}
+	FAircraftSpawnRequest Request;
+	Request.Type = Chosen;
+	Request.Callsign = !Callsign.IsNone() && !Spawner->IsCallsignInUse(Callsign) ? Callsign : Spawner->MakeCallsign(Airlines);
+	Request.AircraftClass = TrafficMix->AircraftClass.LoadSynchronous();
+	Request.StandTag = Gates[Gate].Stand;
+	Request.RouteTag = Gates[Gate].DepartureRoute;
+	Request.bRemoveAtRouteEnd = true;
+	Request.RemoveDelaySeconds = LineUpSeconds;
+	GateOf.Add(Request.Callsign, Gate);
+	// The map's parked model on the gate makes way for it (and comes back when it leaves)
+	if (Gates[Gate].ParkedModels.Num() > 0 && !EmptiedGates.Contains(Gate))
+	{
+		ParkedModelStandIns.Add(Request.Callsign);
+	}
+	if (Spawner->RequestSpawn(Request).IsNone())
+	{
+		GateOf.Remove(Request.Callsign);
+		ParkedModelStandIns.Remove(Request.Callsign);
+		return Fail(FString::Printf(TEXT("the spawner refused %s on %s"), *Request.Callsign.ToString(), *StandTag.ToString()));
+	}
+	if (GateUses.IsValidIndex(Gate))
+	{
+		++GateUses[Gate];
+	}
+	const FName Spawned = Request.Callsign;
+	if (DepartAfterSeconds >= 0.f)
+	{
+		FTimerHandle Handle;
+		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Spawned]() { BoardingDone.Add(Spawned); Depart(Spawned); }),
+			FMath::Max(DepartAfterSeconds, 0.1f), false);
+	}
+	UE_LOG(LogATC, Display, TEXT("%s: %s (%s) parked on %s for the operator%s"), *GetName(), *Spawned.ToString(), *Chosen->ICAOType.ToString(), *StandTag.ToString(),
+		DepartAfterSeconds >= 0.f ? *FString::Printf(TEXT(", departs in %.0f s"), DepartAfterSeconds) : TEXT(""));
+	if (OutCallsign)
+	{
+		*OutCallsign = Spawned;
+	}
+	return true;
+}
+
+bool ATrafficDirector::SpawnArrivalNow(FGameplayTag Stand, const FString& Runway, UAircraftTypeData* Type, const FString& Airline, FName Callsign,
+	FName* OutCallsign, FString* OutWhy, bool bPriority)
+{
+	auto Fail = [OutWhy](const FString& Why)
+	{
+		if (OutWhy)
+		{
+			*OutWhy = Why;
+		}
+		return false;
+	};
+	if (!bRunning)
+	{
+		return Fail(TEXT("the traffic does not run"));
+	}
+	UpdateRunwayCombination();
+	const int32 Gate = Stand.IsValid() ? FindGate(Stand) : INDEX_NONE;
+	if (Stand.IsValid() && Gate == INDEX_NONE)
+	{
+		return Fail(FString::Printf(TEXT("%s is not a gate of the traffic"), *Stand.ToString()));
+	}
+	if (Gate != INDEX_NONE && (IsGateTaken(Gate) || IsSharedStandTaken(Gate)))
+	{
+		return Fail(FString::Printf(TEXT("%s is taken"), *Stand.ToString()));
+	}
+	if (Gate != INDEX_NONE && Type && Type->WingspanM > GetLargestSpanM(Gate))
+	{
+		return Fail(FString::Printf(TEXT("a %s (%.0f m wing) does not fit on %s (%.0f m)"), *Type->ICAOType.ToString(), Type->WingspanM, *Stand.ToString(), GetLargestSpanM(Gate)));
+	}
+	SpawnRunway = Runway;
+	bSpawnPriority = bPriority;
+	ON_SCOPE_EXIT { SpawnRunway.Reset(); bSpawnPriority = false; };
+	const FString Landing = SpawnRunway.IsEmpty() ? ArrivalRunway : SpawnRunway;
+	if (IsRunwayClosed(Landing))
+	{
+		return Fail(FString::Printf(TEXT("runway %s is closed"), *Landing));
+	}
+	return SpawnOneArrival(Gate, Type, Airline, Callsign, OutCallsign, OutWhy);
+}
+
+FString ATrafficDirector::CheckPushbackClearance(const AATCAircraft* Aircraft, const ATaxiRoute* Push, float MarginCm) const
+{
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	if (!Aircraft || !Push || !Traffic)
+	{
+		return !Push ? TEXT("no pushback route") : TEXT("no aircraft");
+	}
+	TArray<FTransform> Poses;
+	AddPoses(Push, 0.f, BIG_NUMBER, Aircraft->AircraftType, true, Poses);
+	for (AActor* Actor : Traffic->GetAllAircraft())
+	{
+		const AATCAircraft* Other = Cast<AATCAircraft>(Actor);
+		if (!Other || Other == Aircraft || Other->IsTakingOff() || (Other->IsLanding() && !Other->IsOnRunway()))
+		{
+			continue;
+		}
+		for (int32 Index = 0; Index < Poses.Num(); ++Index)
+		{
+			if (UTaxiNetworkSubsystem::Overlap(Aircraft->AircraftType, Poses[Index], Other, MarginCm))
+			{
+				return FString::Printf(TEXT("%s (%s) is in the swept area of the pushback, %.0f m along it (wing %.0f m, length %.0f m, %.0f m to spare)"),
+					*Other->Identity->Callsign.ToString(), Other->AircraftType ? *Other->AircraftType->ICAOType.ToString() : TEXT("?"), Index * 2.f,
+					Aircraft->AircraftType ? Aircraft->AircraftType->WingspanM : 0.f, Aircraft->AircraftType ? Aircraft->AircraftType->LengthM : 0.f, MarginCm / 100.f);
+			}
+		}
+	}
+	return FString();
+}
+
+int32 ATrafficDirector::FindGate(FGameplayTag Stand) const
+{
+	return Gates.IndexOfByPredicate([&Stand](const FTrafficGate& Gate) { return Gate.Stand == Stand; });
+}
+
+bool ATrafficDirector::IsGateTaken(int32 Gate) const
+{
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const AStand* Stand = Traffic && Gates.IsValidIndex(Gate) ? Traffic->FindStand(Gates[Gate].Stand) : nullptr;
+	if (!Stand || Stand->GetOccupant())
+	{
+		return true;
+	}
+	for (const TPair<FName, int32>& Pair : GateOf)
+	{
+		if (Pair.Value == Gate)
+		{
+			return true;
+		}
+	}
+	return false;
 }

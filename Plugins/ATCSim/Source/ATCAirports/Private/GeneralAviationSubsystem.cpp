@@ -18,6 +18,7 @@
 #include "TaxiPlanner.h"
 #include "TaxiRoute.h"
 #include "TrafficDirector.h"
+#include "TowerStripPanel.h"
 #include "TrafficSubsystem.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -353,7 +354,18 @@ float UGeneralAviationSubsystem::OostbaanLengthM() const
 FName UGeneralAviationSubsystem::RunwayFor(const UAircraftTypeData* Type, bool bLanding, FString* OutWhy) const
 {
 	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
-	return PickRunway(Type, bLanding, Traffic ? Traffic->WindFromDeg : 240.f, OostbaanLengthM(), OutWhy);
+	const FName Runway = PickRunway(Type, bLanding, Traffic ? Traffic->WindFromDeg : 240.f, OostbaanLengthM(), OutWhy);
+	// Closed by the operator (UOperatorSubsystem): not now
+	const ATrafficDirector* Director = ATowerStripPanel::FindDirector(GetWorld());
+	if (!Runway.IsNone() && Director && Director->IsRunwayClosed(Runway.ToString()))
+	{
+		if (OutWhy)
+		{
+			*OutWhy = FString::Printf(TEXT("runway %s is closed"), *Runway.ToString());
+		}
+		return NAME_None;
+	}
+	return Runway;
 }
 
 void UGeneralAviationSubsystem::Say(FName Callsign, bool bPilot, const FString& Text)

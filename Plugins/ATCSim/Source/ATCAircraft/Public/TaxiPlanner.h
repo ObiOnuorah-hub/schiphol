@@ -213,6 +213,12 @@ namespace ATCTaxiPlanner
 	 */
 	ATCAIRCRAFT_API FTaxiPlan FindRoute(const UTaxiGraphData& Graph, const FTaxiPlanRequest& Request);
 
+	/**
+	 * Taxiways closed for planning by the instructor ("alternative taxi route", UOperatorSubsystem, 22-12-2026): a route planned
+	 * from now on takes them only when there is no other way (25 times the cost, never a dead end). Routes planned before stay.
+	 */
+	ATCAIRCRAFT_API TSet<FName>& AvoidedTaxiways();
+
 	/** Cost (cm) of driving a whole edge that way for this request; below zero: not allowed. OwnLeadIn: OwnLeadInEdges. */
 	ATCAIRCRAFT_API float StepCost(const UTaxiGraphData& Graph, const FTaxiPlanRequest& Request, int32 Edge, bool bReverse, const TSet<int32>& OwnLeadIn);
 

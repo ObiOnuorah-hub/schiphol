@@ -45,6 +45,15 @@ public:
 	/** The roads it drives on (null without DA_Roads_<map>). */
 	const URoadNetworkData* GetRoads() const { return Roads; }
 
+	/**
+	 * The instructor blocks a service road (UOperatorSubsystem, 22-12-2026): on the road closest to Point (within 300 m) a stretch
+	 * of RadiusCm; vehicles stop before it and wait until ClearRoadBlocks (one inside it drives out). False: no road there.
+	 */
+	bool BlockRoadNear(const FVector& Point, float RadiusCm, FVector& OutWhere);
+	void ClearRoadBlocks() { RoadBlocks.Reset(); }
+	/** Centre (XYZ) and radius (W) of each blocked stretch. */
+	const TArray<FVector4f>& GetRoadBlocks() const { return RoadBlocks; }
+
 	/** How far a vehicle keeps to the right of the middle of a two-way road (cm). */
 	static constexpr float LaneOffsetCm = 170.f;
 
@@ -67,6 +76,8 @@ public:
 	void RemoveErrand(const AGroundVehicle* Vehicle);
 
 private:
+	TArray<FVector4f> RoadBlocks;
+
 	/** A junction it passes on its route: one or more nodes close together, taken one vehicle at a time. */
 	struct FPass
 	{

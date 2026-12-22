@@ -37,6 +37,11 @@
 			"LoadingPhase": "Default"
 		},
 		{
+			"Name": "ATCOperator",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
 			"Name": "ATCSimEditor",
 			"Type": "Editor",
 			"LoadingPhase": "PostEngineInit"
