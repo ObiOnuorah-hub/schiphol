@@ -63,7 +63,7 @@ int32 UAircraftLightsComponent::GetNumLights() const
 	return Lamps ? Lamps->GetInstanceCount() : 0;
 }
 
-void UAircraftLightsComponent::Setup(const FAircraftLightPoints& Points)
+void UAircraftLightsComponent::Setup(const FAircraftLightPoints& Points, bool bDoubleStrobe)
 {
 	const UWorld* World = GetWorld();
 	if (!Points.IsSet() || !World || !World->IsGameWorld() || (Lamps && Placed.Wingtip == Points.Wingtip && Placed.Tail == Points.Tail && Placed.Top == Points.Top))
@@ -101,20 +101,27 @@ void UAircraftLightsComponent::Setup(const FAircraftLightPoints& Points)
 
 	const FLinearColor Red(1.f, 0.03f, 0.02f), Green(0.02f, 1.f, 0.12f), White(1.f, 0.96f, 0.9f), Cold(0.92f, 0.96f, 1.f), Beacon(1.f, 0.04f, 0.02f);
 	const FVector Right = Points.Wingtip, Left(Points.Wingtip.X, -Points.Wingtip.Y, Points.Wingtip.Z);
-	AddLight(EKind::Navigation, Left + FVector(15.f, 0.f, 6.f), Red, 0.7f);
-	AddLight(EKind::Navigation, Right + FVector(15.f, 0.f, 6.f), Green, 0.7f);
-	AddLight(EKind::Navigation, Points.Tail, White, 0.65f);
-	AddLight(EKind::Beacon, Points.Top, Beacon, 0.9f, 1.2f, FlashPhase, 0.14f);
-	AddLight(EKind::Beacon, Points.Belly, Beacon, 0.9f, 1.2f, FlashPhase + 0.5f, 0.14f);
-	AddLight(EKind::Strobe, Left, Cold, 1.25f, 1.1f, FlashPhase, 0.07f);
-	AddLight(EKind::Strobe, Right, Cold, 1.25f, 1.1f, FlashPhase, 0.07f);
-	AddLight(EKind::Strobe, Points.Tail + FVector(0.f, 0.f, 12.f), Cold, 1.f, 1.1f, FlashPhase + 0.12f, 0.07f);
+	// Sizes (user 22-12-2026: "brighter and more real"): the size also sets the brightness (M_AircraftLight)
+	AddLight(EKind::Navigation, Left + FVector(15.f, 0.f, 6.f), Red, 0.85f);
+	AddLight(EKind::Navigation, Right + FVector(15.f, 0.f, 6.f), Green, 0.85f);
+	AddLight(EKind::Navigation, Points.Tail, White, 0.8f);
+	// The red beacons: about 50 flashes a minute, top and belly in turn
+	AddLight(EKind::Beacon, Points.Top, Beacon, 1.05f, 1.2f, FlashPhase, 0.14f);
+	AddLight(EKind::Beacon, Points.Belly, Beacon, 1.05f, 1.2f, FlashPhase + 0.5f, 0.14f);
+	// The white strobes on the wingtips and the tail: one short flash a second, Airbus and Embraer a double flash
+	for (int32 Flash = 0; Flash < (bDoubleStrobe ? 2 : 1); ++Flash)
+	{
+		const float Later = Flash * 0.11f;
+		AddLight(EKind::Strobe, Left, Cold, 1.5f, 1.1f, FlashPhase + Later, 0.05f);
+		AddLight(EKind::Strobe, Right, Cold, 1.5f, 1.1f, FlashPhase + Later, 0.05f);
+	}
+	AddLight(EKind::Strobe, Points.Tail + FVector(0.f, 0.f, 12.f), Cold, 1.2f, 1.1f, FlashPhase + 0.3f, 0.05f);
 	if (!Points.WingRoot.IsZero())
 	{
-		AddLight(EKind::Landing, Points.WingRoot, White, 1.5f);
-		AddLight(EKind::Landing, FVector(Points.WingRoot.X, -Points.WingRoot.Y, Points.WingRoot.Z), White, 1.5f);
+		AddLight(EKind::Landing, Points.WingRoot, White, 1.8f);
+		AddLight(EKind::Landing, FVector(Points.WingRoot.X, -Points.WingRoot.Y, Points.WingRoot.Z), White, 1.8f);
 	}
-	AddLight(EKind::Taxi, Points.NoseGear, White, 1.05f);
+	AddLight(EKind::Taxi, Points.NoseGear, White, 1.25f);
 	Apply();
 }
 

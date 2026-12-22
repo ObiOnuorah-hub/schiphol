@@ -947,6 +947,7 @@ bool URoadTrafficSubsystem::DriveRoute(FCar& Car, const TArray<FVector>& Lead, c
 			Pass.Enter = Along - Radius;
 			Pass.Leave = Along + Radius;
 			Pass.bStop = Feature.bStop;
+			Pass.Where = Feature.Location;
 			break;
 		}
 		case 1:
@@ -1032,6 +1033,42 @@ bool URoadTrafficSubsystem::BlockRoadNear(const FVector& Point, float RadiusCm, 
 		UE_LOG(LogATC, Display, TEXT("Road traffic: road blocked at %.0f %.0f m (%.0f m), vehicles wait before it"), OutWhere.X / 100.0, OutWhere.Y / 100.0, RadiusCm / 100.f);
 	}
 	return bFound;
+}
+
+bool URoadTrafficSubsystem::TrafficFromRight(int32 Index, const FPass& Pass) const
+{
+	const AGroundVehicle* Me = Cars[Index].Vehicle.Get();
+	if (!Me)
+	{
+		return false;
+	}
+	const FVector Forward = Me->GetActorForwardVector().GetSafeNormal2D();
+	const FVector Right = URoadNetworkData::RightOf(FVector::ZeroVector, Forward, 1.f);
+	for (int32 Other = 0; Other < Cars.Num(); ++Other)
+	{
+		const AGroundVehicle* Them = Cars[Other].Vehicle.Get();
+		if (Other == Index || !Them || !Them->IsDriving() || Cars[Other].bHidden)
+		{
+			continue;
+		}
+		for (const FPass& Theirs : Cars[Other].Passes)
+		{
+			if (Theirs.Cluster != Pass.Cluster)
+			{
+				continue;
+			}
+			// Coming, not in it yet, within 25 m of its line, not one that has to stop for us anyway
+			const float Gap = Theirs.Enter - 0.5f * Cars[Other].LengthCm - Them->GetDistance();
+			const FVector Away = (Them->GetActorLocation() - Pass.Where).GetSafeNormal2D();
+			if (!Theirs.bStop && Gap > -50.f && Gap < 2500.f && FVector::DotProduct(Away, Right) > 0.6f
+				&& FVector::DotProduct(Them->GetActorForwardVector().GetSafeNormal2D(), -Away) > 0.3f)
+			{
+				return true;
+			}
+			break;
+		}
+	}
+	return false;
 }
 
 void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<FIntPoint, TArray<int32>>& Grid)
@@ -1172,7 +1209,11 @@ void URoadTrafficSubsystem::UpdateCar(int32 Index, float DeltaTime, const TMap<F
 			}
 			break;
 		}
-		if (ClusterHolder[Pass.Cluster] == INDEX_NONE || ClusterHolder[Pass.Cluster] == Index)
+		if (ClusterHolder[Pass.Cluster] == INDEX_NONE && !Pass.bStop && Car.Stuck < 12.f && TrafficFromRight(Index, Pass))
+		{
+			Limit(Line, 2);   // equal roads: traffic from the right goes first (user 22-12-2026: "normal traffic rules")
+		}
+		else if (ClusterHolder[Pass.Cluster] == INDEX_NONE || ClusterHolder[Pass.Cluster] == Index)
 		{
 			ClusterHolder[Pass.Cluster] = Index;
 		}

@@ -2373,11 +2373,13 @@ bool FATCRoadNetworkTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("west: on the north side, from 1 to 0"), FMath::IsNearlyEqual(West[1].Y, -170.0, 1.0) && West[0].X > West[2].X);
 	TestTrue(TEXT("one-way road: in the middle"), FMath::IsNearlyEqual(Roads->LanePoints({ 1, true }, 170.f)[1].X, 1000.0, 1.0));
 	TestTrue(TEXT("narrow service road: closer to the middle"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 170.0 * 0.65, 1.0));
-	// Seen in the map: the middle of the right half, at least 1 m from the middle, never more than the normal lane
+	// Seen in the map: the middle of the right half, at least 1 m from the middle; an apron (15 m and wider): the normal lane
 	Roads->Edges[2].WidthCm = 500.f;
 	TestTrue(TEXT("a 5 m road: 1.25 m right"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 125.0, 1.0));
 	Roads->Edges[2].WidthCm = 300.f;
 	TestTrue(TEXT("a 3 m road: 1 m right"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 100.0, 1.0));
+	Roads->Edges[2].WidthCm = 900.f;
+	TestTrue(TEXT("a painted apron road of 9 m: 2.25 m right, between its paint"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 225.0, 1.0));
 	Roads->Edges[2].WidthCm = 2000.f;
 	TestTrue(TEXT("on an apron: the normal lane"), FMath::IsNearlyEqual(Roads->LanePoints({ 2, true }, 170.f)[1].Y, 1000.0 - 170.0, 1.0));
 	Roads->Edges[2].WidthCm = 0.f;

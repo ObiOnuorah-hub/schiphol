@@ -88,6 +88,18 @@ ROUGH = '''
 const float R[7] = { 0.85, 0.9, 0.45, 0.5, 0.1, 0.75, 0.92 };
 return lerp(0.08, R[(int)(Slice + 0.5)], Mask);
 '''
+# Ramen die s nachts aan zijn (22-12-2026, verlichting: "Nacht: platform en gebouwen"): het glas van huizen, flats en kantoren
+# (lagen 0-2), ongeveer een derde van de ramen, warm licht en soms koel, per raam en per gebouw anders. NightAmount uit MPC_Environment
+# (0 overdag, 1 s nachts; de LightingRig zet hem), dus overdag niets.
+WINDOWS = '''
+if (Slice > 2.5 || Night <= 0.001) return float3(0, 0, 0);
+float2 cell = floor(UVW.xy * (Slice < 0.5 ? float2(3.0, 2.0) : float2(4.0, 3.0)));
+float3 p = floor(Pos / 400.0);
+float h = frac(sin(dot(float4(cell, p.x + p.z * 7.0, p.y), float4(12.9898, 78.233, 37.719, 4.581))) * 43758.5453);
+float lit = h < 0.33 ? 1.0 : 0.0;
+float3 warm = frac(h * 17.0) > 0.75 ? float3(0.8, 0.88, 1.0) : float3(1.0, 0.7, 0.4);
+return warm * lit * (1.0 - Mask) * Night * 3.0;
+'''
 
 def custom(mat, code, inputs, out_type, x, y):
     c = mel.create_material_expression(mat, unreal.MaterialExpressionCustom, x, y)
@@ -149,6 +161,17 @@ def make_material(albedo, normal):
     mel.connect_material_property(tint, '', unreal.MaterialProperty.MP_BASE_COLOR)
     mel.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
     mel.connect_material_property(samples[1], 'RGB', unreal.MaterialProperty.MP_NORMAL)
+    night = mel.create_material_expression(mat, unreal.MaterialExpressionCollectionParameter, -400, 800)
+    night.set_editor_property('collection', unreal.load_asset('/ATCSim/Environment/MPC_Environment'))
+    night.set_editor_property('parameter_name', 'NightAmount')
+    pos = mel.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -400, 900)
+    win = custom(mat, WINDOWS, ['UVW', 'Slice', 'Mask', 'Night', 'Pos'], T.CMOT_FLOAT3, -100, 500)
+    mel.connect_material_expressions(uvw, '', win, 'UVW')
+    mel.connect_material_expressions(slice_, '', win, 'Slice')
+    mel.connect_material_expressions(samples[0], 'A', win, 'Mask')
+    mel.connect_material_expressions(night, '', win, 'Night')
+    mel.connect_material_expressions(pos, '', win, 'Pos')
+    mel.connect_material_property(win, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     for prop in ('used_with_nanite',):
         try:
             mat.set_editor_property(prop, True)

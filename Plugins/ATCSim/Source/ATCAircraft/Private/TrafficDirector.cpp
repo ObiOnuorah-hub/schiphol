@@ -318,6 +318,34 @@ const FRunwayCombination* ATrafficDirector::GetRunwayCombination() const
 	return RunwayCombinations.IsValidIndex(RunwayCombination) ? &RunwayCombinations[RunwayCombination] : nullptr;
 }
 
+void ATrafficDirector::GetRunwaysInUse(TSet<FString>& OutLanding, TSet<FString>& OutTakeoff) const
+{
+	for (const FString* Each : { &ArrivalRunway, &SecondArrivalRunway })
+	{
+		if (!Each->IsEmpty() && !IsRunwayClosed(*Each))
+		{
+			OutLanding.Add(*Each);
+		}
+	}
+	if (const FRunwayCombination* Combination = GetRunwayCombination())
+	{
+		for (const TPair<FString, FString>& Pair : Combination->Departures)
+		{
+			if (!Pair.Value.IsEmpty() && !IsRunwayClosed(Pair.Value))
+			{
+				OutTakeoff.Add(Pair.Value);
+			}
+		}
+	}
+	for (const TPair<FName, FString>& Pair : DepartureRunwayFor)
+	{
+		if (!Pair.Value.IsEmpty() && !IsRunwayClosed(Pair.Value))
+		{
+			OutTakeoff.Add(Pair.Value);
+		}
+	}
+}
+
 FName ATrafficDirector::DepartsAgainst(const FString& Arrival) const
 {
 	// On its way to the other way of this runway, or taking off from it less than 90 s ago. One that climbs away longer is

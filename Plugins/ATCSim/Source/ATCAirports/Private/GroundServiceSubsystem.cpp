@@ -858,14 +858,51 @@ bool UGroundServiceSubsystem::BringHangarTug(AATCAircraft* Aircraft)
 	const float Gear = Aircraft->AircraftType->GetWheelbaseCm();
 	const FVector Wait(Gear - 300.f, bWide ? 1900.f : 1600.f, 0.f);
 	const int32 Seed = int32(GetTypeHash(Aircraft->Identity->Callsign) & 0xFFFF);
-	AGroundVehicle* Tug = Spawn(EGroundJob::Tug, bWide, Seed, Origin.TransformPosition(Wait), Origin.Rotator().Yaw, LiveryOf(Aircraft, Seed));
+	// Small general aviation (code A and B) gets a small tug with a tow bar, one in three a towing robot that clamps the nose wheel
+	// (user 22-12-2026: "the small prop planes use a very small tug for pushback and some use those small robots")
+	const bool bSmall = Aircraft->AircraftType->AerodromeCode <= EAerodromeCode::B;
+	// The robot rides under the nose: not under the propeller of a single-engine one; half of the twins and jets
+	const FString Icao = Aircraft->AircraftType->ICAOType.ToString();
+	const bool bNoseProp = Icao == TEXT("SR22") || Icao == TEXT("P28A") || Icao == TEXT("TBM9") || Icao == TEXT("C208") || Icao == TEXT("PC12");
+	const bool bRobot = bSmall && !bNoseProp && Seed % 2 == 0;
+	// Where the nose wheel and the nose really are (measured on the model, ATCExampleContent: the light points and NoseOffsetM)
+	const FAircraftLightPoints& Points = Aircraft->AircraftType->Lights;
+	const float GearX = bSmall && Points.IsSet() ? float(Points.NoseGear.X) - 25.f : Gear;
+	const float NoseX = Aircraft->AircraftType->GetNoseOffsetCm();
+	UStaticMesh* SmallModel = bSmall ? Model(bRobot ? TEXT("PushbackRobot") : TEXT("PushbackGA")) : nullptr;
+	AGroundVehicle* Tug = nullptr;
+	if (SmallModel)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Tug = GetWorld()->SpawnActor<AGroundVehicle>(AGroundVehicle::StaticClass(), FTransform(Origin.Rotator(), Origin.TransformPosition(Wait)), Params);
+		if (Tug)
+		{
+			Tug->SetModels(SmallModel, nullptr);
+		}
+	}
+	else
+	{
+		Tug = Spawn(EGroundJob::Tug, bWide, Seed, Origin.TransformPosition(Wait), Origin.Rotator().Yaw, LiveryOf(Aircraft, Seed));
+	}
 	if (!Tug)
 	{
 		return false;
 	}
-	const float Reach = Tug->Body->GetStaticMesh() ? 0.5f * float(Tug->Body->GetStaticMesh()->GetBoundingBox().GetSize().X) - 130.f : 290.f;
-	const TArray<FVector> Out = { Origin.TransformPosition(FVector(Wait.X + 220.f, Wait.Y - 60.f, 0.f)), Origin.TransformPosition(FVector(FMath::Max(Gear + Reach + 520.f, Wait.X + 420.f), 300.f, 0.f)) };
-	const TArray<FVector> Back = { Origin.TransformPosition(FVector(Gear + Reach + 150.f, 20.f, 0.f)), Origin.TransformPosition(FVector(Gear + Reach, 0.f, 0.f)) };
+	// From the nose wheel to the middle of the tug: the eye of the small tug's tow bar is 3.2 m behind it (Art/Voertuigen/gse_blender.py
+	// ga_tug), the robot's clamp 0.55 m; a big tug's cradle 1.3 m inside its back
+	// (the small tug at least 0.8 m clear of the nose or the spinner: its back is 1.25 m behind its middle)
+	const float Reach = SmallModel ? (bRobot ? 55.f : FMath::Max(320.f, NoseX + 80.f + 125.f - GearX))
+		: Tug->Body->GetStaticMesh() ? 0.5f * float(Tug->Body->GetStaticMesh()->GetBoundingBox().GetSize().X) - 130.f : 290.f;
+	const float At = SmallModel ? GearX : Gear;
+	if (SmallModel)
+	{
+		// Held there while pushing too (AGroundVehicle::Tick), not at the aircraft's NoseGear with a towbarless tug's reach
+		Tug->TowPivotCm = At;
+		Tug->TowReachCm = Reach;
+	}
+	const TArray<FVector> Out = { Origin.TransformPosition(FVector(Wait.X + 220.f, Wait.Y - 60.f, 0.f)), Origin.TransformPosition(FVector(FMath::Max(At + Reach + 520.f, Wait.X + 420.f), 300.f, 0.f)) };
+	const TArray<FVector> Back = { Origin.TransformPosition(FVector(At + Reach + 150.f, 20.f, 0.f)), Origin.TransformPosition(FVector(At + Reach, 0.f, 0.f)) };
 	TWeakObjectPtr<AGroundVehicle> Weak = Tug;
 	Tug->Drive(Out, 6.f, false, [Weak, Back]()
 	{
@@ -876,6 +913,8 @@ bool UGroundServiceSubsystem::BringHangarTug(AATCAircraft* Aircraft)
 	});
 	Tugs.Add(Aircraft, Tug);
 	HangarTugHomes.Add(Aircraft, FTransform(Origin.Rotator(), Origin.TransformPosition(Wait)));
-	UE_LOG(LogATC, Display, TEXT("Hangar tug %s comes for %s"), *Tug->GetName(), *Aircraft->Identity->Callsign.ToString());
+	UE_LOG(LogATC, Display, TEXT("Hangar tug %s (%s) comes for %s (%s): nose wheel %.1f m, nose %.1f m ahead of its middle, the tug %.1f m ahead of the wheel"),
+		*Tug->GetName(), !SmallModel ? TEXT("tug") : bRobot ? TEXT("towing robot") : TEXT("small tug with a tow bar"), *Aircraft->Identity->Callsign.ToString(), *Icao,
+		At / 100.f, NoseX / 100.f, Reach / 100.f);
 	return true;
 }

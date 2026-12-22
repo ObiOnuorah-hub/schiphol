@@ -1,6 +1,7 @@
 // ATC.BakeRoads: the roads of Schiphol (Data/OSM/EHAM_wegen.txt: Tools/Roads/roads.js, then snap.js) into DA_Roads_EHAM,
 // every point on the surface of the open map, without the roads the map shows as grass.
 #include "ATCMapSurfaces.h"
+#include "ATCMapSurvey.h"
 #include "ATCUnits.h"
 #include "GroundDepots.h"
 #include "Algo/Find.h"
@@ -20,6 +21,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Materials/MaterialInterface.h"
 #include "StaticMeshAttributes.h"
 #include "UObject/Package.h"
 
@@ -281,6 +283,376 @@ namespace ATCRoads
 			Meshes, Surfaces.Tris.Num(), Missed, Shifted);
 	}
 
+
+	/**
+	 * On the aprons the service roads are painted: white lines along both sides, often a dashed one in the middle. There a road
+	 * point moves to the middle of the painted road beside it (within 10 m), and the road gets the painted width, so that the
+	 * lanes (URoadNetworkData::LanePoints) lie between the paint (user 22-12-2026: "make the cars follow the road as painted on
+	 * the ground"). Per point: the white lines that run the same way (within 12 degrees) within 4 m before and after it, how far
+	 * left or right; two lines 5 to 13 m apart are the road. A junction moves so that it fits all its roads.
+	 */
+	int32 SnapToPaint(UWorld* World, TArray<FRoadNode>& Nodes, TArray<FRoadEdge>& Edges)
+	{
+		ATCMapSurvey::LoadWholeWorld(World);
+		// The white paint as segments: the long side of thin triangles (a painted line is a quad of two)
+		struct FSeg { FVector2D A, B; };
+		TArray<FSeg> Segs;
+		TMap<FIntPoint, TArray<int32>> Grid;
+		constexpr double GridCm = 2000.0;
+		auto AddSeg = [&Segs, &Grid](const FVector& P, const FVector& Q)
+		{
+			const int32 Index = Segs.Add({ FVector2D(P), FVector2D(Q) });
+			TSet<FIntPoint> Cells;
+			const int32 Steps = FMath::Max(1, FMath::CeilToInt(FVector::Dist2D(P, Q) / (GridCm * 0.5)));
+			for (int32 Step = 0; Step <= Steps; ++Step)
+			{
+				const FVector At = FMath::Lerp(P, Q, double(Step) / Steps);
+				Cells.Add(FIntPoint(FMath::FloorToInt(At.X / GridCm), FMath::FloorToInt(At.Y / GridCm)));
+			}
+			for (const FIntPoint& Cell : Cells)
+			{
+				Grid.FindOrAdd(Cell).Add(Index);
+			}
+		};
+		int32 Components = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			TInlineComponentArray<UStaticMeshComponent*> Parts(*It);
+			for (const UStaticMeshComponent* Component : Parts)
+			{
+				UStaticMesh* Mesh = Component->GetStaticMesh();
+				const FMeshDescription* Description = Mesh && Component->IsVisible() && !Component->IsA<UInstancedStaticMeshComponent>() ? Mesh->GetMeshDescription(0) : nullptr;
+				if (!Description)
+				{
+					continue;
+				}
+				TSet<int32> Slots;
+				for (int32 Index = 0; Index < Component->GetNumMaterials(); ++Index)
+				{
+					const UMaterialInterface* Material = Component->GetMaterial(Index);
+					const FString Name = Material ? Material->GetName() : FString();
+					if (Name.Contains(TEXT("Marking_White")) || Name.Contains(TEXT("WhiteMarkling")))
+					{
+						Slots.Add(Index);
+					}
+				}
+				if (Slots.IsEmpty())
+				{
+					continue;
+				}
+				++Components;
+				FStaticMeshConstAttributes Attributes(*Description);
+				const TPolygonGroupAttributesConstRef<FName> SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
+				const TVertexAttributesConstRef<FVector3f> Positions = Attributes.GetVertexPositions();
+				const TArray<FStaticMaterial>& Materials = Mesh->GetStaticMaterials();
+				TSet<FPolygonGroupID> Groups;
+				for (const FPolygonGroupID Group : Description->PolygonGroups().GetElementIDs())
+				{
+					int32 Slot = Materials.IndexOfByPredicate([&](const FStaticMaterial& Each) { return Each.ImportedMaterialSlotName == SlotNames[Group]; });
+					Slot = Slot == INDEX_NONE || SlotNames[Group].IsNone() ? Group.GetValue() : Slot;
+					if (Slots.Contains(Slot))
+					{
+						Groups.Add(Group);
+					}
+				}
+				const FTransform Transform = Component->GetComponentTransform();
+				for (const FTriangleID Triangle : Description->Triangles().GetElementIDs())
+				{
+					if (!Groups.Contains(Description->GetTrianglePolygonGroup(Triangle)))
+					{
+						continue;
+					}
+					const TArrayView<const FVertexID> V = Description->GetTriangleVertices(Triangle);
+					const FVector C[3] = { Transform.TransformPosition(FVector(Positions[V[0]])), Transform.TransformPosition(FVector(Positions[V[1]])),
+						Transform.TransformPosition(FVector(Positions[V[2]])) };
+					int32 Long = 0;
+					double Longest = 0.0;
+					for (int32 K = 0; K < 3; ++K)
+					{
+						const double Length = FVector::Dist2D(C[K], C[(K + 1) % 3]);
+						if (Length > Longest)
+						{
+							Longest = Length;
+							Long = K;
+						}
+					}
+					const double Area = 0.5 * FMath::Abs(FVector::CrossProduct(C[1] - C[0], C[2] - C[0]).Z);
+					if (Longest >= 80.0 && 2.0 * Area / Longest <= 40.0)   // a line at most 40 cm wide
+					{
+						AddSeg(C[Long], C[(Long + 1) % 3]);
+					}
+				}
+			}
+		}
+
+		// Points at most 10 m apart, so that the road can follow the paint round a bend
+		for (FRoadEdge& Edge : Edges)
+		{
+			if (Edge.bTunnel || Edge.Points.Num() < 2)
+			{
+				continue;
+			}
+			TArray<FVector> Dense = { Edge.Points[0] };
+			for (int32 Index = 1; Index < Edge.Points.Num(); ++Index)
+			{
+				const int32 Steps = FMath::Max(1, FMath::CeilToInt(FVector::Dist2D(Edge.Points[Index - 1], Edge.Points[Index]) / 1000.0));
+				for (int32 Step = 1; Step <= Steps; ++Step)
+				{
+					Dense.Add(FMath::Lerp(Edge.Points[Index - 1], Edge.Points[Index], double(Step) / Steps));
+				}
+			}
+			Edge.Points = MoveTemp(Dense);
+		}
+
+		// Per point: the painted road beside it (its middle, signed to the right of the way the edge goes, and its width)
+		auto PaintedRoad = [&Segs, &Grid](const FVector& Point, const FVector& Direction, float& OutShift, float& OutWidth)
+		{
+			const FVector2D P(Point), D = FVector2D(Direction).GetSafeNormal();
+			const FVector2D N(-D.Y, D.X);   // to the right (URoadNetworkData::RightOf)
+			constexpr int32 Bins = 94;
+			constexpr double BinCm = 30.0, Reach = 1400.0, Along = 400.0;
+			double Weight[Bins] = {};
+			TSet<int32> Seen;
+			const FIntPoint Cell(FMath::FloorToInt(P.X / GridCm), FMath::FloorToInt(P.Y / GridCm));
+			for (int32 DY = -1; DY <= 1; ++DY)
+			{
+				for (int32 DX = -1; DX <= 1; ++DX)
+				{
+					const TArray<int32>* List = Grid.Find(Cell + FIntPoint(DX, DY));
+					for (const int32 Index : List ? *List : TArray<int32>())
+					{
+						if (Seen.Contains(Index))
+						{
+							continue;
+						}
+						Seen.Add(Index);
+						const FSeg& Seg = Segs[Index];
+						const FVector2D U = (Seg.B - Seg.A).GetSafeNormal();
+						if (FMath::Abs(FVector2D::DotProduct(U, D)) < 0.978)
+						{
+							continue;
+						}
+						const double AlongA = FVector2D::DotProduct(Seg.A - P, D), AlongB = FVector2D::DotProduct(Seg.B - P, D);
+						const double Overlap = FMath::Min(FMath::Max(AlongA, AlongB), Along) - FMath::Max(FMath::Min(AlongA, AlongB), -Along);
+						if (Overlap <= 0.0)
+						{
+							continue;
+						}
+						const double T = FMath::Abs(AlongB - AlongA) > 1.0 ? FMath::Clamp((0.0 - AlongA) / (AlongB - AlongA), 0.0, 1.0) : 0.5;
+						const double Across = FMath::Lerp(FVector2D::DotProduct(Seg.A - P, N), FVector2D::DotProduct(Seg.B - P, N), T);
+						if (FMath::Abs(Across) < Reach)
+						{
+							Weight[FMath::Clamp(int32((Across + Reach) / BinCm), 0, Bins - 1)] += Overlap;
+						}
+					}
+				}
+			}
+			// The lines: runs of bins with paint, at least 2.5 m of it within the 8 m around the point
+			TArray<double> Lines;
+			for (int32 Bin = 0; Bin < Bins;)
+			{
+				if (Weight[Bin] <= 0.0)
+				{
+					++Bin;
+					continue;
+				}
+				double Sum = 0.0, Moment = 0.0;
+				while (Bin < Bins && Weight[Bin] > 0.0)
+				{
+					Sum += Weight[Bin];
+					Moment += Weight[Bin] * ((Bin + 0.5) * BinCm - Reach);
+					++Bin;
+				}
+				if (Sum >= 250.0)
+				{
+					Lines.Add(Moment / Sum);
+				}
+			}
+			double Best = TNumericLimits<double>::Max();
+			for (int32 I = 0; I < Lines.Num(); ++I)
+			{
+				for (int32 J = I + 1; J < Lines.Num(); ++J)
+				{
+					const double Width = Lines[J] - Lines[I], Middle = 0.5 * (Lines[I] + Lines[J]);
+					if (Width < 500.0 || Width > 1300.0 || FMath::Abs(Middle) > 1000.0)
+					{
+						continue;
+					}
+					// Closest to where the road is; a dashed line in the middle helps, other lines in between count against
+					double Score = FMath::Abs(Middle) + 0.2 * FMath::Abs(Width - 750.0);
+					for (int32 K = I + 1; K < J; ++K)
+					{
+						Score += FMath::Abs(Lines[K] - Middle) < 80.0 ? -200.0 : 300.0;
+					}
+					if (Score < Best)
+					{
+						Best = Score;
+						OutShift = float(Middle);
+						OutWidth = float(Width);
+					}
+				}
+			}
+			return Best < TNumericLimits<double>::Max();
+		};
+
+		TArray<TArray<int32>> Around;
+		Around.SetNum(Nodes.Num());
+		for (int32 Index = 0; Index < Edges.Num(); ++Index)
+		{
+			if (Nodes.IsValidIndex(Edges[Index].A) && Nodes.IsValidIndex(Edges[Index].B))
+			{
+				Around[Edges[Index].A].Add(Index);
+				Around[Edges[Index].B].Add(Index);
+			}
+		}
+		auto RightAt = [](const TArray<FVector>& Points, int32 Index)
+		{
+			const FVector Direction = Points[FMath::Min(Index + 1, Points.Num() - 1)] - Points[FMath::Max(Index - 1, 0)];
+			return URoadNetworkData::RightOf(FVector::ZeroVector, Direction, 1.f);
+		};
+		TArray<TArray<float>> Shifts;
+		Shifts.SetNum(Edges.Num());
+		int32 Painted = 0, EdgesPainted = 0, Total = 0;
+		for (int32 E = 0; E < Edges.Num(); ++E)
+		{
+			FRoadEdge& Edge = Edges[E];
+			const int32 Count = Edge.Points.Num();
+			Shifts[E].Init(0.f, Count);
+			if (Edge.bTunnel || Count < 2)
+			{
+				continue;
+			}
+			TArray<float> Raw, Widths;
+			TArray<bool> Found;
+			Raw.Init(0.f, Count);
+			Found.Init(false, Count);
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const FVector Direction = Edge.Points[FMath::Min(Index + 1, Count - 1)] - Edge.Points[FMath::Max(Index - 1, 0)];
+				float Shift = 0.f, Width = 0.f;
+				if (PaintedRoad(Edge.Points[Index], Direction, Shift, Width))
+				{
+					Raw[Index] = Shift;
+					Found[Index] = true;
+					Widths.Add(Width);
+				}
+			}
+			Total += Count;
+			Painted += Widths.Num();
+			// Gaps of up to 4 points between two found ones: in between; a longer stretch without paint stays where it is,
+			// with 3 points to come back
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				if (Found[Index])
+				{
+					continue;
+				}
+				int32 Before = Index - 1, After = Index + 1;
+				while (Before >= 0 && !Found[Before]) { --Before; }
+				while (After < Count && !Found[After]) { ++After; }
+				if (Before >= 0 && After < Count && After - Before <= 5)
+				{
+					Raw[Index] = FMath::Lerp(Raw[Before], Raw[After], float(Index - Before) / (After - Before));
+				}
+				else
+				{
+					const int32 Near = Before >= 0 && (After >= Count || Index - Before <= After - Index) ? Before : After;
+					const int32 Away = FMath::Abs(Near - Index);
+					Raw[Index] = Near >= 0 && Near < Count && Away <= 3 ? Raw[Near] * (1.f - Away / 4.f) : 0.f;
+				}
+			}
+			TArray<float>& Smooth = Shifts[E];
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				TArray<float> Window;
+				for (int32 K = FMath::Max(0, Index - 2); K <= FMath::Min(Count - 1, Index + 2); ++K)
+				{
+					Window.Add(Raw[K]);
+				}
+				Window.Sort();
+				Smooth[Index] = Window[Window.Num() / 2];
+			}
+			TArray<float> Mean = Smooth;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				Mean[Index] = (Smooth[FMath::Max(Index - 1, 0)] + Smooth[Index] + Smooth[FMath::Min(Index + 1, Count - 1)]) / 3.f;
+			}
+			Smooth = Mean;
+			if (Widths.Num() * 2 >= Count)
+			{
+				Widths.Sort();
+				Edge.WidthCm = Widths[Widths.Num() / 2];
+				++EdgesPainted;
+			}
+		}
+		// The nodes: the move that fits the shifts of all their roads best (least squares over the side-ways of the road ends)
+		TArray<FVector> NodeMove;
+		NodeMove.Init(FVector::ZeroVector, Nodes.Num());
+		for (int32 Node = 0; Node < Nodes.Num(); ++Node)
+		{
+			double Sxx = 1e-3, Sxy = 0.0, Syy = 1e-3, Bx = 0.0, By = 0.0;
+			for (const int32 E : Around[Node])
+			{
+				const FRoadEdge& Edge = Edges[E];
+				if (Edge.bTunnel || Edge.Points.Num() < 2)
+				{
+					continue;
+				}
+				const int32 End = Edge.A == Node ? 0 : Edge.Points.Num() - 1;
+				const FVector R = RightAt(Edge.Points, End);
+				const double S = Shifts[E][End];
+				Sxx += R.X * R.X; Sxy += R.X * R.Y; Syy += R.Y * R.Y;
+				Bx += R.X * S; By += R.Y * S;
+			}
+			const double Det = Sxx * Syy - Sxy * Sxy;
+			if (FMath::Abs(Det) > 1e-6)
+			{
+				NodeMove[Node] = FVector((Syy * Bx - Sxy * By) / Det, (Sxx * By - Sxy * Bx) / Det, 0.0);
+				NodeMove[Node] = NodeMove[Node].GetClampedToMaxSize2D(1000.0);
+			}
+		}
+		// The points: their own shift, near the ends (15 m) blended into the move of the node
+		for (int32 E = 0; E < Edges.Num(); ++E)
+		{
+			FRoadEdge& Edge = Edges[E];
+			const int32 Count = Edge.Points.Num();
+			if (Edge.bTunnel || Count < 2)
+			{
+				continue;
+			}
+			TArray<double> Walked;
+			Walked.Init(0.0, Count);
+			for (int32 Index = 1; Index < Count; ++Index)
+			{
+				Walked[Index] = Walked[Index - 1] + FVector::Dist2D(Edge.Points[Index - 1], Edge.Points[Index]);
+			}
+			TArray<FVector> Moved = Edge.Points;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const FVector Own = RightAt(Edge.Points, Index) * Shifts[E][Index];
+				const double FromA = Walked[Index], FromB = Walked.Last() - Walked[Index];
+				FVector Move = Own;
+				if (FromA < 1500.0 && FromA <= FromB)
+				{
+					Move = FMath::Lerp(NodeMove[Edge.A], Own, FromA / 1500.0);
+				}
+				else if (FromB < 1500.0)
+				{
+					Move = FMath::Lerp(NodeMove[Edge.B], Own, FromB / 1500.0);
+				}
+				Moved[Index] = Edge.Points[Index] + FVector(Move.X, Move.Y, 0.0);
+			}
+			Edge.Points = MoveTemp(Moved);
+		}
+		for (int32 Node = 0; Node < Nodes.Num(); ++Node)
+		{
+			Nodes[Node].Location += NodeMove[Node];
+		}
+		UE_LOG(LogATC, Display, TEXT("ATC.BakeRoads: white paint in %d meshes, %d line pieces; %d of %d road points beside a painted road, %d roads with a painted width"),
+			Components, Segs.Num(), Painted, Total, EdgesPainted);
+		return Painted;
+	}
+
 	/** Leave out the edges in Drop, then keep the connected parts of at least MinKm; the nodes and edges are numbered again. */
 	int32 Keep(TArray<FRoadNode>& Nodes, TArray<FRoadEdge>& Edges, const TArray<bool>& Drop, double MinKm)
 	{
@@ -466,6 +838,10 @@ namespace ATCRoads
 		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
 		if (World && World->GetOutermost()->GetName() == TEXT("/Game/EHAM/EHAM"))
 		{
+			if (!Args.Contains(TEXT("nopaint")))
+			{
+				SnapToPaint(World, Nodes, Edges);
+			}
 			PutOnSurface(World, Nodes, Edges);
 		}
 		else
@@ -609,6 +985,6 @@ namespace ATCRoads
 	}
 
 	FAutoConsoleCommand BakeRoadsCommand(TEXT("ATC.BakeRoads"),
-		TEXT("ATC.BakeRoads [list | all]: the roads of Schiphol from Data/OSM/EHAM_wegen.txt (Tools/Roads: roads.js, shots.js, snap.js) into DA_Roads_EHAM, on the map surface, without the roads on grass"),
+		TEXT("ATC.BakeRoads [list | all | nopaint]: the roads of Schiphol (on the aprons along their white paint) from Data/OSM/EHAM_wegen.txt (Tools/Roads: roads.js, shots.js, snap.js) into DA_Roads_EHAM, on the map surface, without the roads on grass"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&BakeRoads));
 }

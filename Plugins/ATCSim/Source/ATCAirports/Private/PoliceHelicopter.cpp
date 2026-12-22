@@ -55,6 +55,10 @@ namespace
 	constexpr double PadLat = 52.313717;
 	constexpr double PadLon = 4.806002;
 	constexpr double StripBearing = 37.0;
+	// Their spots: the concrete apron in front of the police hangar (the grey hangar with the green door) just east of the H,
+	// along its white line (user 22-12-2026: "the helis must be parked here"). The AW139 on the open part, the EC135 by the door.
+	constexpr double SpotLat[2] = { 52.313985, 52.314277 };   // EC135, AW139
+	constexpr double SpotLon[2] = { 4.806984, 4.806653 };
 
 	struct FKindData
 	{
@@ -2122,7 +2126,6 @@ bool UHelicopterSubsystem::SpawnFleet()
 	// the strip, noses to the H. The patrol area south-east of the airport, away from the 27 and 36R approaches; the
 	// special operations far out to the east. The way back over the entry point east-south-east of the H (without Oostbaan).
 	const FVector Pad = Airport->GeoToMap(PadLat, PadLon);
-	const float SpotYaw = float(StripBearing - 90.0);
 	const FVector Patrol = Airport->GeoToMap(52.300, 4.835);
 	const FVector Entry = Toward(Pad, 120.0, 1200.0);
 	// Oostbaan 04/22 from the taxi graph: they take off from it and come in over it
@@ -2143,7 +2146,9 @@ bool UHelicopterSubsystem::SpawnFleet()
 		}
 		FActorSpawnParameters Params;
 		Params.ObjectFlags |= RF_Transient;
-		const FVector Spot = Toward(Pad, StripBearing + 180.0, Kind == EPoliceHeli::EC135 ? 35.0 : 62.0);
+		const int32 Which = Kind == EPoliceHeli::EC135 ? 0 : 1;
+		const FVector Spot = Airport->GeoToMap(SpotLat[Which], SpotLon[Which]);
+		const float SpotYaw = YawTo(Spot, Pad);   // nose out, to the H
 		APoliceHelicopter* Heli = World->SpawnActor<APoliceHelicopter>(Spot, FRotator::ZeroRotator, Params);
 		const FVector Mission = Kind == EPoliceHeli::EC135 ? Patrol : Toward(Pad, 110.0, 14000.0);
 		FRandomStream Pick(FMath::Rand());

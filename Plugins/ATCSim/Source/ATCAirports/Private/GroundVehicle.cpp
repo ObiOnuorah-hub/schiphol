@@ -243,7 +243,7 @@ void AGroundVehicle::Tick(float DeltaSeconds)
 		// exact for a push as well as a tow. Before 21-12-2026 it was guessed from the turn rate without the direction of
 		// travel: pushing back, the tug leaned the wrong way, and a second late (user: "let goed op hoe de trekker draait")
 		const float Yaw = Aircraft->GetActorRotation().Yaw;
-		const FVector Gear = Aircraft->NoseGear->GetComponentLocation();
+		const FVector Gear = TowGear(Aircraft);
 		const FVector Rolled = FVector(Gear - LastGear) * FVector(1.f, 1.f, 0.f);
 		LastGear = Gear;
 		if (Rolled.SizeSquared() > 0.04f && Rolled.SizeSquared() < 250000.f)
@@ -256,7 +256,8 @@ void AGroundVehicle::Tick(float DeltaSeconds)
 			TowAngle = FMath::FInterpTo(TowAngle, Want, DeltaSeconds, 12.f);
 		}
 		const FRotator Rotation(0.f, Yaw + TowAngle, 0.f);
-		const float Reach = Body->GetStaticMesh() ? 0.5f * float(Body->GetStaticMesh()->GetBoundingBox().GetSize().X) - 130.f : 290.f;
+		const float Reach = TowReachCm >= 0.f ? TowReachCm
+			: Body->GetStaticMesh() ? 0.5f * float(Body->GetStaticMesh()->GetBoundingBox().GetSize().X) - 130.f : 290.f;
 		FVector Place = Gear + Rotation.Vector() * Reach;
 		Place.Z = Aircraft->GetActorLocation().Z;
 		SetActorLocationAndRotation(Place, Rotation);
@@ -320,11 +321,21 @@ void AGroundVehicle::Tick(float DeltaSeconds)
 	}
 }
 
+FVector AGroundVehicle::TowGear(const AATCAircraft* Aircraft) const
+{
+	if (TowPivotCm >= 0.f)
+	{
+		return Aircraft->GetActorTransform().TransformPosition(FVector(TowPivotCm, 0.f, 0.f)) * FVector(1.f, 1.f, 0.f)
+			+ FVector(0.f, 0.f, Aircraft->NoseGear->GetComponentLocation().Z);
+	}
+	return Aircraft->NoseGear->GetComponentLocation();
+}
+
 void AGroundVehicle::AttachTo(AATCAircraft* Aircraft)
 {
 	StopDriving();
 	Towed = Aircraft;
-	LastGear = Aircraft ? Aircraft->NoseGear->GetComponentLocation() : FVector::ZeroVector;
+	LastGear = Aircraft ? TowGear(Aircraft) : FVector::ZeroVector;
 	TowAngle = Aircraft ? FMath::Clamp(FRotator::NormalizeAxis(GetActorRotation().Yaw - Aircraft->GetActorRotation().Yaw), -75.f, 75.f) : 0.f;
 	if (Aircraft)
 	{

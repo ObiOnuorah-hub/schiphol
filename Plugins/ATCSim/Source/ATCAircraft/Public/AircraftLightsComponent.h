@@ -38,7 +38,7 @@ public:
 	UAircraftLightsComponent();
 
 	/** Puts the lights where the model has them. */
-	void Setup(const FAircraftLightPoints& Points);
+	void Setup(const FAircraftLightPoints& Points, bool bDoubleStrobe = false);
 
 	void Switch(const FAircraftLightSwitches& NewState);
 

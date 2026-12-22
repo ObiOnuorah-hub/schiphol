@@ -1015,12 +1015,77 @@ def lvnl():
     box('Geel', b + 0.5, b + 0.56, -0.2, 0.2, 1.84, 2.0, 0.01)
     text('Zwart', 'LVNL', b + 0.495, 0.0, 1.92, 0.07, -1, 0.003, 'x')
 
+
+# ---- kleine sleper voor de kleine propvliegtuigen (22-12-2026: "the small prop planes use a very small tug") ---------------
+# Een compacte trekker met trekstang, zoals op de GA-platforms: lage gele bak, open stoel met rolbeugel en een klein dak,
+# zwaailicht. De trekstang gaat van de haak achter naar het neuswiel; het oog van de stang ligt op x = -3.2 m (daar zit het
+# neuswiel, UGroundServiceSubsystem::BringHangarTug).
+def ga_tug():
+    r = 0.27
+    L0, L1, hw = -1.15, 1.15, 0.62
+    for s in (1, -1):
+        for x in (L0 + 0.38, L1 - 0.4):
+            wheel(x, s * (hw - 0.08), r, 0.2)
+    # de bak: laag, met wielkasten
+    side = [(L0, 0.2)] + arch(L0 + 0.38, r + 0.05, 0.2, r) + arch(L1 - 0.4, r + 0.05, 0.2, r) + [(L1, 0.2), (L1 + 0.03, 0.62), (L1 - 0.15, 0.72), (L0, 0.72)]
+    profile(['Geel'], side, 2 * hw, bevel=0.05, segments=3)
+    box('Geel', 0.2, L1 - 0.1, -hw + 0.06, hw - 0.06, 0.72, 0.95, 0.05)                 # motorkap voor
+    box('Zwart', L1 - 0.02, L1 + 0.1, -hw, hw, 0.25, 0.48, 0.02)                         # bumper voor
+    box('Zwart', L0 - 0.1, L0 + 0.02, -hw, hw, 0.25, 0.45, 0.02)                         # bumper achter
+    for s in (1, -1):
+        box('Lamp', L1 + 0.0, L1 + 0.02, s * (hw - 0.22), s * (hw - 0.08), 0.78, 0.88, 0.0)
+        box('Rood', L0 - 0.02, L0 + 0.0, s * (hw - 0.2), s * (hw - 0.08), 0.5, 0.6, 0.0)
+    # stoel, stuur en rolbeugel met dak
+    box('Zwart', -0.75, -0.25, -0.3, 0.3, 0.72, 0.85, 0.04)                               # zitting
+    box('Zwart', -0.85, -0.75, -0.3, 0.3, 0.85, 1.35, 0.04)                               # rugleuning
+    cyl('Zwart', (0.25, 0.0, 0.9), (0.05, 0.0, 1.2), 0.03, 8)                                # stuurkolom
+    disc('Zwart', 0.04, 0.0, 1.22, 0.17, 0.03, 'x')                                      # stuur
+    for x in (-0.95, 0.25):
+        for s in (1, -1):
+            cyl('Grijs', (x, s * (hw - 0.07), 0.72), (x, s * (hw - 0.07), 1.95), 0.03, 8)
+    box('Geel', -1.05, 0.35, -hw, hw, 1.95, 2.0, 0.02)                                       # dakje
+    beacon(-0.4, 0.0, 2.0)
+    # haak achter en de trekstang (A-vorm) naar het neuswiel
+    box('Grijs', L0 - 0.25, L0 - 0.1, -0.08, 0.08, 0.35, 0.45, 0.01)
+    for s in (1, -1):
+        cyl('Geel', (L0 - 0.2, 0.0, 0.4), (-2.75, s * 0.28, 0.32), 0.035, 8)
+        wheel(-2.0, s * 0.33, 0.1, 0.06)                                                    # wieltjes onder de stang
+    cyl('Geel', (-2.75, -0.28, 0.32), (-2.75, 0.28, 0.32), 0.035, 8)
+    cyl('Grijs', (-2.75, 0.0, 0.32), (-3.2, 0.0, 0.3), 0.04, 8)                              # het oog naar het neuswiel
+    text('Zwart', 'GA', L1 + 0.105, 0.0, 0.36, 0.12, 1, 0.003, 'x')
+
+
+# ---- sleeprobot (22-12-2026: "some use those small robots"): een op afstand bestuurde elektrische sleper (zoals een
+# Mototok) die laag onder de neus rijdt en het neuswiel tussen zijn klauwen klemt; iemand loopt ernaast met de bediening.
+# Plat donkergrijs blok met een oranje kap, geel-zwarte randen en een lichtstrip; de klem aan de achterkant (-x), het neuswiel
+# op x = -0.55 m.
+def tow_robot():
+    L0, L1, hw, h = -0.95, 0.95, 0.55, 0.42
+    for s in (1, -1):
+        for x in (L0 + 0.3, L1 - 0.25):
+            wheel(x, s * (hw - 0.06), 0.13, 0.1)
+    box('Grijs', -0.35, L1, -hw, hw, 0.08, h, 0.04)                                           # het blok
+    box('Oranje', -0.3, L1 - 0.05, -hw + 0.05, hw - 0.05, h, h + 0.06, 0.03)                   # kap
+    for s in (1, -1):
+        box('Grijs', L0, -0.35, s * (hw - 0.17), s * hw, 0.08, h - 0.05, 0.03)                  # klauwen langs het neuswiel
+        box('Zwart', L0 + 0.05, -0.4, s * (hw - 0.2), s * (hw - 0.17), 0.12, 0.3, 0.01)          # klemkussen
+        for i in range(5):
+            x0 = -0.3 + i * 0.25
+            box('Geel' if i % 2 == 0 else 'Zwart', x0, x0 + 0.25, s * hw, s * (hw + 0.01), 0.1, 0.18, 0.0)   # rand
+    box('Zwart', L0 + 0.02, -0.3, -hw + 0.17, hw - 0.17, 0.06, 0.12, 0.01)                    # plaat onder het wiel
+    box('Lamp', L1, L1 + 0.015, -hw + 0.1, hw - 0.1, h - 0.1, h - 0.04, 0.0)                     # lichtstrip voor
+    box('Oranje', L1 - 0.2, L1 - 0.1, -0.06, 0.06, h + 0.06, h + 0.12, 0.01)                   # knipperlicht
+    text('Zwart', 'TOW', 0.3, hw + 0.012, 0.28, 0.1, 1, 0.003)
+    text('Zwart', 'TOW', 0.3, -hw - 0.012, 0.28, 0.1, -1, 0.003)
+
 VIEWS = {
     'Tankwagen': [('voor', (10.5, 8.0, 4.2), (0, 0, 1.5)), ('achter', (-10.5, -7.5, 4.6), (-0.5, 0, 1.3)), ('zij', (1.0, 13.0, 4.5), (0.3, 0, 1.4))],
     'TankwagenWerk': [('werk', (-14.5, 13.0, 8.0), (-1.8, 1.8, 1.5))],
     'Bagage': [('voor', (12.0, -9.0, 4.5), (3.0, 0, 1.0)), ('trekker', (9.5, 4.5, 2.6), (5.8, 0, 1.1))],
     'Pushback': [('voor', (12.0, -8.0, 5.0), (0.5, 0, 0.8)), ('achter', (-11.0, 7.0, 6.0), (0, 0, 0.6))],
     'PushbackKlein': [('voor', (10.0, -7.0, 4.2), (0.5, 0, 0.8))],
+    'PushbackGA': [('voor', (4.0, -3.5, 2.2), (-0.8, 0, 0.6)), ('achter', (-5.5, 3.0, 2.0), (-1.2, 0, 0.5))],
+    'PushbackRobot': [('voor', (2.6, -2.2, 1.4), (0, 0, 0.25)), ('achter', (-2.4, 1.8, 1.2), (-0.4, 0, 0.2))],
     'Transportband': [('voor', (9.0, -8.0, 4.0), (0.3, 0, 1.2)), ('links', (-6.0, 8.5, 4.0), (0.3, 0, 1.2))],
     'Containerlader': [('voor', (10.0, -9.0, 4.5), (0, 0, 1.0))],
     'ContainerladerHoog': [('voor', (10.0, -9.0, 5.5), (0, 0, 2.0)), ('links', (-7.0, 10.0, 5.5), (0, 0, 2.0))],
@@ -1044,7 +1109,7 @@ VIEWS = {
 MODELS = {'Tankwagen': lambda: dispenser(False), 'TankwagenWerk': lambda: dispenser(True),
           'TankwagenGAAvgas': lambda: ga_refueller(True, False), 'TankwagenGAAvgasWerk': lambda: ga_refueller(True, True),
           'TankwagenGAJet': lambda: ga_refueller(False, False), 'TankwagenGAJetWerk': lambda: ga_refueller(False, True), 'Platformbus': platformbus, 'Bagage': baggage,
-          'Pushback': lambda: tug(8.2, 2.1), 'PushbackKlein': lambda: tug(6.6, 1.75), 'Transportband': belt_loader,
+          'Pushback': lambda: tug(8.2, 2.1), 'PushbackKlein': lambda: tug(6.6, 1.75), 'PushbackGA': ga_tug, 'PushbackRobot': tow_robot, 'Transportband': belt_loader,
           'FollowMe': followme, 'Havendienst': havendienst, 'Marechaussee': marechaussee, 'Onderhoud': onderhoud,
           'Deicing': lambda: deicer(False), 'DeicingWerk': lambda: deicer(True), 'Grondstroom': gpu, 'Pion': cone, 'LVNL': lvnl, 'Catering': lambda: catering(0.0), 'CateringHoog': lambda: catering(2.6),
           'Containerlader': lambda: loader(0.0), 'ContainerladerHoog': lambda: loader(1.9)}

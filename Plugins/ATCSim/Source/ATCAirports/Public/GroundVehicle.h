@@ -69,6 +69,12 @@ public:
 
 	/** Attached to an aircraft (a tug at the nose gear): it turns with the steering of the push. */
 	void AttachTo(AATCAircraft* Aircraft);
+
+	/** Towing: the wheel it holds, cm ahead of the aircraft's middle (below 0: the aircraft's NoseGear), and from that wheel to the
+	 * middle of this vehicle (below 0: from its size, a towbarless tug). Set by the small tugs of general aviation (BringHangarTug):
+	 * their models have the nose wheel elsewhere than the wheelbase says, and a tow bar. */
+	float TowPivotCm = -1.f;
+	float TowReachCm = -1.f;
 	void Detach();
 	bool IsAttached() const { return Towed.IsValid(); }
 
@@ -104,5 +110,6 @@ private:
 	TWeakObjectPtr<AATCAircraft> Towed;
 	/** Where the towed aircraft's nose gear was last frame: the way it rolls sets the tug's angle. */
 	FVector LastGear = FVector::ZeroVector;
+	FVector TowGear(const AATCAircraft* Aircraft) const;
 	float TowAngle = 0.f;
 };

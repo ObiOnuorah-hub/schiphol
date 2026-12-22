@@ -86,7 +86,12 @@ private:
 		float Leave = 0.f;
 		bool bStop = false;
 		bool bStopped = false;
+		/** The middle of the junction (for traffic from the right). */
+		FVector Where = FVector::ZeroVector;
 	};
+
+	/** Another car comes to this junction from the right on a road as big as this one, close to its line: it goes first. */
+	bool TrafficFromRight(int32 Index, const FPass& Pass) const;
 
 	struct FCar
 	{

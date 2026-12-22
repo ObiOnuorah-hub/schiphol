@@ -374,6 +374,9 @@ public:
 	const FString& GetArrivalRunway() const { return ArrivalRunway; }
 	const FString& GetSecondArrivalRunway() const { return SecondArrivalRunway; }
 
+	/** The runway ends in use now (for the runway lights): landing on, and taking off from (the combination and every departure on its way). */
+	void GetRunwaysInUse(TSet<FString>& OutLanding, TSet<FString>& OutTakeoff) const;
+
 	/** The same runway the other way: "24" -> "06", "36L" -> "18R", "18C" -> "36C". */
 	static FString OtherWay(const FString& Runway);
 

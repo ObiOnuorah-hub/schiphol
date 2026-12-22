@@ -141,7 +141,11 @@ void AATCAircraft::UpdateLights()
 	const bool bLinedUp = Taxi == ETaxiState::Arrived && Identity->bRemoveAtRouteEnd && TaxiController->Route && TaxiController->Route->RouteTag.ToString().Contains(TEXT(".Rwy"));
 	const bool bRunway = bFlying || bVacating || bLinedUp || (bTaxiing && TaxiController->IsPastHoldingPoint());
 	FAircraftLightSwitches On;
-	On.bNavigation = true;
+	// Dark while it stands still (user 22-12-2026: "the lights stay off until they start moving, then they switch on"): the
+	// navigation lights come on when the pushback is asked for, the beacon when the tug connects, the rest on the way out.
+	// After the taxi-in the beacon goes out with the engines, the navigation lights a little later.
+	const bool bWaking = Push == EPushbackState::Requested || bPushing || (Push == EPushbackState::Completed && (Taxi == ETaxiState::Idle || Taxi == ETaxiState::Arrived));
+	On.bNavigation = bFlying || bTaxiing || bWaking || bRunway || (ArrivedAt >= 0.f && Now - ArrivedAt < 45.f);
 	// From before the push (the tug connects) until the engines have run down on the stand
 	UpdateEngineNow();
 	On.bBeacon = bFlying || bTaxiing || bPushing || (Push == EPushbackState::Completed && (Taxi == ETaxiState::Idle || Taxi == ETaxiState::Arrived)) || (ArrivedAt >= 0.f && (Now - ArrivedAt < 25.f || bRunway));
@@ -250,7 +254,9 @@ void AATCAircraft::ApplyType()
 		Body->SetRelativeTransform(Offset);
 		Wings->SetVisibility(false);
 		const FAircraftLivery* Own = AircraftType->FindLivery(Identity->Callsign);
-		AircraftLights->Setup(Own && Own->Lights.IsSet() ? Own->Lights : AircraftType->Lights);
+		// Airbus and Embraer strobes flash twice, Boeing and the small ones once
+		const FString Icao = AircraftType->ICAOType.ToString();
+		AircraftLights->Setup(Own && Own->Lights.IsSet() ? Own->Lights : AircraftType->Lights, Icao.StartsWith(TEXT("A3")) || Icao.StartsWith(TEXT("E1")));
 		SetupPropellers(Model);
 		return;
 	}

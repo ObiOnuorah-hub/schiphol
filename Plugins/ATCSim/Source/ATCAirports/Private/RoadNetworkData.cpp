@@ -143,9 +143,11 @@ TArray<FVector> URoadNetworkData::LanePoints(const FRoadStep& Step, float LaneOf
 	{
 		Algo::Reverse(Points);
 	}
-	// The middle of the right half of the road (at least 1 m from the middle); not seen in the map: a service road is narrow (about 4 m)
+	// The middle of the right half of the road (at least 1 m from the middle; a painted apron road up to 13 m wide: between its
+	// paint, ATC.BakeRoads); 15 m and wider is an apron, not a road: the normal lane; not seen in the map: a service road is narrow (about 4 m)
 	const float Offset = Edge.bOneWay ? 0.f
-		: Edge.WidthCm > 0.f ? FMath::Clamp(Edge.WidthCm * 0.25f, FMath::Min(100.f, LaneOffsetCm), LaneOffsetCm)
+		: Edge.WidthCm >= 1500.f ? LaneOffsetCm
+		: Edge.WidthCm > 0.f ? FMath::Clamp(Edge.WidthCm * 0.25f, FMath::Min(100.f, LaneOffsetCm), FMath::Max(LaneOffsetCm, 330.f))
 		: Rank(Edge.Kind) == 0 ? LaneOffsetCm * 0.65f : LaneOffsetCm;
 	if (Offset == 0.f || Points.Num() < 2)
 	{

@@ -361,11 +361,12 @@ bool FATCLightsTest::RunTest(const FString& Parameters)
 		}
 	};
 	Run(2.f);
-	TestTrue(TEXT("parked: no beacon, no strobes"), Aircraft->AircraftLights->GetState().bNavigation && !Aircraft->AircraftLights->GetState().bBeacon && !Aircraft->AircraftLights->GetState().bStrobe);
+	// Parked and not asked for a pushback: dark (user 22-12-2026: "the lights stay off until they start moving")
+	TestTrue(TEXT("parked: all lights off"), !Aircraft->AircraftLights->GetState().bNavigation && !Aircraft->AircraftLights->GetState().bBeacon && !Aircraft->AircraftLights->GetState().bStrobe);
 	TestTrue(TEXT("lamps on the model"), Aircraft->AircraftLights->GetNumLights() >= 11);
 	Aircraft->TaxiController->StartTaxiBetween(Route, 3000.f, -1.f);
 	Run(6.f);
-	TestTrue(TEXT("taxiing: beacon and taxi light"), Aircraft->AircraftLights->GetState().bBeacon && Aircraft->AircraftLights->GetState().bTaxi && !Aircraft->AircraftLights->GetState().bStrobe
+	TestTrue(TEXT("taxiing: navigation, beacon and taxi light"), Aircraft->AircraftLights->GetState().bNavigation && Aircraft->AircraftLights->GetState().bBeacon && Aircraft->AircraftLights->GetState().bTaxi && !Aircraft->AircraftLights->GetState().bStrobe
 		&& !Aircraft->AircraftLights->GetState().bLanding);
 	Aircraft->TaxiController->HoldPosition();
 	Run(25.f);
