@@ -30,6 +30,10 @@ namespace
 		TEXT("Blue taxiway edge lights at night and in low visibility: 0 = never, 1 = yes, 2 = always (also by day)"));
 	TAutoConsoleVariable<int32> CVarTaxiCentreLights(TEXT("atc.TaxiCentreLights"), 1,
 		TEXT("Green taxiway centreline lights in the pavement (green and yellow on the runway exits) at night and in low visibility: 0 = never, 1 = yes, 2 = always"));
+	TAutoConsoleVariable<int32> CVarStopBars(TEXT("atc.StopBars"), 1,
+		TEXT("Red stop bars at the runway-holding points, off for a moment when an aircraft is let over (it moves near the bar): 0 = never, 1 = at night and in low visibility, 2 = always"));
+	TAutoConsoleVariable<int32> CVarGuardLights(TEXT("atc.RunwayGuardLights"), 1,
+		TEXT("Yellow runway guard lights that flash by turns beside the runway-holding points: 0 = off, 1 = on (day and night)"));
 	TAutoConsoleVariable<int32> CVarApronLights(TEXT("atc.ApronLights"), 1,
 		TEXT("Apron floodlights over the stands at night: 0 = none, 1 = yes"));
 	TAutoConsoleVariable<int32> CVarHighwayLights(TEXT("atc.HighwayLights"), 0,
@@ -184,6 +188,7 @@ void UAirportLightsSubsystem::Build()
 	PapiLamps->MarkRenderStateDirty();
 	BuildTaxiwayEdges();
 	BuildTaxiwayCentre();
+	BuildHoldingLights();
 	if (CVarApronLights.GetValueOnGameThread() > 0)
 	{
 		BuildApronLights();
@@ -562,6 +567,156 @@ void UAirportLightsSubsystem::BuildTaxiwayCentre()
 	CentreLamps->MarkRenderStateDirty();
 }
 
+void UAirportLightsSubsystem::BuildHoldingLights()
+{
+	// At every painted runway-holding position (taxi graph, within 300 m of a runway centreline): a red stop bar across the
+	// taxiway, a lamp every 3 m in the pavement, and a yellow runway guard light on both sides that flash by turns (ICAO
+	// Annex 14, configuration A)
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	if (!Graph)
+	{
+		return;
+	}
+	auto RunwayDistance = [Graph](const FVector2D& Point)
+	{
+		double Best = UE_BIG_NUMBER;
+		for (const FTaxiGraphRunway& Runway : Graph->Runways)
+		{
+			Best = FMath::Min(Best, FMath::Sqrt(FMath::PointDistToSegmentSquared(FVector(Point, 0.0), FVector(FVector2D(Runway.A), 0.0), FVector(FVector2D(Runway.B), 0.0))));
+		}
+		return Best;
+	};
+	BarLamps = NewLamps(TEXT("StopBars"));
+	GuardLamps = NewLamps(TEXT("RunwayGuards"));
+	TArray<FTransform> Bars, Guards;
+	for (int32 NodeIndex = 0; NodeIndex < Graph->Nodes.Num(); ++NodeIndex)
+	{
+		const FTaxiGraphNode& Node = Graph->Nodes[NodeIndex];
+		const FVector2D Here(Node.Location);
+		const double Distance = Node.bHoldingPoint ? RunwayDistance(Here) : UE_BIG_NUMBER;
+		// (a holding node on or next to a runway, closer than 60 m to its centreline, is a crossing: no bar across the runway)
+		if (Distance > 30000.0 || Distance < 6000.0 || HoldBars.ContainsByPredicate([&Here](const FHoldBar& Other) { return FVector2D::Distance(Other.Where, Here) < 1500.0; }))
+		{
+			continue;
+		}
+		// The way to the runway: the edge from here that gets nearer to it
+		FVector2D Toward = FVector2D::ZeroVector;
+		double Half = 1150.0, Nearest = Distance;
+		for (const int32 EdgeIndex : Node.Edges)
+		{
+			if (!Graph->Edges.IsValidIndex(EdgeIndex) || Graph->Edges[EdgeIndex].Points.Num() < 2)
+			{
+				continue;
+			}
+			const FTaxiGraphEdge& Edge = Graph->Edges[EdgeIndex];
+			const FVector Next = Edge.A == NodeIndex ? Edge.Points[1] : Edge.Points[Edge.Points.Num() - 2];
+			const FVector2D Way = (FVector2D(Next) - Here).GetSafeNormal();
+			const double There = RunwayDistance(Here + Way * 1000.0);
+			if (!Way.IsNearlyZero() && There < Nearest)
+			{
+				Nearest = There;
+				Toward = Way;
+				Half = Edge.WidthM > 0.f ? FMath::Clamp(double(Edge.WidthM) * 50.0, 900.0, 3000.0) : 1150.0;
+			}
+		}
+		if (Toward.IsNearlyZero())
+		{
+			continue;
+		}
+		const FVector2D Across(-Toward.Y, Toward.X);
+		FHoldBar Bar;
+		Bar.Where = Here;
+		Bar.First = Bars.Num();
+		for (double Side = -(Half - 150.0); Side <= Half - 149.0; Side += 300.0)
+		{
+			// (on the pavement as the map has it: the nodes of the taxi graph have no height of their own)
+			Bars.Add(FTransform(OnGround(Here + Across * Side, Node.Location.Z, 8.0)));
+		}
+		Bar.Num = Bars.Num() - Bar.First;
+		HoldBars.Add(Bar);
+		for (const double Sign : { -1.0, 1.0 })
+		{
+			Guards.Add(FTransform(OnGround(Here + Across * (Half + 300.0) * Sign, Node.Location.Z, 70.0)));
+		}
+	}
+	BarLamps->AddInstances(Bars, false, true);
+	for (int32 Index = 0; Index < Bars.Num(); ++Index)
+	{
+		SetLamp(BarLamps, Index, false, Red, 0.6f);
+	}
+	GuardLamps->AddInstances(Guards, false, true);
+	for (int32 Index = 0; Index < Guards.Num(); ++Index)
+	{
+		// 45 flashes a minute each, the two of a pair by turns
+		SetLamp(GuardLamps, Index, true, Yellow, 1.f, 1.33f, (Index % 2) * 0.5f, 0.45f);
+	}
+	BarLamps->MarkRenderStateDirty();
+	GuardLamps->MarkRenderStateDirty();
+}
+
+void UAirportLightsSubsystem::UpdateStopBars()
+{
+	if (!BarLamps || HoldBars.Num() == 0)
+	{
+		return;
+	}
+	if (GuardLamps)
+	{
+		GuardLamps->SetVisibility(CVarGuardLights.GetValueOnGameThread() > 0);
+	}
+	const int32 Setting = CVarStopBars.GetValueOnGameThread();
+	const bool bInUse = Setting >= 2 || (Setting == 1 && bDark);
+	// The controller drops a bar for an aircraft that is let over it: one that moves (more than 1 m in this second) within
+	// 80 m of the bar; it comes back 25 s after
+	TArray<FVector2D> Moving;
+	if (const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>())
+	{
+		TMap<TWeakObjectPtr<AActor>, FVector> Now;
+		for (AActor* Aircraft : Traffic->GetAllAircraft())
+		{
+			if (!Aircraft)
+			{
+				continue;
+			}
+			const FVector Place = Aircraft->GetActorLocation();
+			if (const FVector* Was = AircraftWas.Find(Aircraft); Was && FVector::Dist2D(*Was, Place) > 100.0)
+			{
+				Moving.Add(FVector2D(Place));
+			}
+			Now.Add(Aircraft, Place);
+		}
+		AircraftWas = MoveTemp(Now);
+	}
+	bool bChanged = false;
+	for (FHoldBar& Bar : HoldBars)
+	{
+		Bar.OffFor = FMath::Max(Bar.OffFor - 1.f, 0.f);
+		for (const FVector2D& Place : Moving)
+		{
+			if (FVector2D::DistSquared(Place, Bar.Where) < 8000.0 * 8000.0)
+			{
+				BarsDropped += Bar.OffFor <= 0.f && bInUse ? 1 : 0;
+				Bar.OffFor = 25.f;
+				break;
+			}
+		}
+		const bool bLit = bInUse && Bar.OffFor <= 0.f;
+		if (bLit != Bar.bLit || bForce)
+		{
+			Bar.bLit = bLit;
+			bChanged = true;
+			for (int32 Index = Bar.First; Index < Bar.First + Bar.Num; ++Index)
+			{
+				SetLamp(BarLamps, Index, bLit, Red, 0.6f);
+			}
+		}
+	}
+	if (bChanged)
+	{
+		BarLamps->MarkRenderStateDirty();
+	}
+}
+
 const UAirportMastData* UAirportMastData::ForWorld(const UWorld* World)
 {
 	if (!World)
@@ -827,6 +982,7 @@ void UAirportLightsSubsystem::Tick(float DeltaTime)
 			MastLamps->SetVisibility(bApron);
 		}
 	}
+	UpdateStopBars();
 	UpdatePostLights();
 	UpdateRunways();
 	bForce = false;
@@ -1052,6 +1208,14 @@ FString UAirportLightsSubsystem::Describe() const
 	Text += FString::Printf(TEXT("%d taxiway edge lights%s, %d apron floodlights%s (%d lighting the ground now), %d lamp posts (%d lighting the ground now), %d tower screens unlit"),
 		EdgeLamps ? EdgeLamps->GetInstanceCount() : 0, EdgeLamps && EdgeLamps->IsVisible() ? TEXT(" (on)") : TEXT(""), Floodlights.Num(),
 		MastsFromMap > 0 ? *FString::Printf(TEXT(" on the masts of the map, %d along the motorways %s"), HighwayMasts, CVarHighwayLights.GetValueOnGameThread() > 0 ? TEXT("on") : TEXT("left out")) : TEXT(" over the stands (no DA_Masts: ATC.BakeMasts)"), MastsLit, PostLights.Num(), PostsLit, ScreensFixed);
+	int32 BarsLit = 0;
+	for (const FHoldBar& Bar : HoldBars)
+	{
+		BarsLit += Bar.bLit ? 1 : 0;
+	}
+	Text += FString::Printf(TEXT("; %d taxiway centreline lights%s; %d runway-holding points: %d stop bars red, %d dropped for an aircraft so far, guard lights %s"),
+		CentreLamps ? CentreLamps->GetInstanceCount() : 0, CentreLamps && CentreLamps->IsVisible() ? TEXT(" (on)") : TEXT(""), HoldBars.Num(), BarsLit, BarsDropped,
+		GuardLamps && GuardLamps->IsVisible() ? TEXT("flashing") : TEXT("off"));
 	return Text;
 }
 

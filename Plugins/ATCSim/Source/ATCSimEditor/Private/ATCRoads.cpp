@@ -21,6 +21,10 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "MaterialEditingLibrary.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialInterface.h"
 #include "StaticMeshAttributes.h"
 #include "UObject/Package.h"
@@ -578,6 +582,7 @@ namespace ATCRoads
 				Mean[Index] = (Smooth[FMath::Max(Index - 1, 0)] + Smooth[Index] + Smooth[FMath::Min(Index + 1, Count - 1)]) / 3.f;
 			}
 			Smooth = Mean;
+			Edge.PaintShare = float(Widths.Num()) / float(Count);
 			if (Widths.Num() * 2 >= Count)
 			{
 				Widths.Sort();
@@ -727,6 +732,29 @@ namespace ATCRoads
 	 * Tools/Roads/snap.js: more than half, or a stretch of more than 30 m) are left out, then the parts that are left of at least 3 km stay.
 	 * list: only read and check the file; all: keep the grass roads too.
 	 */
+	/** White road paint for the lines the game adds (opaque, on instanced meshes): /ATCSim/Roads/M_RoadPaint. */
+	UMaterial* MakeRoadPaintMaterial()
+	{
+		if (UMaterial* Existing = LoadObject<UMaterial>(nullptr, TEXT("/ATCSim/Roads/M_RoadPaint.M_RoadPaint"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			return Existing;
+		}
+		UMaterial* Material = NewObject<UMaterial>(CreatePackage(TEXT("/ATCSim/Roads/M_RoadPaint")), TEXT("M_RoadPaint"), RF_Public | RF_Standalone | RF_Transactional);
+		UMaterialExpressionConstant3Vector* Color = Cast<UMaterialExpressionConstant3Vector>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionConstant3Vector::StaticClass(), -300, 0));
+		Color->Constant = FLinearColor(0.72f, 0.72f, 0.68f);
+		UMaterialEditingLibrary::ConnectMaterialProperty(Color, FString(), MP_BaseColor);
+		UMaterialExpressionConstant* Rough = Cast<UMaterialExpressionConstant>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionConstant::StaticClass(), -300, 200));
+		Rough->R = 0.65f;
+		UMaterialEditingLibrary::ConnectMaterialProperty(Rough, FString(), MP_Roughness);
+		Material->bUsedWithInstancedStaticMeshes = true;
+		UMaterialEditingLibrary::RecompileMaterial(Material);
+		FAssetRegistryModule::AssetCreated(Material);
+		Material->MarkPackageDirty();
+		return Material;
+	}
+
 	void BakeRoads(const TArray<FString>& Args)
 	{
 		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ATCSim"));
@@ -982,6 +1010,30 @@ namespace ATCRoads
 		Roads->MarkPackageDirty();
 		UEditorLoadingAndSavingUtils::SavePackages({ Roads->GetPackage() }, false);
 		UE_LOG(LogATC, Display, TEXT("ATC.BakeRoads: saved %s"), *PackageName);
+		// The road paint and asphalt that the game adds (URoadTrafficSubsystem::BuildRoadPaint) are instances: the white paint is
+		// its own material (the map's paint is a decal material of an engine plugin: not to be changed), the asphalt the map's
+		TArray<UPackage*> Materials;
+		if (UMaterial* Paint = MakeRoadPaintMaterial())
+		{
+			Materials.Add(Paint->GetPackage());
+		}
+		for (const TCHAR* Path : { TEXT("/Game/EHAM/EHAM_V34_0/Materials/Decal_AsphaltMedium_m.Decal_AsphaltMedium_m") })
+		{
+			const UMaterialInterface* Loaded = LoadObject<UMaterialInterface>(nullptr, Path);
+			UMaterial* Base = Loaded ? const_cast<UMaterial*>(Loaded->GetMaterial()) : nullptr;
+			bool bNeedsRecompile = false;
+			if (Base && !Base->bUsedWithInstancedStaticMeshes && Base->SetMaterialUsage(bNeedsRecompile, MATUSAGE_InstancedStaticMeshes))
+			{
+				Base->MarkPackageDirty();
+				Materials.Add(Base->GetPackage());
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.BakeRoads: material %s: base %s, domain %d, blend %d, instanced %d"), Path, Base ? *Base->GetName() : TEXT("-"),
+				Base ? int32(Base->MaterialDomain) : -1, Base ? int32(Base->BlendMode) : -1, Base ? int32(Base->bUsedWithInstancedStaticMeshes) : -1);
+		}
+		if (Materials.Num() > 0)
+		{
+			UEditorLoadingAndSavingUtils::SavePackages(Materials, false);
+		}
 	}
 
 	FAutoConsoleCommand BakeRoadsCommand(TEXT("ATC.BakeRoads"),

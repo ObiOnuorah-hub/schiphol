@@ -10,6 +10,7 @@
 #include "RadioSubsystem.h"
 #include "TaxiControllerComponent.h"
 #include "TaxiRoute.h"
+#include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
 #include "TrafficSubsystem.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -20,11 +21,15 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "HAL/IConsoleManager.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
 {
+	TAutoConsoleVariable<float> CVarStripPanelDay(TEXT("atc.StripPanelDay"), 0.4f,
+		TEXT("Brightness of the tower strip panel in full daylight (1 = as at night). By day the local exposure lifts the dim cab, which made the panel white (audit B13)"));
+
 	const FColor PanelColor(8, 10, 12);
 	const FColor EmptyColor(20, 20, 22);
 	const FColor DepartureColor(18, 42, 92);
@@ -286,6 +291,15 @@ void ATowerStripPanel::Tick(float DeltaSeconds)
 	if (RefreshSeconds <= 0.f)
 	{
 		RefreshSeconds = 0.25f;
+		// Dimmer by day: from 4 degrees below the horizon to 12 above
+		const UTimeOfDaySubsystem* Time = GetWorld()->GetSubsystem<UTimeOfDaySubsystem>();
+		const float Want = Time ? FMath::Lerp(1.f, CVarStripPanelDay.GetValueOnGameThread(), FMath::SmoothStep(-4.f, 12.f, Time->GetSunElevation()))
+			: CVarStripPanelDay.GetValueOnGameThread();
+		if (FMath::Abs(Want - DayDim) > 0.02f)
+		{
+			DayDim = Want;
+			SetColor(PanelMaterial, PanelColor, 1.f);
+		}
 		RefreshStrips();
 	}
 	if (FlashSeconds > 0.f)
@@ -411,7 +425,7 @@ void ATowerStripPanel::SetColor(UMaterialInstanceDynamic* Material, const FColor
 	if (Material)
 	{
 		Material->SetTextureParameterValue(TEXT("Feed"), ColorTexture(Color));
-		Material->SetScalarParameterValue(TEXT("Brightness"), Brightness);
+		Material->SetScalarParameterValue(TEXT("Brightness"), Brightness * DayDim);
 	}
 }
 

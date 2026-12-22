@@ -45,6 +45,11 @@ struct ATCAIRPORTS_API FRoadEdge
 	/** How wide the road looks in the map (cm; 2000 = that or wider, on an apron); 0 = not seen. The lanes depend on it. */
 	UPROPERTY()
 	float WidthCm = 0.f;
+
+	/** Share of its points with white road paint beside them in the map (ATC.BakeRoads); below 0 = not looked at. Where there
+	 * is (almost) none, URoadTrafficSubsystem paints a centre line itself. */
+	UPROPERTY()
+	float PaintShare = -1.f;
 };
 
 USTRUCT()

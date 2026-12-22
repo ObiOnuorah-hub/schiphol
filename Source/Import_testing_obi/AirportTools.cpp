@@ -60,6 +60,7 @@
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
 #include "Materials/MaterialExpressionPower.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionTextureSample.h"
@@ -549,6 +550,117 @@ namespace
 
 		UEditorLoadingAndSavingUtils::SavePackages(ToSave, false);
 		UE_LOG(LogTemp, Display, TEXT("Airport.FixTerrain: %d terrain materials now use M_TerrainVT, saved"), Targets.Num());
+	}
+
+	/**
+	 * Water in the terrain photo (22-12-2026, audit B17c: the Nieuwe Meer was black and flat): dark, blue pixels of the aerial photo
+	 * become smooth and reflective, so the sky shows in them. Changes M_TerrainVT in place (made by Airport.FixTerrain); once.
+	 */
+	void TerrainWater()
+	{
+		UMaterial* Terrain = LoadObject<UMaterial>(nullptr, TEXT("/Game/EHAM/Materials/M_TerrainVT.M_TerrainVT"));
+		if (!Terrain)
+		{
+			UE_LOG(LogTemp, Error, TEXT("Airport.TerrainWater: no M_TerrainVT"));
+			return;
+		}
+		UMaterialExpressionTextureSampleParameter2D* Photo = nullptr;
+		UMaterialExpressionCustom* Existing = nullptr;
+		for (UMaterialExpression* Expression : Terrain->GetExpressions())
+		{
+			if (UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expression); Custom && Custom->Description == TEXT("Water"))
+			{
+				Existing = Custom;
+			}
+			UMaterialExpressionTextureSampleParameter2D* Sample = Cast<UMaterialExpressionTextureSampleParameter2D>(Expression);
+			Photo = Photo ? Photo : (Sample && Sample->MipValueMode == TMVM_None ? Sample : nullptr);
+		}
+		// Second run: the mask also from a blurred photo (4 mips up), so a lake is water all over and not speckled
+		auto Blurred = [Terrain, &Photo]()
+		{
+			UMaterialExpressionTextureSampleParameter2D* Blur = Cast<UMaterialExpressionTextureSampleParameter2D>(
+				UMaterialEditingLibrary::CreateMaterialExpression(Terrain, UMaterialExpressionTextureSampleParameter2D::StaticClass(), -500, -500));
+			Blur->ParameterName = Photo->ParameterName;
+			Blur->Texture = Photo->Texture;
+			Blur->SamplerType = Photo->SamplerType;
+			Blur->MipValueMode = TMVM_MipBias;
+			Blur->ConstMipValue = 4;
+			return Blur;
+		};
+		const TCHAR* WaterCode = TEXT("float3 c = max(Photo, 0.0005);\n")
+			TEXT("float3 s = max(Blur, 0.0005);\n")
+			TEXT("float lc = dot(c, float3(0.299, 0.587, 0.114));\n")
+			TEXT("float ls = dot(s, float3(0.299, 0.587, 0.114));\n")
+			TEXT("float sharp = saturate((0.07 - lc) / 0.03) * saturate((c.b / c.r - 1.45) / 0.6) * saturate((c.b / c.g - 1.05) / 0.35);\n")
+			TEXT("float blur = saturate((0.08 - ls) / 0.03) * saturate((s.b / s.r - 1.35) / 0.5) * saturate((s.b / s.g - 1.0) / 0.3);\n")
+			TEXT("float loose = saturate((0.13 - lc) / 0.04) * saturate((c.b / c.g - 0.8) / 0.3);\n")
+			TEXT("return max(sharp, saturate(blur * 1.5) * loose);");
+		if (Existing && Photo)
+		{
+			Terrain->Modify();
+			Existing->Code = WaterCode;
+			if (Existing->Inputs.Num() < 2)
+			{
+				FCustomInput In;
+				In.InputName = TEXT("Blur");
+				Existing->Inputs.Add(In);
+				UMaterialEditingLibrary::ConnectMaterialExpressions(Blurred(), TEXT("RGB"), Existing, TEXT("Blur"));
+			}
+			UMaterialEditingLibrary::RecompileMaterial(Terrain);
+			Terrain->MarkPackageDirty();
+			UEditorLoadingAndSavingUtils::SavePackages({ Terrain->GetPackage() }, false);
+			UE_LOG(LogTemp, Display, TEXT("Airport.TerrainWater: water mask updated (blurred photo too), saved"));
+			return;
+		}
+		UMaterialExpression* Base = UMaterialEditingLibrary::GetMaterialPropertyInputNode(Terrain, MP_BaseColor);
+		UMaterialExpression* Rough = UMaterialEditingLibrary::GetMaterialPropertyInputNode(Terrain, MP_Roughness);
+		UMaterialExpression* Spec = UMaterialEditingLibrary::GetMaterialPropertyInputNode(Terrain, MP_Specular);
+		if (!Photo || !Base || !Rough || !Spec)
+		{
+			UE_LOG(LogTemp, Error, TEXT("Airport.TerrainWater: the graph of M_TerrainVT is not as Airport.FixTerrain makes it"));
+			return;
+		}
+		Terrain->Modify();
+		auto Make = [Terrain](UClass* Class, int32 X, int32 Y) { return UMaterialEditingLibrary::CreateMaterialExpression(Terrain, Class, X, Y); };
+		UMaterialExpressionCustom* Water = Cast<UMaterialExpressionCustom>(Make(UMaterialExpressionCustom::StaticClass(), -300, -300));
+		Water->Description = TEXT("Water");
+		Water->OutputType = CMOT_Float1;
+		// Water in the photo: dark, far more blue than red and more blue than green (grass in shadow is green, asphalt grey)
+		Water->Code = WaterCode;
+		Water->Inputs.Reset();
+		FCustomInput In;
+		In.InputName = TEXT("Photo");
+		Water->Inputs.Add(In);
+		In.InputName = TEXT("Blur");
+		Water->Inputs.Add(In);
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Photo, TEXT("RGB"), Water, TEXT("Photo"));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Blurred(), TEXT("RGB"), Water, TEXT("Blur"));
+
+		UMaterialExpressionMultiply* Deep = Cast<UMaterialExpressionMultiply>(Make(UMaterialExpressionMultiply::StaticClass(), -150, -400));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Photo, TEXT("RGB"), Deep, TEXT("A"));
+		Deep->ConstB = 0.7f;
+		UMaterialExpressionLinearInterpolate* Color = Cast<UMaterialExpressionLinearInterpolate>(Make(UMaterialExpressionLinearInterpolate::StaticClass(), 0, -200));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Base, TEXT(""), Color, TEXT("A"));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Deep, TEXT(""), Color, TEXT("B"));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Water, TEXT(""), Color, TEXT("Alpha"));
+		UMaterialEditingLibrary::ConnectMaterialProperty(Color, TEXT(""), MP_BaseColor);
+
+		UMaterialExpressionLinearInterpolate* Smooth = Cast<UMaterialExpressionLinearInterpolate>(Make(UMaterialExpressionLinearInterpolate::StaticClass(), 0, 250));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Rough, TEXT(""), Smooth, TEXT("A"));
+		Smooth->ConstB = 0.07f;
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Water, TEXT(""), Smooth, TEXT("Alpha"));
+		UMaterialEditingLibrary::ConnectMaterialProperty(Smooth, TEXT(""), MP_Roughness);
+
+		UMaterialExpressionLinearInterpolate* Shine = Cast<UMaterialExpressionLinearInterpolate>(Make(UMaterialExpressionLinearInterpolate::StaticClass(), 0, 400));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Spec, TEXT(""), Shine, TEXT("A"));
+		Shine->ConstB = 0.5f;
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Water, TEXT(""), Shine, TEXT("Alpha"));
+		UMaterialEditingLibrary::ConnectMaterialProperty(Shine, TEXT(""), MP_Specular);
+
+		UMaterialEditingLibrary::RecompileMaterial(Terrain);
+		Terrain->MarkPackageDirty();
+		UEditorLoadingAndSavingUtils::SavePackages({ Terrain->GetPackage() }, false);
+		UE_LOG(LogTemp, Display, TEXT("Airport.TerrainWater: water in M_TerrainVT smooth and reflective, saved"));
 	}
 
 	/** Asphalt, runway and dirt patches lying on top of the ground (the dark boxes at gates and touchdown zones). */
@@ -3312,6 +3424,11 @@ namespace
 		TEXT("Airport.FixTerrain"),
 		TEXT("Give the virtual texture terrain materials a parent that can read virtual textures"),
 		FConsoleCommandDelegate::CreateStatic(&FixTerrain));
+
+	FAutoConsoleCommand TerrainWaterCommand(
+		TEXT("Airport.TerrainWater"),
+		TEXT("Water in the terrain photo smooth and reflective (M_TerrainVT, once)"),
+		FConsoleCommandDelegate::CreateStatic(&TerrainWater));
 
 	FAutoConsoleCommand FixDecalMaterialsCommand(
 		TEXT("Airport.FixDecalMaterials"),

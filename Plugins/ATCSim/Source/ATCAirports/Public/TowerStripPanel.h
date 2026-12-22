@@ -154,6 +154,8 @@ private:
 	int32 Flash = INDEX_NONE;
 	float FlashSeconds = 0.f;
 	float RefreshSeconds = 0.f;
+	/** Brightness by daylight (atc.StripPanelDay): 1 at night. */
+	float DayDim = 1.f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> PanelMaterial;

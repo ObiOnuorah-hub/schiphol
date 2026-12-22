@@ -92,6 +92,8 @@ private:
 	void BuildRunway(const FTaxiGraphRunway& Runway);
 	void BuildTaxiwayEdges();
 	void BuildTaxiwayCentre();
+	void BuildHoldingLights();
+	void UpdateStopBars();
 	void BuildApronLights();
 	void FixTowerScreens();
 	UInstancedStaticMeshComponent* NewLamps(const TCHAR* Name);
@@ -117,6 +119,27 @@ private:
 	/** Green taxiway centreline lights (green and yellow on the runway exits). */
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> CentreLamps;
+
+	/** Red stop bars across the taxiway at the runway-holding points, in the pavement. */
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> BarLamps;
+
+	/** Runway guard lights: two yellow lamps beside each holding point that flash by turns. */
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> GuardLamps;
+
+	struct FHoldBar
+	{
+		FVector2D Where = FVector2D::ZeroVector;
+		int32 First = 0;
+		int32 Num = 0;
+		bool bLit = false;
+		/** Seconds it stays off after an aircraft was let over it. */
+		float OffFor = 0.f;
+	};
+	TArray<FHoldBar> HoldBars;
+	TMap<TWeakObjectPtr<AActor>, FVector> AircraftWas;
+	int32 BarsDropped = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> MastLamps;

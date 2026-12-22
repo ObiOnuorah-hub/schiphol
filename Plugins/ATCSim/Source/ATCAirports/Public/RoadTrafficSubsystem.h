@@ -132,6 +132,8 @@ private:
 	};
 
 	void Setup();
+	/** Asphalt under the roads on grass (the LVNL car's) and a dashed centre line on the roads without paint in the map. */
+	void BuildRoadPaint();
 	void Clear();
 	bool SpawnOne(int32 Seed);
 	/** A new trip from where it stands (Node), to a dead end somewhere: a route, the points, the junctions on it. */
@@ -170,6 +172,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<URoadNetworkData> Roads;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> PaintActor;
 
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UStaticMesh>> Models;

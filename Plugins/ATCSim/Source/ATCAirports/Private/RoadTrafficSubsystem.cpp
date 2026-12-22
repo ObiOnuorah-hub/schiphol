@@ -9,7 +9,10 @@
 #include "AircraftMovementComponent.h"
 #include "ATCUnits.h"
 #include "TrafficSubsystem.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInterface.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -20,6 +23,8 @@
 static TAutoConsoleVariable<int32> CVarBrightOnTaxiways(TEXT("atc.BrightOnTaxiways"), 1,
 	TEXT("Only the bright vehicles (havendienst, follow-me, LVNL) take a road over a taxiway or runway; 0 = every vehicle. At the start of play"));
 
+static TAutoConsoleVariable<int32> CVarRoadPaint(TEXT("atc.RoadPaint"), 1,
+	TEXT("At the start: asphalt under the roads that lie on grass in the map and a dashed centre line on the roads without paint (0 = no)"));
 static TAutoConsoleVariable<int32> CVarRoadVehicles(TEXT("atc.RoadVehicles"), 30,
 	TEXT("Vehicles on the roads of the airport (only inside the fence); 0 = none. Set it before Play, or ATC.Roads <number> while playing"));
 
@@ -114,10 +119,140 @@ void URoadTrafficSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	Super::OnWorldBeginPlay(InWorld);
 	Random.Initialize(20261210);
 	Setup();
+	BuildRoadPaint();
 	if (Roads)
 	{
 		Respawn(CVarRoadVehicles.GetValueOnGameThread());
 	}
+}
+
+void URoadTrafficSubsystem::BuildRoadPaint()
+{
+	// User 22-12-2026: "make the cars liek follow the road as paintoed on the grpounf and if it isnt good quality make the road"
+	if (!Roads || PaintActor || CVarRoadPaint.GetValueOnGameThread() <= 0)
+	{
+		return;
+	}
+	UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+	UMaterialInterface* White = LoadObject<UMaterialInterface>(nullptr, TEXT("/ATCSim/Roads/M_RoadPaint.M_RoadPaint"));
+	UMaterialInterface* Asphalt = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/EHAM/EHAM_V34_0/Materials/Decal_AsphaltMedium_m.Decal_AsphaltMedium_m"));
+	if (!Plane || !White || !Asphalt)
+	{
+		return;
+	}
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	PaintActor = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, Params);
+	if (!PaintActor)
+	{
+		return;
+	}
+	USceneComponent* Root = NewObject<USceneComponent>(PaintActor, TEXT("Root"), RF_Transient);
+	PaintActor->SetRootComponent(Root);
+	Root->RegisterComponent();
+	auto NewLayer = [this, Plane, Root](const TCHAR* Name, UMaterialInterface* Material)
+	{
+		UInstancedStaticMeshComponent* Layer = NewObject<UInstancedStaticMeshComponent>(PaintActor, FName(Name), RF_Transient);
+		Layer->SetMobility(EComponentMobility::Static);
+		Layer->SetStaticMesh(Plane);
+		Layer->SetMaterial(0, Material);
+		Layer->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Layer->SetCastShadow(false);
+		Layer->bSelectable = false;
+		Layer->SetupAttachment(Root);
+		Layer->RegisterComponent();
+		PaintActor->AddInstanceComponent(Layer);
+		return Layer;
+	};
+	// What lies there in the map: 1 the terrain photo (grass, fields), 0 something else (a road, a taxiway), -1 nothing to hit
+	auto Ground = [this](const FVector& At)
+	{
+		FHitResult Hit;
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(ATCRoadPaint), true);
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, At + FVector(0.0, 0.0, 3000.0), At - FVector(0.0, 0.0, 3000.0), ECC_Visibility, Query))
+		{
+			return -1;
+		}
+		const UPrimitiveComponent* Component = Hit.GetComponent();
+		const UMaterialInterface* Material = Component ? Component->GetMaterial(0) : nullptr;
+		const UMaterial* Base = Material ? Material->GetMaterial() : nullptr;
+		return Base && Base->GetFName() == FName(TEXT("M_TerrainVT")) ? 1 : 0;
+	};
+	TArray<FTransform> Road, Dashes;
+	int32 Paved = 0, Painted = 0, BesideRoad = 0, Unknown = 0;
+	for (const FRoadEdge& Edge : Roads->Edges)
+	{
+		if (Edge.bTunnel || Edge.Points.Num() < 2)
+		{
+			continue;
+		}
+		if (Edge.Kind == FName(TEXT("lvnl")))
+		{
+			// On grass in the map: a 3.5 m service road of asphalt, a little above the grass; only where it is grass across (not
+			// beside a road of the map that the OSM line runs next to)
+			for (int32 Point = 1; Point < Edge.Points.Num(); ++Point)
+			{
+				const FVector P = Edge.Points[Point - 1], Q = Edge.Points[Point];
+				const double Length = FVector::Dist2D(P, Q);
+				if (Length <= 1.0)
+				{
+					continue;
+				}
+				const FVector Middle = (P + Q) * 0.5;
+				const FVector Side = FVector(-(Q - P).Y, (Q - P).X, 0.0).GetSafeNormal() * 600.0;
+				const int32 Here = Ground(Middle), Left = Ground(Middle + Side), Right = Ground(Middle - Side);
+				if (Here == 0 || Left == 0 || Right == 0)
+				{
+					++BesideRoad;
+					continue;
+				}
+				Unknown += Here < 0 ? 1 : 0;
+				Road.Add(FTransform(FRotator(0.0, (Q - P).Rotation().Yaw, 0.0), Middle + FVector(0.0, 0.0, 8.0), FVector((Length + 100.0) / 100.0, 3.5, 1.0)));
+			}
+			++Paved;
+			continue;
+		}
+		// A two-way road without paint in the map (under a quarter of it): a 3 m dash every 9 m on its middle, not within 15 m of
+		// its ends (the junctions) nor 30 m of a taxi line it crosses
+		if (Edge.bOneWay || Edge.PaintShare < 0.f || Edge.PaintShare >= 0.25f || Edge.LengthCm < 5000.f)
+		{
+			continue;
+		}
+		++Painted;
+		double Walked = 0.0;
+		for (int32 Point = 1; Point < Edge.Points.Num(); ++Point)
+		{
+			const FVector P = Edge.Points[Point - 1], Q = Edge.Points[Point];
+			const double Length = FVector::Dist(P, Q);
+			if (Length < 1.0)
+			{
+				continue;
+			}
+			for (double At = FMath::CeilToDouble(Walked / 900.0) * 900.0; At + 300.0 <= Walked + Length; At += 900.0)
+			{
+				const double Middle = At + 150.0;
+				const bool bNearCrossing = Algo::AnyOf(Edge.Crossings, [Middle](float Crossing) { return FMath::Abs(Middle - Crossing) < 3000.0; });
+				if (Middle < 1500.0 || Middle > Edge.LengthCm - 1500.0 || bNearCrossing)
+				{
+					continue;
+				}
+				const FVector Where = FMath::Lerp(P, Q, (Middle - Walked) / Length);
+				Dashes.Add(FTransform(FRotator(0.0, (Q - P).Rotation().Yaw, 0.0), Where + FVector(0.0, 0.0, 4.0), FVector(3.0, 0.12, 1.0)));
+			}
+			Walked += Length;
+		}
+	}
+	if (Road.Num() > 0)
+	{
+		NewLayer(TEXT("RoadAsphalt"), Asphalt)->AddInstances(Road, false, true);
+	}
+	if (Dashes.Num() > 0)
+	{
+		NewLayer(TEXT("RoadCentreLines"), White)->AddInstances(Dashes, false, true);
+	}
+	const FVector Sample = Dashes.Num() > 0 ? Dashes[Dashes.Num() / 3].GetLocation() / 100.0 : FVector::ZeroVector;
+	UE_LOG(LogATC, Display, TEXT("Road paint: asphalt under %d roads on grass (%d pieces; %d left out beside a road of the map, %d over nothing hit), a centre line on %d roads without paint in the map (%d dashes, one at %.0f %.0f m)"),
+		Paved, Road.Num(), BesideRoad, Unknown, Painted, Dashes.Num(), Sample.X, Sample.Y);
 }
 
 void URoadTrafficSubsystem::Deinitialize()
