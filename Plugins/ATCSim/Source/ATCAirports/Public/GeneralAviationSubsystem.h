@@ -109,11 +109,13 @@ public:
 	/** Stands, flights and the next departure and arrival, for ATC.GA. */
 	FString Describe() const;
 
-	/** A departure now: a parked one by callsign, stand, type or "any". OutWhy: what happens, or why not. */
-	bool DepartNow(const FString& Who, FString* OutWhy = nullptr);
+	/** A departure now: a parked one by callsign, stand, type or "any". OutWhy: what happens, or why not. bSmallToo false: "any"
+	 *  is no small prop (atc.GASmallMinutes). */
+	bool DepartNow(const FString& Who, FString* OutWhy = nullptr, bool bSmallToo = true);
 
-	/** An arrival now: a type or "any", to a stand or "any". OutWhy: what happens, or why not. */
-	bool ArriveNow(const FString& What, const FString& Where, FString* OutWhy = nullptr);
+	/** An arrival now: a type or "any", to a stand or "any". OutWhy: what happens, or why not. bSmallToo false: "any" is no small
+	 *  prop. */
+	bool ArriveNow(const FString& What, const FString& Where, FString* OutWhy = nullptr, bool bSmallToo = true);
 
 	/** The fuel truck to a parked aircraft now: callsign, stand, type or "any". OutWhy: what happens, or why not. */
 	bool FuelNow(const FString& Who, FString* OutWhy = nullptr);
@@ -184,6 +186,8 @@ private:
 	FTimerHandle ScheduleTimer;
 	double NextDeparture = 0.0;
 	double NextArrival = 0.0;
+	/** When the last small prop started up or came in (atc.GASmallMinutes) */
+	double LastSmallFlight = -1.0e9;
 	FGameplayTag Rwy22Tag, Rwy04Tag, PushTag;
 	bool bSchiphol = false;
 	FRandomStream Random = FRandomStream(2212);

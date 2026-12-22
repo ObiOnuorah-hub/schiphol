@@ -33,6 +33,8 @@ namespace GeneralAviation
 	TAutoConsoleVariable<float> CVarMinutes(TEXT("atc.GAMinutes"), 6.f,
 		TEXT("General aviation at Schiphol-Oost: about this many minutes between two departures, and between two arrivals (0: none, only ATC.GA)"));
 	TAutoConsoleVariable<float> CVarParkedShare(TEXT("atc.GAParkedShare"), 0.65f, TEXT("Share of the GA stands with an aircraft at the start"));
+	TAutoConsoleVariable<float> CVarSmallMinutes(TEXT("atc.GASmallMinutes"), 45.f,
+		TEXT("Small props (SR22, PA-28, DA42, Tecnam) fly rarely at Schiphol: at least this many minutes between two of them, departures and arrivals together (ATC.GA by hand always works)"));
 	TAutoConsoleVariable<int32> CVarMaxMoving(TEXT("atc.GAMaxMoving"), 3, TEXT("At most this many GA aircraft under way at once (arrivals and departures); ATC.GA does not count it"));
 
 	/** The K stands of the GA apron (OSM parking positions), the nose away from the taxi line it is entered from (the satellite picture:
@@ -443,6 +445,8 @@ void UGeneralAviationSubsystem::FillAtStart()
 	const float Minutes = GeneralAviation::CVarMinutes.GetValueOnGameThread();
 	NextDeparture = Now + Random.FRandRange(60.f, 120.f);
 	NextArrival = Now + Random.FRandRange(30.f, 90.f);
+	// The first small prop somewhere in the first atc.GASmallMinutes
+	LastSmallFlight = Now - Random.FRandRange(0.f, 60.f * GeneralAviation::CVarSmallMinutes.GetValueOnGameThread());
 	UE_LOG(LogATC, Display, TEXT("General aviation: %d stands at Schiphol-Oost, %d with an aircraft; %d models of the map hidden there, %d stay; Oostbaan %.0f m; a departure and an arrival every %.0f min or so"),
 		Places.Num(), Parked, Hidden.Num(), Kept, OostbaanLengthM(), Minutes);
 }
@@ -461,10 +465,12 @@ void UGeneralAviationSubsystem::Schedule()
 		Moving += Flight.State != TEXT("Parked") ? 1 : 0;
 	}
 	const bool bRoom = Moving < GeneralAviation::CVarMaxMoving.GetValueOnGameThread();
+	// Small props only now and then (real Schiphol hardly has light aircraft): the turboprops and business jets do the rest
+	const bool bSmallToo = Now - LastSmallFlight >= 60.0 * GeneralAviation::CVarSmallMinutes.GetValueOnGameThread();
 	if (Now >= NextDeparture)
 	{
 		FString Why;
-		if (bRoom && !DepartNow(TEXT("any"), &Why))
+		if (bRoom && !DepartNow(TEXT("any"), &Why, bSmallToo))
 		{
 			UE_LOG(LogATC, Log, TEXT("General aviation: no departure now: %s"), *Why);
 		}
@@ -473,7 +479,7 @@ void UGeneralAviationSubsystem::Schedule()
 	if (Now >= NextArrival)
 	{
 		FString Why;
-		if (bRoom && !ArriveNow(TEXT("any"), TEXT("any"), &Why))
+		if (bRoom && !ArriveNow(TEXT("any"), TEXT("any"), &Why, Now - LastSmallFlight >= 60.0 * GeneralAviation::CVarSmallMinutes.GetValueOnGameThread()))
 		{
 			UE_LOG(LogATC, Log, TEXT("General aviation: no arrival now: %s"), *Why);
 		}
@@ -481,7 +487,7 @@ void UGeneralAviationSubsystem::Schedule()
 	}
 }
 
-bool UGeneralAviationSubsystem::DepartNow(const FString& Who, FString* OutWhy)
+bool UGeneralAviationSubsystem::DepartNow(const FString& Who, FString* OutWhy, bool bSmallToo)
 {
 	auto Fail = [OutWhy](const FString& Why) { if (OutWhy) { *OutWhy = Why; } return false; };
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -494,7 +500,7 @@ bool UGeneralAviationSubsystem::DepartNow(const FString& Who, FString* OutWhy)
 		{
 			continue;
 		}
-		const bool bMatch = bAny ? Now - Flight.Since > 180.0
+		const bool bMatch = bAny ? Now - Flight.Since > 180.0 && (bSmallToo || ClassOf(FName(*Flight.Type)) != EGAClass::SmallProp)
 			: Flight.Callsign.ToString().Equals(Who, ESearchCase::IgnoreCase) || Places[Flight.Place].Name.Equals(Who, ESearchCase::IgnoreCase)
 			|| Flight.Type.Equals(Who, ESearchCase::IgnoreCase);
 		if (bMatch)
@@ -523,6 +529,10 @@ bool UGeneralAviationSubsystem::DepartNow(const FString& Who, FString* OutWhy)
 	const FString TypeName = Aircraft->AircraftType->DisplayName.ToString();
 	const FString& Stand = Places[Flight.Place].Name;
 	const UAirportData* Airport = UAirportData::FindForWorld(GetWorld());
+	if (ClassOf(Aircraft->AircraftType->ICAOType) == EGAClass::SmallProp)
+	{
+		LastSmallFlight = Now;
+	}
 	if (ClassOf(Aircraft->AircraftType->ICAOType) == EGAClass::SmallProp && Airport)
 	{
 		// VFR (eAIP EHAM AD 2.22): the start-up request to Schiphol Delivery with the destination; a VICTOR departure over ALPHA
@@ -715,7 +725,7 @@ void UGeneralAviationSubsystem::Push(FName Callsign)
 		bTug ? TEXT("a small tug comes") : TEXT("no tug (no ground vehicles)"));
 }
 
-bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Where, FString* OutWhy)
+bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Where, FString* OutWhy, bool bSmallToo)
 {
 	auto Fail = [OutWhy](const FString& Why) { if (OutWhy) { *OutWhy = Why; } return false; };
 	UWorld* World = GetWorld();
@@ -737,7 +747,8 @@ bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Wh
 	for (int32 Index = 0; Index < Places.Num(); ++Index)
 	{
 		const FPlace& Place = Places[Index];
-		if (Place.Callsign.IsNone() && !Place.Aircraft.IsValid() && (bAnyPlace || Place.Name.Equals(Where, ESearchCase::IgnoreCase)) && (!Type || Fits(Place, Type)))
+		if (Place.Callsign.IsNone() && !Place.Aircraft.IsValid() && (bAnyPlace || Place.Name.Equals(Where, ESearchCase::IgnoreCase)) && (!Type || Fits(Place, Type))
+			&& (bSmallToo || !bAnyType || !Place.bSmallOnly))
 		{
 			Free.Add(Index);
 		}
@@ -849,6 +860,10 @@ bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Wh
 			Route->Destroy();
 		}
 		return Fail(TEXT("the spawn manager refused it"));
+	}
+	if (Kind == EGAClass::SmallProp)
+	{
+		LastSmallFlight = World->GetTimeSeconds();
 	}
 	Place.Callsign = Callsign;
 	FFlight& Flight = Flights.AddDefaulted_GetRef();
@@ -1287,8 +1302,9 @@ FString UGeneralAviationSubsystem::Describe() const
 	{
 		Taken += Place.Callsign.IsNone() ? 0 : 1;
 	}
-	FString Text = FString::Printf(TEXT("General aviation: %d stands (%d taken), %d flights, Oostbaan %.0f m; next departure in %.0f s, next arrival in %.0f s (atc.GAMinutes %.1f)"),
-		Places.Num(), Taken, Flights.Num(), OostbaanLengthM(), FMath::Max(NextDeparture - Now, 0.0), FMath::Max(NextArrival - Now, 0.0), GeneralAviation::CVarMinutes.GetValueOnGameThread());
+	FString Text = FString::Printf(TEXT("General aviation: %d stands (%d taken), %d flights, Oostbaan %.0f m; next departure in %.0f s, next arrival in %.0f s (atc.GAMinutes %.1f), a small prop again in %.0f s (atc.GASmallMinutes %.0f)"),
+		Places.Num(), Taken, Flights.Num(), OostbaanLengthM(), FMath::Max(NextDeparture - Now, 0.0), FMath::Max(NextArrival - Now, 0.0), GeneralAviation::CVarMinutes.GetValueOnGameThread(),
+		FMath::Max(LastSmallFlight + 60.0 * GeneralAviation::CVarSmallMinutes.GetValueOnGameThread() - Now, 0.0), GeneralAviation::CVarSmallMinutes.GetValueOnGameThread());
 	for (const FPlace& Place : Places)
 	{
 		Text += FString::Printf(TEXT("\n  %s%s (max %.1f m): %s"), *Place.Name, Place.bSmallOnly ? TEXT(" small props") : TEXT(""), Place.MaxSpanM,

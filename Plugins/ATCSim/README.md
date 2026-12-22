@@ -948,7 +948,10 @@ vliegen vanaf het GA-platform van Schiphol-Oost, naast het airlineverkeer van de
   `ga_top_start.png` (platform van boven).
 - **Commando** `ATC.GA`: `list`, `depart <callsign|vak|type|any>`, `arrive <type|any> [vak|any]`, `watch [callsign|type] [m]`,
   `top [m]`, `exits <baan>`, `fuel [wie]` (tankwagen nu sturen), `fuelwatch [m]` (kijken bij het toestel dat getankt wordt). Dat zijn de haakjes voor het VR-paneel van de operator (vertrek klein toestel, aankomst zakenjet,
-  landing Oostbaan, GA-taxi). Cvars: `atc.GAMinutes` (6, 0 = alleen met de hand), `atc.GAParkedShare` (0,65), `atc.GAMaxMoving` (3).
+  landing Oostbaan, GA-taxi). Cvars: `atc.GAMinutes` (6, 0 = alleen met de hand), `atc.GAParkedShare` (0,65), `atc.GAMaxMoving` (3),
+  `atc.GASmallMinutes` (45): kleine props (SR22, PA-28, DA42, Tecnam) vliegen zelden, minstens zoveel minuten tussen twee van hen
+  (vertrek en aankomst samen; met de hand via `ATC.GA` kan altijd). De rest doen de turboprops en zakenjets. Getest met 10 min en een
+  vlucht per minuut: in 30 min 2 kleine props, 18 min uit elkaar.
 - Test: `ATCSim.Airports.GeneralAviation` (types in de vloot met wake/code/lakken, baan bij wind en lengte, kleine props alleen
   Oostbaan, vakken overlappen niet bij de breedste, K11 alleen props, elke prop heeft een draaiende prop, Avgas of Jet A-1).
 - **Draaiende propellers** (22-12-2026): in `Art/GA/ga_flightgear.py` zijn bladen en spinner een los deel (`spin`, `prop=True`) bij
