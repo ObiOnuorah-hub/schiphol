@@ -75,6 +75,8 @@ public:
 		/** Since when in this state (game seconds). */
 		double Since = 0.0;
 		FString Note;
+		/** Its fuel truck is called, on its way or at work: it does not leave before it is done. */
+		bool bFuelling = false;
 	};
 
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
@@ -113,6 +115,15 @@ public:
 	/** An arrival now: a type or "any", to a stand or "any". OutWhy: what happens, or why not. */
 	bool ArriveNow(const FString& What, const FString& Where, FString* OutWhy = nullptr);
 
+	/** The fuel truck to a parked aircraft now: callsign, stand, type or "any". OutWhy: what happens, or why not. */
+	bool FuelNow(const FString& Who, FString* OutWhy = nullptr);
+
+	/** The aircraft a fuel truck drives to or fuels now (None: both at home), for ATC.GA fuelwatch. */
+	FName GetFuelServing() const;
+
+	/** Its fuel: Avgas 100LL for the piston engines (SR22, P28A, P06T), else Jet A-1 (the DA42 is a diesel). */
+	static bool UsesAvgas(FName ICAO);
+
 	const TArray<FPlace>& GetPlaces() const { return Places; }
 	const TArray<FFlight>& GetFlights() const { return Flights; }
 
@@ -139,6 +150,33 @@ private:
 	float OostbaanLengthM() const;
 	FName RunwayFor(const UAircraftTypeData* Type, bool bLanding, FString* OutWhy) const;
 	void Say(FName Callsign, bool bPilot, const FString& Text);
+
+	/**
+	 * The two small fuel trucks of Schiphol-Oost (Avgas 100LL and Jet A-1; no hydrant here): parked beside the road nearest to the
+	 * K apron. A GA aircraft that has parked calls one (after its engines have run down); it comes over the roads to a wing
+	 * tip, on a side where the next stand is free, with its hose to the wing, fuels a few minutes and drives back.
+	 */
+	struct FFuelTruck
+	{
+		TWeakObjectPtr<class AGroundVehicle> Vehicle;
+		bool bAvgas = false;
+		FTransform Home;
+		/** 0 at home, 1 on its way, 2 fuelling, 3 on its way back. */
+		uint8 State = 0;
+		FName Serving;
+		/** Counts the jobs: a timer of an old job does not end a new one. */
+		int32 JobId = 0;
+	};
+	TArray<FFuelTruck> FuelTrucks;
+	/** Parked aircraft that wait for their fuel truck. */
+	TArray<FName> FuelWaiting;
+	void SetupFuelTrucks();
+	/** Calls its truck (or it waits for it): false when it has none. */
+	bool RequestFuel(FFlight& Flight, FString* OutWhy = nullptr);
+	void SendFuel(int32 Truck, FName Callsign);
+	void FuelArrived(int32 Truck, int32 JobId);
+	void FuelDone(int32 Truck, int32 JobId);
+	void FuelHome(int32 Truck, int32 JobId);
 
 	TArray<FPlace> Places;
 	TArray<FFlight> Flights;

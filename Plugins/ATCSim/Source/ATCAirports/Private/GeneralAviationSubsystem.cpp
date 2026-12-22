@@ -8,8 +8,11 @@
 #include "ATCGameplayTags.h"
 #include "ATCUnits.h"
 #include "GroundServiceSubsystem.h"
+#include "GroundVehicle.h"
 #include "PushbackControllerComponent.h"
 #include "RadioSubsystem.h"
+#include "RoadNetworkData.h"
+#include "RoadTrafficSubsystem.h"
 #include "TaxiControllerComponent.h"
 #include "TaxiGraphData.h"
 #include "TaxiPlanner.h"
@@ -58,6 +61,39 @@ namespace GeneralAviation
 	const TCHAR* Bigger[] = { TEXT("TBM9"), TEXT("C208"), TEXT("PC12"), TEXT("B350"), TEXT("PC24"), TEXT("FA50"), TEXT("C750") };
 	/** A model of ATC.ParkAtHangars this close to a stand is hidden (cm). */
 	constexpr double HideWithinCm = 3000.0;
+
+	/** The VFR reporting points of the Schiphol CTR (eAIP EHAM AD 2.22, AIRAC AMDT 12-2026): ALPHA abeam Nes aan de Amstel,
+	 *  BRAVO abeam the church of Bovenkerk, VICTOR. A VICTOR departure climbs to at most 1,000 ft, joins the VFR sector at ALPHA
+	 *  (within 4 NM) and leaves the CTR over VICTOR; a VICTOR arrival comes in over VICTOR at or below 1,000 ft. */
+	struct FVfrPoint
+	{
+		const TCHAR* Name;
+		double Lat, Lon;
+	};
+	const FVfrPoint VfrPointDefs[] = {
+		{ TEXT("ALPHA"), 52.0 + 16.0 / 60.0 + 12.0 / 3600.0, 4.0 + 53.0 / 60.0 + 1.0 / 3600.0 },
+		{ TEXT("BRAVO"), 52.0 + 17.0 / 60.0 + 36.0 / 3600.0, 4.0 + 50.0 / 60.0 },
+		{ TEXT("VICTOR"), 52.0 + 13.0 / 60.0 + 24.0 / 3600.0, 4.0 + 59.0 / 60.0 + 1.0 / 3600.0 },
+	};
+	/** 1,000 ft above Schiphol (the field is 3 m below sea level). */
+	constexpr float VfrTopM = 305.f;
+	const TCHAR* VfrDestinations[] = { TEXT("Lelystad"), TEXT("Hilversum"), TEXT("Teuge"), TEXT("Budel") };
+
+	/** The map points of these reporting points, in this order. */
+	void VfrRoute(const UAirportData& Airport, const TArray<const TCHAR*>& Names, TArray<FVector>& OutPoints, TArray<FName>& OutNames)
+	{
+		for (const TCHAR* Name : Names)
+		{
+			for (const FVfrPoint& Point : VfrPointDefs)
+			{
+				if (FCString::Strcmp(Point.Name, Name) == 0)
+				{
+					OutPoints.Add(Airport.GeoToMap(Point.Lat, Point.Lon));
+					OutNames.Add(FName(Name));
+				}
+			}
+		}
+	}
 }
 
 bool UGeneralAviationSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
@@ -68,6 +104,21 @@ bool UGeneralAviationSubsystem::DoesSupportWorldType(const EWorldType::Type Worl
 void UGeneralAviationSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
+	// The propellers of the GA models parked in the map (ATC.ParkAtHangars): loose parts since 22-12-2026 (so they can turn on
+	// the live aircraft), here standing still on their sockets
+	int32 Propellers = 0;
+	for (TActorIterator<AStaticMeshActor> It(&InWorld); It; ++It)
+	{
+		const UStaticMesh* Mesh = It->GetStaticMeshComponent() ? It->GetStaticMeshComponent()->GetStaticMesh() : nullptr;
+		if (Mesh && Mesh->GetPathName().Contains(TEXT("/Airports/GA/")))
+		{
+			Propellers += AATCAircraft::AddSpinParts(It->GetStaticMeshComponent()).Num();
+		}
+	}
+	if (Propellers > 0)
+	{
+		UE_LOG(LogATC, Display, TEXT("GA: %d propellers on the parked models of the map"), Propellers);
+	}
 	UTrafficSubsystem* Traffic = InWorld.GetSubsystem<UTrafficSubsystem>();
 	if (!Traffic || !MakePlaces())
 	{
@@ -79,7 +130,7 @@ void UGeneralAviationSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	PushTag = Tag(TEXT("Route.EHAM.GA.Pushback"));
 	Traffic->OnAircraftEvent.AddDynamic(this, &UGeneralAviationSubsystem::HandleAircraftEvent);
 	FTimerHandle Handle;
-	InWorld.GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this]() { FillAtStart(); }), 3.f, false);
+	InWorld.GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this]() { FillAtStart(); SetupFuelTrucks(); }), 3.f, false);
 	InWorld.GetTimerManager().SetTimer(ScheduleTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { Schedule(); }), 15.f, true);
 }
 
@@ -439,7 +490,7 @@ bool UGeneralAviationSubsystem::DepartNow(const FString& Who, FString* OutWhy)
 	for (int32 Index = 0; Index < Flights.Num(); ++Index)
 	{
 		const FFlight& Flight = Flights[Index];
-		if (Flight.State != TEXT("Parked") || !Flight.Aircraft.IsValid() || !Places.IsValidIndex(Flight.Place))
+		if (Flight.State != TEXT("Parked") || Flight.bFuelling || !Flight.Aircraft.IsValid() || !Places.IsValidIndex(Flight.Place))
 		{
 			continue;
 		}
@@ -471,8 +522,25 @@ bool UGeneralAviationSubsystem::DepartNow(const FString& Who, FString* OutWhy)
 	Flight.Note = RunwayWhy;
 	const FString TypeName = Aircraft->AircraftType->DisplayName.ToString();
 	const FString& Stand = Places[Flight.Place].Name;
-	Say(Flight.Callsign, true, FString::Printf(TEXT("Schiphol Ground, {cs}, %s at stand %s, request start-up."), *TypeName, *Stand));
-	Say(Flight.Callsign, false, FString::Printf(TEXT("{cs}, start-up approved, runway %s."), *End.ToString()));
+	const UAirportData* Airport = UAirportData::FindForWorld(GetWorld());
+	if (ClassOf(Aircraft->AircraftType->ICAOType) == EGAClass::SmallProp && Airport)
+	{
+		// VFR (eAIP EHAM AD 2.22): the start-up request to Schiphol Delivery with the destination; a VICTOR departure over ALPHA
+		TArray<FVector> Points;
+		TArray<FName> Names;
+		GeneralAviation::VfrRoute(*Airport, { TEXT("ALPHA"), TEXT("VICTOR") }, Points, Names);
+		Aircraft->SetVfrRoute(Points, Names, GeneralAviation::VfrTopM);
+		const TCHAR* To = GeneralAviation::VfrDestinations[Random.RandHelper(UE_ARRAY_COUNT(GeneralAviation::VfrDestinations))];
+		Say(Flight.Callsign, true, FString::Printf(TEXT("Schiphol Delivery, {cs}, %s, stand %s, VFR to %s, request start-up."), *TypeName, *Stand, To));
+		Say(Flight.Callsign, false, FString::Printf(TEXT("{cs}, start-up approved, runway %s, VICTOR departure, not above 1000 feet."), *End.ToString()));
+		Flight.Note = FString::Printf(TEXT("VFR to %s via ALPHA and VICTOR; %s"), To, *RunwayWhy);
+	}
+	else
+	{
+		Aircraft->SetVfrRoute({}, {}, 0.f);
+		Say(Flight.Callsign, true, FString::Printf(TEXT("Schiphol Ground, {cs}, %s at stand %s, request start-up."), *TypeName, *Stand));
+		Say(Flight.Callsign, false, FString::Printf(TEXT("{cs}, start-up approved, runway %s."), *End.ToString()));
+	}
 	const FName Callsign = Flight.Callsign;
 	FTimerHandle Handle;
 	GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign]() { Push(Callsign); }), Random.FRandRange(40.f, 80.f), false);
@@ -766,6 +834,14 @@ bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Wh
 	Request.InitialSpeedKt = 30.f;
 	Request.bLand = true;
 	Request.bRemoveAtRouteEnd = false;
+	// A small prop comes in VFR (eAIP EHAM AD 2.22): a VICTOR arrival over VICTOR, ALPHA and BRAVO at 1,000 ft, then a base leg
+	const UAirportData* Airport = UAirportData::FindForWorld(World);
+	const bool bVfr = Kind == EGAClass::SmallProp && Airport && (End == FName(TEXT("22")) || End == FName(TEXT("04")));
+	if (bVfr)
+	{
+		GeneralAviation::VfrRoute(*Airport, { TEXT("VICTOR"), TEXT("ALPHA"), TEXT("BRAVO") }, Request.VfrPoints, Request.VfrNames);
+		Request.VfrTopM = GeneralAviation::VfrTopM;
+	}
 	if (Spawner->RequestSpawn(Request).IsNone())
 	{
 		for (ATaxiRoute* Route : Routes)
@@ -783,8 +859,14 @@ bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Wh
 	Flight.Runway = End.ToString();
 	Flight.bArrival = true;
 	Flight.Since = World->GetTimeSeconds();
-	Flight.Note = Why;
-	const FString Text = FString::Printf(TEXT("%s (%s) arrives on %s to %s: %s; %s"), *Callsign.ToString(), *Flight.Type, *End.ToString(), *Place.Name, *RunwayWhy, *Why);
+	Flight.Note = bVfr ? FString::Printf(TEXT("VFR via VICTOR, ALPHA and BRAVO; %s"), *Why) : Why;
+	if (bVfr)
+	{
+		Say(Callsign, true, FString::Printf(TEXT("Schiphol Tower, {cs}, %s, VICTOR, 1000 feet, VFR for landing."), *Type->DisplayName.ToString()));
+		Say(Callsign, false, FString::Printf(TEXT("{cs}, Schiphol Tower, proceed via ALPHA to BRAVO, not above 1000 feet, runway %s."), *End.ToString()));
+	}
+	const FString Text = FString::Printf(TEXT("%s (%s) arrives on %s to %s%s: %s; %s"), *Callsign.ToString(), *Flight.Type, *End.ToString(), *Place.Name,
+		bVfr ? TEXT(", VFR via VICTOR") : TEXT(""), *RunwayWhy, *Why);
 	UE_LOG(LogATC, Display, TEXT("General aviation: %s"), *Text);
 	if (OutWhy)
 	{
@@ -822,6 +904,35 @@ void UGeneralAviationSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsig
 			Place->Aircraft = nullptr;
 		}
 		UE_LOG(LogATC, Display, TEXT("General aviation: %s pushed back, taxies to %s"), *Callsign.ToString(), *Flight->Runway);
+		// The K apron is not under ATC ground control: at its exit the pilot calls Schiphol Ground (eAIP EHAM AD 2.20)
+		Say(Callsign, true, FString::Printf(TEXT("Schiphol Ground, {cs}, leaving the K apron, request taxi, runway %s%s."), *Flight->Runway,
+			Aircraft && Aircraft->IsVfr() ? TEXT(", VFR") : TEXT("")));
+		Say(Callsign, false, FString::Printf(TEXT("{cs}, taxi to holding point runway %s."), *Flight->Runway));
+	}
+	else if (EventTag == TAG_ATC_Event_Taxi_Waypoint && Detail.StartsWith(TEXT("VFR ")))
+	{
+		// Over a VFR reporting point (the arrival's VICTOR call is made when it is announced, ArriveNow)
+		const FString Point = Detail.Mid(4);
+		if (Flight->bArrival && Point == TEXT("ALPHA"))
+		{
+			Say(Callsign, true, TEXT("{cs}, ALPHA."));
+		}
+		else if (Flight->bArrival && Point == TEXT("BRAVO"))
+		{
+			Say(Callsign, true, TEXT("{cs}, BRAVO."));
+			Say(Callsign, false, FString::Printf(TEXT("{cs}, join base runway %s, cleared to land."), *Flight->Runway));
+		}
+		else if (!Flight->bArrival && Point == TEXT("ALPHA"))
+		{
+			Say(Callsign, true, TEXT("{cs}, ALPHA, 1000 feet."));
+			Say(Callsign, false, TEXT("{cs}, report VICTOR."));
+		}
+		else if (!Flight->bArrival && Point == TEXT("VICTOR"))
+		{
+			Say(Callsign, true, TEXT("{cs}, VICTOR, leaving the zone."));
+			Say(Callsign, false, TEXT("{cs}, frequency change approved, good day."));
+		}
+		UE_LOG(LogATC, Display, TEXT("General aviation: %s (%s) VFR over %s"), *Callsign.ToString(), *Flight->Type, *Point);
 	}
 	else if (EventTag == TAG_ATC_Event_Traffic_Takeoff)
 	{
@@ -847,6 +958,16 @@ void UGeneralAviationSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsig
 		Place->Aircraft = Aircraft;
 		Aircraft->Identity->bRemoveAtRouteEnd = false;
 		UE_LOG(LogATC, Display, TEXT("General aviation: %s (%s) on %s, %.1f m from the stand point, nose %.0f deg off"), *Callsign.ToString(), *Flight->Type, *Place->Name, Off, Turn);
+		// The engines run down, then it calls its fuel truck
+		FTimerHandle Handle;
+		GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Callsign]()
+		{
+			FFlight* Parked = FlightOf(Callsign);
+			if (Parked && Parked->State == TEXT("Parked") && !Parked->bFuelling)
+			{
+				RequestFuel(*Parked);
+			}
+		}), Random.FRandRange(30.f, 70.f), false);
 	}
 	else if (EventTag == TAG_ATC_Event_Traffic_Removed)
 	{
@@ -857,6 +978,304 @@ void UGeneralAviationSubsystem::HandleAircraftEvent(AActor* Actor, FName Callsig
 		}
 		UE_LOG(LogATC, Display, TEXT("General aviation: %s (%s) gone (%s)"), *Callsign.ToString(), *Flight->Type, *Flight->State);
 		Flights.RemoveAll([Callsign](const FFlight& Each) { return Each.Callsign == Callsign; });
+	}
+}
+
+FName UGeneralAviationSubsystem::GetFuelServing() const
+{
+	for (const FFuelTruck& Truck : FuelTrucks)
+	{
+		if (Truck.State == 1 || Truck.State == 2)
+		{
+			return Truck.Serving;
+		}
+	}
+	return NAME_None;
+}
+
+bool UGeneralAviationSubsystem::UsesAvgas(FName ICAO)
+{
+	const FString Code = ICAO.ToString();
+	return Code == TEXT("SR22") || Code == TEXT("P28A") || Code == TEXT("P06T");
+}
+
+void UGeneralAviationSubsystem::SetupFuelTrucks()
+{
+	UWorld* World = GetWorld();
+	UGroundServiceSubsystem* Ground = World ? World->GetSubsystem<UGroundServiceSubsystem>() : nullptr;
+	const URoadNetworkData* Roads = World ? URoadNetworkData::ForWorld(World) : nullptr;
+	if (!Ground || !Roads || Roads->Edges.Num() == 0 || Places.Num() == 0 || FuelTrucks.Num() > 0)
+	{
+		return;
+	}
+	FVector Middle = FVector::ZeroVector;
+	for (const FPlace& Place : Places)
+	{
+		Middle += Place.Gear / Places.Num();
+	}
+	// The road nearest to the K apron (not one over a taxiway, not in a tunnel): both trucks beside it on the right, 10 m apart
+	int32 EdgeIndex = INDEX_NONE;
+	float Along = 0.f;
+	if (!Roads->FindNearest(Middle, EdgeIndex, Along, [Roads](int32 Edge)
+		{ return !Roads->TaxiwayRoad[Edge] && !Roads->Edges[Edge].bTunnel && Roads->Edges[Edge].Kind != FName(TEXT("lvnl")); }))
+	{
+		UE_LOG(LogATC, Warning, TEXT("General aviation: no road near the K apron, no fuel trucks"));
+		return;
+	}
+	const FRoadEdge& Road = Roads->Edges[EdgeIndex];
+	auto PointAt = [&Road](float At, FVector& OutDirection)
+	{
+		float Walked = 0.f;
+		for (int32 Index = 1; Index < Road.Points.Num(); ++Index)
+		{
+			const float Length = float(FVector::Dist(Road.Points[Index - 1], Road.Points[Index]));
+			if (Walked + Length >= At || Index == Road.Points.Num() - 1)
+			{
+				OutDirection = (Road.Points[Index] - Road.Points[Index - 1]).GetSafeNormal2D();
+				return FMath::Lerp(Road.Points[Index - 1], Road.Points[Index], FMath::Clamp((At - Walked) / FMath::Max(Length, 1.f), 0.f, 1.f));
+			}
+			Walked += Length;
+		}
+		OutDirection = FVector::ForwardVector;
+		return Road.Points.Num() > 0 ? Road.Points[0] : FVector::ZeroVector;
+	};
+	for (const bool bAvgas : { true, false })
+	{
+		const float At = FMath::Clamp(Along + (bAvgas ? -500.f : 500.f), 0.f, Road.LengthCm);
+		FVector Direction;
+		const FVector Point = URoadNetworkData::RightOf(PointAt(At, Direction), Direction, 550.f);
+		AGroundVehicle* Vehicle = Ground->SpawnGAFuelTruck(bAvgas, Point, Direction.Rotation().Yaw);
+		if (!Vehicle)
+		{
+			continue;
+		}
+		FFuelTruck& Truck = FuelTrucks.AddDefaulted_GetRef();
+		Truck.Vehicle = Vehicle;
+		Truck.bAvgas = bAvgas;
+		Truck.Home = FTransform(Direction.Rotation(), Point);
+	}
+	FVector Way;
+	const FVector Nearest = PointAt(Along, Way);
+	UE_LOG(LogATC, Display, TEXT("General aviation: %d fuel trucks beside the road at (%.0f, %.0f) m, %.0f m from the middle of the K apron"), FuelTrucks.Num(),
+		Nearest.X / 100.f, Nearest.Y / 100.f, FVector::Dist2D(Middle, Nearest) / 100.f);
+}
+
+bool UGeneralAviationSubsystem::FuelNow(const FString& Who, FString* OutWhy)
+{
+	const bool bAny = Who.IsEmpty() || Who.Equals(TEXT("any"), ESearchCase::IgnoreCase);
+	for (FFlight& Flight : Flights)
+	{
+		const bool bMatch = bAny || Flight.Callsign.ToString().Equals(Who, ESearchCase::IgnoreCase) || Flight.Type.Equals(Who, ESearchCase::IgnoreCase)
+			|| (Places.IsValidIndex(Flight.Place) && Places[Flight.Place].Name.Equals(Who, ESearchCase::IgnoreCase));
+		if (bMatch && Flight.State == TEXT("Parked") && !Flight.bFuelling && Flight.Aircraft.IsValid())
+		{
+			return RequestFuel(Flight, OutWhy);
+		}
+	}
+	if (OutWhy)
+	{
+		*OutWhy = FString::Printf(TEXT("no parked GA aircraft for \"%s\" that is not being fuelled"), *Who);
+	}
+	return false;
+}
+
+bool UGeneralAviationSubsystem::RequestFuel(FFlight& Flight, FString* OutWhy)
+{
+	const AATCAircraft* Aircraft = Flight.Aircraft.Get();
+	const bool bAvgas = Aircraft && Aircraft->AircraftType && UsesAvgas(Aircraft->AircraftType->ICAOType);
+	const int32 Truck = FuelTrucks.IndexOfByPredicate([bAvgas](const FFuelTruck& Each) { return Each.bAvgas == bAvgas && Each.Vehicle.IsValid(); });
+	if (!Aircraft || Truck == INDEX_NONE)
+	{
+		if (OutWhy)
+		{
+			*OutWhy = FString::Printf(TEXT("no %s truck (atc.GroundVehicles 0, or the models are not in the project)"), bAvgas ? TEXT("Avgas") : TEXT("Jet A-1"));
+		}
+		return false;
+	}
+	Flight.bFuelling = true;
+	const bool bFree = FuelTrucks[Truck].State == 0;
+	if (bFree)
+	{
+		SendFuel(Truck, Flight.Callsign);
+	}
+	else
+	{
+		FuelWaiting.AddUnique(Flight.Callsign);
+	}
+	const FString Text = FString::Printf(TEXT("%s (%s) on %s: the %s truck %s"), *Flight.Callsign.ToString(), *Flight.Type,
+		Places.IsValidIndex(Flight.Place) ? *Places[Flight.Place].Name : TEXT("?"), bAvgas ? TEXT("Avgas 100LL") : TEXT("Jet A-1"),
+		bFree ? TEXT("comes") : *FString::Printf(TEXT("is busy (%s), it waits"), *FuelTrucks[Truck].Serving.ToString()));
+	UE_LOG(LogATC, Display, TEXT("General aviation: %s"), *Text);
+	if (OutWhy)
+	{
+		*OutWhy = Text;
+	}
+	return true;
+}
+
+void UGeneralAviationSubsystem::SendFuel(int32 TruckIndex, FName Callsign)
+{
+	FFuelTruck& Truck = FuelTrucks[TruckIndex];
+	FFlight* Flight = FlightOf(Callsign);
+	AATCAircraft* Aircraft = Flight ? Flight->Aircraft.Get() : nullptr;
+	AGroundVehicle* Vehicle = Truck.Vehicle.Get();
+	URoadTrafficSubsystem* Road = GetWorld()->GetSubsystem<URoadTrafficSubsystem>();
+	if (!Vehicle)
+	{
+		return;
+	}
+	if (!Flight || !Aircraft || !Aircraft->AircraftType || !Road)
+	{
+		if (Flight)
+		{
+			Flight->bFuelling = false;
+		}
+		return;
+	}
+	// Beside a wing tip, 3 m clear of it, its hose side (left) to the wing, the hose end half a metre before the main gear:
+	// on the right facing forward, on the left facing back; the side where the next stand is free (else the right)
+	const FTransform Origin(FRotator(0.f, Aircraft->GetActorRotation().Yaw, 0.f), Aircraft->GetActorLocation());
+	const float Out = Aircraft->AircraftType->GetHalfSpanCm() + 300.f;
+	float Side = 1.f;
+	for (const float Each : { 1.f, -1.f })
+	{
+		const FVector Spot = Origin.TransformPosition(FVector(0.f, Each * Out, 0.f));
+		bool bTaken = false;
+		for (const FPlace& Place : Places)
+		{
+			const AATCAircraft* Other = Place.Aircraft.Get();
+			bTaken |= Other && Other != Aircraft && FVector::Dist2D(Place.Gear, Spot) < (Other->AircraftType ? Other->AircraftType->GetHalfSpanCm() : 1000.f) + 250.f;
+		}
+		if (!bTaken)
+		{
+			Side = Each;
+			break;
+		}
+	}
+	const float Yaw = Origin.Rotator().Yaw + (Side > 0.f ? 0.f : 180.f);
+	const FVector Forward = FRotator(0.f, Yaw, 0.f).Vector();
+	FVector Work = Origin.TransformPosition(FVector(Side > 0.f ? 260.f : -160.f, Side * Out, 0.f));
+	Work.Z = Aircraft->GetActorLocation().Z;
+	const TArray<FVector> Approach = { Work - Forward * 1500.f, Work };
+	TArray<FVector> Depart;
+	if (Truck.State == 0)
+	{
+		Depart.Add(Truck.Home.GetLocation() + Truck.Home.GetRotation().Vector() * 1200.f);
+	}
+	const int32 JobId = ++Truck.JobId;
+	Truck.Serving = Callsign;
+	Truck.State = 1;
+	Vehicle->SetWorking(false);
+	TWeakObjectPtr<UGeneralAviationSubsystem> Self(this);
+	if (!Road->SendErrand(Vehicle, Depart, Approach, 0.7f, [Self, TruckIndex, JobId]() { if (Self.IsValid()) { Self->FuelArrived(TruckIndex, JobId); } }))
+	{
+		// No way over the roads: it stays where it is (21-12-2026 road spec), the aircraft goes without
+		UE_LOG(LogATC, Warning, TEXT("General aviation: no road for the fuel truck to %s, it stays parked"), *Callsign.ToString());
+		Truck.State = 0;
+		Truck.Serving = NAME_None;
+		Flight->bFuelling = false;
+		return;
+	}
+	UE_LOG(LogATC, Display, TEXT("General aviation: the %s truck drives to %s (%s) on %s, to its %s wing"), Truck.bAvgas ? TEXT("Avgas 100LL") : TEXT("Jet A-1"),
+		*Callsign.ToString(), *Flight->Type, Places.IsValidIndex(Flight->Place) ? *Places[Flight->Place].Name : TEXT("?"), Side > 0.f ? TEXT("right") : TEXT("left"));
+}
+
+void UGeneralAviationSubsystem::FuelArrived(int32 TruckIndex, int32 JobId)
+{
+	if (!FuelTrucks.IsValidIndex(TruckIndex) || FuelTrucks[TruckIndex].JobId != JobId || FuelTrucks[TruckIndex].State != 1)
+	{
+		return;
+	}
+	FFuelTruck& Truck = FuelTrucks[TruckIndex];
+	FFlight* Flight = FlightOf(Truck.Serving);
+	if (!Flight || !Flight->Aircraft.IsValid())
+	{
+		FuelDone(TruckIndex, JobId);
+		return;
+	}
+	Truck.State = 2;
+	if (AGroundVehicle* Vehicle = Truck.Vehicle.Get())
+	{
+		Vehicle->SetWorking(true);
+	}
+	const float Minutes = Random.FRandRange(2.f, 4.f);
+	UE_LOG(LogATC, Display, TEXT("General aviation: the %s truck fuels %s (%s), %.1f minutes"), Truck.bAvgas ? TEXT("Avgas 100LL") : TEXT("Jet A-1"),
+		*Truck.Serving.ToString(), *Flight->Type, Minutes);
+	FTimerHandle Handle;
+	GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, TruckIndex, JobId]() { FuelDone(TruckIndex, JobId); }), Minutes * 60.f, false);
+}
+
+void UGeneralAviationSubsystem::FuelDone(int32 TruckIndex, int32 JobId)
+{
+	if (!FuelTrucks.IsValidIndex(TruckIndex) || FuelTrucks[TruckIndex].JobId != JobId)
+	{
+		return;
+	}
+	FFuelTruck& Truck = FuelTrucks[TruckIndex];
+	if (FFlight* Flight = FlightOf(Truck.Serving))
+	{
+		Flight->bFuelling = false;
+		UE_LOG(LogATC, Display, TEXT("General aviation: %s (%s) fuelled"), *Truck.Serving.ToString(), *Flight->Type);
+	}
+	AGroundVehicle* Vehicle = Truck.Vehicle.Get();
+	if (!Vehicle)
+	{
+		return;
+	}
+	Vehicle->SetWorking(false);
+	// The next one that waits for this fuel, straight on; else home
+	for (int32 Index = 0; Index < FuelWaiting.Num(); ++Index)
+	{
+		FFlight* Next = FlightOf(FuelWaiting[Index]);
+		const bool bThisFuel = Next && Next->Aircraft.IsValid() && Next->Aircraft->AircraftType && UsesAvgas(Next->Aircraft->AircraftType->ICAOType) == Truck.bAvgas;
+		if (!Next || !Next->Aircraft.IsValid())
+		{
+			FuelWaiting.RemoveAt(Index--);
+		}
+		else if (bThisFuel)
+		{
+			const FName Callsign = FuelWaiting[Index];
+			FuelWaiting.RemoveAt(Index);
+			Truck.State = 2;   // it leaves from the aircraft
+			SendFuel(TruckIndex, Callsign);
+			return;
+		}
+	}
+	const FVector Forward = Vehicle->GetActorForwardVector();
+	const FVector HomeAt = Truck.Home.GetLocation();
+	const FVector HomeWay = Truck.Home.GetRotation().Vector();
+	URoadTrafficSubsystem* Road = GetWorld()->GetSubsystem<URoadTrafficSubsystem>();
+	const int32 Job = ++Truck.JobId;
+	Truck.State = 3;
+	TWeakObjectPtr<UGeneralAviationSubsystem> Self(this);
+	if (!Road || !Road->SendErrand(Vehicle, { Vehicle->GetActorLocation() + Forward * 1200.f }, { HomeAt - HomeWay * 1500.f, HomeAt }, 0.7f,
+		[Self, TruckIndex, Job]() { if (Self.IsValid()) { Self->FuelHome(TruckIndex, Job); } }))
+	{
+		UE_LOG(LogATC, Warning, TEXT("General aviation: no road home for the fuel truck, it stays where it is"));
+		FuelHome(TruckIndex, Job);
+	}
+}
+
+void UGeneralAviationSubsystem::FuelHome(int32 TruckIndex, int32 JobId)
+{
+	if (!FuelTrucks.IsValidIndex(TruckIndex) || FuelTrucks[TruckIndex].JobId != JobId)
+	{
+		return;
+	}
+	FFuelTruck& Truck = FuelTrucks[TruckIndex];
+	Truck.State = 0;
+	Truck.Serving = NAME_None;
+	// One that called it while it drove back
+	for (int32 Index = 0; Index < FuelWaiting.Num(); ++Index)
+	{
+		FFlight* Next = FlightOf(FuelWaiting[Index]);
+		if (Next && Next->Aircraft.IsValid() && Next->Aircraft->AircraftType && UsesAvgas(Next->Aircraft->AircraftType->ICAOType) == Truck.bAvgas)
+		{
+			const FName Callsign = FuelWaiting[Index];
+			FuelWaiting.RemoveAt(Index);
+			SendFuel(TruckIndex, Callsign);
+			return;
+		}
 	}
 }
 
@@ -886,6 +1305,16 @@ FString UGeneralAviationSubsystem::Describe() const
 			Text += FString::Printf(TEXT(" (%.0f kt)"), FMath::Abs(Aircraft->Movement->Speed) / ATCUnits::KnotsToCms);
 		}
 	}
+	for (const FFuelTruck& Truck : FuelTrucks)
+	{
+		static const TCHAR* States[] = { TEXT("at home"), TEXT("on its way to"), TEXT("fuelling"), TEXT("on its way back from") };
+		Text += FString::Printf(TEXT("\n  fuel truck %s: %s %s"), Truck.bAvgas ? TEXT("Avgas 100LL") : TEXT("Jet A-1"), States[FMath::Min<int32>(Truck.State, 3)],
+			Truck.State == 0 ? TEXT("") : *Truck.Serving.ToString());
+	}
+	if (FuelWaiting.Num() > 0)
+	{
+		Text += FString::Printf(TEXT("\n  waiting for fuel: %d"), FuelWaiting.Num());
+	}
 	return Text;
 }
 
@@ -909,6 +1338,21 @@ namespace GeneralAviation
 		{
 			const bool bDone = GA->ArriveNow(Args.Num() > 1 ? Args[1] : FString(TEXT("any")), Args.Num() > 2 ? Args[2] : FString(TEXT("any")), &Why);
 			UE_LOG(LogATC, Display, TEXT("ATC.GA arrive: %s%s"), bDone ? TEXT("") : TEXT("not: "), *Why);
+		}
+		else if (Verb == TEXT("fuel"))
+		{
+			const bool bDone = GA->FuelNow(Args.Num() > 1 ? Args[1] : FString(TEXT("any")), &Why);
+			UE_LOG(LogATC, Display, TEXT("ATC.GA fuel: %s%s"), bDone ? TEXT("") : TEXT("not: "), *Why);
+		}
+		else if (Verb == TEXT("fuelwatch") && GEngine)
+		{
+			// From close by: the aircraft a fuel truck drives to or fuels
+			const FName Serving = GA->GetFuelServing();
+			if (!Serving.IsNone())
+			{
+				GEngine->Exec(World, *FString::Printf(TEXT("ATC.Watch %s %s"), *Serving.ToString(), Args.Num() > 1 ? *Args[1] : TEXT("40")));
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.GA fuelwatch: %s"), Serving.IsNone() ? TEXT("no fuel truck under way") : *Serving.ToString());
 		}
 		else if (Verb == TEXT("exits"))
 		{
@@ -974,6 +1418,6 @@ namespace GeneralAviation
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs GACommand(TEXT("ATC.GA"),
-		TEXT("ATC.GA [list] | depart [callsign|stand|type|any] | arrive [type|any] [stand|any] | watch [callsign|type] [m] | look [callsign|type] [fov] | top [m] | exits [end]: general aviation at Schiphol-Oost (Oostbaan), a departure or an arrival now, the latest one from close by or through the tower's binoculars, the GA apron from above, the exits of a runway end"),
+		TEXT("ATC.GA [list] | depart [callsign|stand|type|any] | arrive [type|any] [stand|any] | fuel [callsign|stand|type|any] | fuelwatch [m] | watch [callsign|type] [m] | look [callsign|type] [fov] | top [m] | exits [end]: general aviation at Schiphol-Oost (Oostbaan), a departure or an arrival now, the latest one from close by or through the tower's binoculars, the GA apron from above, the exits of a runway end"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Command));
 }

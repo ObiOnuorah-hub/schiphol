@@ -346,6 +346,7 @@ AATCAircraft* UAircraftSpawnSubsystem::TrySpawn(const FAircraftSpawnRequest& InR
 			}
 		}
 		Aircraft->SetOtherExits(Others);
+		Aircraft->SetVfrRoute(Request.VfrPoints, Request.VfrNames, Request.VfrTopM);
 		Aircraft->StartLanding(Route, Start, End, Request.InitialSpeedKt, Approach);
 		const ATaxiRoute* Final = Approach ? Approach : Route;
 		const float FinalStart = Approach ? 0.f : Start;

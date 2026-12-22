@@ -92,6 +92,16 @@ struct ATCAIRCRAFT_API FAircraftSpawnRequest
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
 	TArray<TObjectPtr<ATaxiRoute>> OtherExitRoutes;
 
+	/** A VFR landing (AATCAircraft::SetVfrRoute): in over these reporting points (world, cm), at most VfrTopM above the runway. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
+	TArray<FVector> VfrPoints;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
+	TArray<FName> VfrNames;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
+	float VfrTopM = 300.f;
+
 	/** Instead of a route: park on this stand; RouteTag is then the taxi route after pushback. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
 	FGameplayTag StandTag;

@@ -81,6 +81,10 @@ public:
 	 * roads. False: no ground vehicles.
 	 */
 	bool BringHangarTug(AATCAircraft* Aircraft);
+
+	/** A small GA fuel truck (Avgas 100LL or Jet A-1; Art/Voertuigen TankwagenGA*, its working model with the hose out), parked
+	 *  here; null with atc.GroundVehicles 0 or without the model. The general aviation drives it (UGeneralAviationSubsystem). */
+	AGroundVehicle* SpawnGAFuelTruck(bool bAvgas, const FVector& Place, float Yaw);
 	/** The tug on a towed aircraft's nose gear (null: none). */
 	AGroundVehicle* GetTowTug(const AATCAircraft* Aircraft) const;
 	/** Tugs on their way back from a tow, over the roads. */

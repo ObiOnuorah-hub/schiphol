@@ -17,6 +17,8 @@
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshSocket.h"
+#include "Algo/BinarySearch.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
@@ -249,8 +251,10 @@ void AATCAircraft::ApplyType()
 		Wings->SetVisibility(false);
 		const FAircraftLivery* Own = AircraftType->FindLivery(Identity->Callsign);
 		AircraftLights->Setup(Own && Own->Lights.IsSet() ? Own->Lights : AircraftType->Lights);
+		SetupPropellers(Model);
 		return;
 	}
+	SetupPropellers(nullptr);
 
 	// Placeholder: a fuselage box and a wing box with the real length and span, so types are recognisable
 	const float Length = (AircraftType ? AircraftType->LengthM : 39.5f) * ATCUnits::MetersToCm;
@@ -267,6 +271,114 @@ void AATCAircraft::ApplyType()
 	Wings->SetVisibility(true);
 	Wings->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(Length * 0.05f, 0.f, 260.f),
 		FVector(Length * 0.16f, Span, 40.f) / 100.f));
+}
+
+TArray<UStaticMeshComponent*> AATCAircraft::AddSpinParts(UStaticMeshComponent* Parent, TArray<FVector>* OutAxes, TArray<float>* OutRpm)
+{
+	TArray<UStaticMeshComponent*> Parts;
+	const UStaticMesh* Mesh = Parent ? Parent->GetStaticMesh() : nullptr;
+	AActor* Owner = Parent ? Parent->GetOwner() : nullptr;
+	if (!Mesh || !Owner)
+	{
+		return Parts;
+	}
+	const FString Package = Mesh->GetPackage()->GetName();
+	for (const UStaticMeshSocket* Socket : Mesh->Sockets)
+	{
+		if (!Socket || !Socket->Tag.StartsWith(TEXT("spin ")))
+		{
+			continue;
+		}
+		const FString Name = Socket->SocketName.ToString();
+		UStaticMesh* PartMesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s_%s.%s_%s"), *Package, *Name, *Mesh->GetName(), *Name));
+		if (!PartMesh)
+		{
+			UE_LOG(LogATC, Warning, TEXT("%s: socket %s without its mesh %s_%s (Art/GA/import_ga.py)"), *Owner->GetName(), *Name, *Package, *Name);
+			continue;
+		}
+		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Owner, MakeUniqueObjectName(Owner, UStaticMeshComponent::StaticClass(), FName(*(TEXT("Spin_") + Name))));
+		Part->SetMobility(EComponentMobility::Movable);
+		Part->SetStaticMesh(PartMesh);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetCastShadow(Parent->CastShadow);
+		Part->SetupAttachment(Parent);
+		Part->SetRelativeLocation(Socket->RelativeLocation);
+		Part->RegisterComponent();
+		Owner->AddInstanceComponent(Part);
+		Parts.Add(Part);
+		if (OutAxes)
+		{
+			OutAxes->Add(Socket->RelativeRotation.Quaternion().GetAxisX());
+		}
+		if (OutRpm)
+		{
+			OutRpm->Add(FCString::Atof(*Socket->Tag.Mid(5)));
+		}
+	}
+	return Parts;
+}
+
+void AATCAircraft::SetupPropellers(UStaticMesh* Model)
+{
+	// Only in play (the editor and the construction script keep the model as it is)
+	if (!HasActorBegunPlay() && !IsActorBeginningPlay())
+	{
+		return;
+	}
+	if (Model && Propellers.Num() > 0 && Propellers[0] && Propellers[0]->GetAttachParent() == Body && Body->GetStaticMesh() == Model)
+	{
+		return;   // the same model: keep them (and how fast they turn)
+	}
+	for (UStaticMeshComponent* Old : Propellers)
+	{
+		if (Old)
+		{
+			Old->DestroyComponent();
+		}
+	}
+	Propellers.Reset();
+	PropellerAxes.Reset();
+	PropellerRpm.Reset();
+	PropellerAngles.Reset();
+	if (Model)
+	{
+		for (UStaticMeshComponent* Part : AddSpinParts(Body, &PropellerAxes, &PropellerRpm))
+		{
+			Propellers.Add(Part);
+			// Each blade stands somewhere else when it stops
+			PropellerAngles.Add(FMath::FRandRange(0.0, 360.0));
+			Part->SetRelativeRotation(FQuat(PropellerAxes.Last(), FMath::DegreesToRadians(PropellerAngles.Last())));
+		}
+	}
+	if (Propellers.Num() > 0)
+	{
+		SetActorTickEnabled(true);
+	}
+}
+
+void AATCAircraft::TickPropellers(float DeltaSeconds)
+{
+	// Runs with the engine: idle from the start-up on (GetEngineThrust > 0), more with power; a turbine or piston spins up in a
+	// few seconds and runs down slower
+	const float Thrust = GetEngineThrust();
+	const float Target = Thrust > 0.f ? 0.4f + 0.6f * FMath::Min(Thrust, 1.f) : 0.f;
+	PropellerSpool = FMath::FInterpConstantTo(PropellerSpool, Target, DeltaSeconds, Target > PropellerSpool ? 0.5f : 0.15f);
+	if (PropellerSpool <= 0.f)
+	{
+		return;
+	}
+	// On screen: real rpm (1700-2700) gives a blade in the same place every frame; this turns visibly instead, never more than
+	// 20 degrees a frame (so a five-blade prop never seems to turn backwards at a low frame rate)
+	const double Step = FMath::Min(2400.0 * PropellerSpool * DeltaSeconds, 20.0);
+	for (int32 i = 0; i < Propellers.Num(); ++i)
+	{
+		if (!Propellers[i])
+		{
+			continue;
+		}
+		PropellerAngles[i] = FMath::Fmod(PropellerAngles[i] + FMath::Sign(PropellerRpm[i]) * Step, 360.0);
+		Propellers[i]->SetRelativeRotation(FQuat(PropellerAxes[i], FMath::DegreesToRadians(PropellerAngles[i])));
+	}
 }
 
 void AATCAircraft::BeginPlay()
@@ -520,9 +632,24 @@ void AATCAircraft::StartTakeoff()
 	FlownCm = 0.f;
 	HoldYawDeg = LineYaw;
 	const FATCDestination To = GetDestination();
-	UE_LOG(LogATC, Display, TEXT("%s takeoff %s %s to %s (%s, course %.0f): %s departure %.0f%s, Vr %.0f kt after %.0f m, pitch %.1f at %.1f deg/s, %s crew"), *Identity->Callsign.ToString(),
-		Runway.IsEmpty() ? TEXT("-") : *Runway, AircraftType ? *AircraftType->ICAOType.ToString() : TEXT("?"), *To.City, *FATCFlightPlan::RegionName(To.Region), To.CourseDeg,
-		*Departure.Exit, Departure.OutboundDeg, Departure.bAlternative ? TEXT(" (alternative)") : TEXT(""), RotateSpeedKt, RollM, RotateGoalDeg, RotateRateDeg, Pilot.Style);
+	if (IsVfr())
+	{
+		// VFR: not a SID but over the reporting points (SetVfrRoute)
+		FString Names;
+		for (const FName& Name : VfrNames)
+		{
+			Names += TEXT(" ") + Name.ToString();
+		}
+		UE_LOG(LogATC, Display, TEXT("%s takeoff %s %s VFR over%s, not above %.0f m, Vr %.0f kt after %.0f m, pitch %.1f at %.1f deg/s, %s crew"), *Identity->Callsign.ToString(),
+			Runway.IsEmpty() ? TEXT("-") : *Runway, AircraftType ? *AircraftType->ICAOType.ToString() : TEXT("?"), *Names, VfrTopCm / 100.f, RotateSpeedKt, RollM, RotateGoalDeg,
+			RotateRateDeg, Pilot.Style);
+	}
+	else
+	{
+		UE_LOG(LogATC, Display, TEXT("%s takeoff %s %s to %s (%s, course %.0f): %s departure %.0f%s, Vr %.0f kt after %.0f m, pitch %.1f at %.1f deg/s, %s crew"), *Identity->Callsign.ToString(),
+			Runway.IsEmpty() ? TEXT("-") : *Runway, AircraftType ? *AircraftType->ICAOType.ToString() : TEXT("?"), *To.City, *FATCFlightPlan::RegionName(To.Region), To.CourseDeg,
+			*Departure.Exit, Departure.OutboundDeg, Departure.bAlternative ? TEXT(" (alternative)") : TEXT(""), RotateSpeedKt, RollM, RotateGoalDeg, RotateRateDeg, Pilot.Style);
+	}
 	Movement->ClearPath();   // off the taxi network: from here the aircraft flies itself
 	LeaveTaxiNetwork();
 	SetActorTickEnabled(true);
@@ -532,6 +659,10 @@ void AATCAircraft::StartTakeoff()
 void AATCAircraft::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (Propellers.Num() > 0)
+	{
+		TickPropellers(DeltaSeconds);
+	}
 	if (bLanding)
 	{
 		TickLanding(DeltaSeconds);
@@ -580,6 +711,143 @@ bool AATCAircraft::PlanSidestep(const ATaxiRoute* ApproachRoute)
 	BackStraight = Back - SidestepRadius * Tangent;
 	BackArc = SidestepRadius * SidestepTurnRad;
 	return true;
+}
+
+void AATCAircraft::SetVfrRoute(const TArray<FVector>& Points, const TArray<FName>& Names, float TopM)
+{
+	VfrPoints.Reset();
+	VfrNames.Reset();
+	for (int32 Index = 0; Index < Points.Num(); ++Index)
+	{
+		VfrPoints.Add(FVector2D(Points[Index]));
+		VfrNames.Add(Names.IsValidIndex(Index) ? Names[Index] : NAME_None);
+	}
+	VfrTopCm = FMath::Max(TopM, 100.f) * ATCUnits::MetersToCm;
+	VfrNext = 0;
+	bVfrApproach = false;
+}
+
+float AATCAircraft::PlanVfrApproach()
+{
+	bVfrApproach = false;
+	VfrPathPoint.Reset();
+	VfrPathHeading.Reset();
+	VfrPathCurvature.Reset();
+	VfrPathDist.Reset();
+	VfrPointToGo.Reset();
+	VfrPathLength = 0.f;
+	if (VfrPoints.Num() == 0)
+	{
+		return 0.f;
+	}
+	// After the last reporting point a base leg on its side of the runway (1.5 km beside the extended centre line, 3 km out),
+	// then a short final from 1.6 km: the eAIP's short pattern ("threshold base leg")
+	const FVector2D Dir = FVector2D(LandingDirection).GetSafeNormal();
+	const FVector2D Right(-Dir.Y, Dir.X);
+	const FVector2D Touch(TouchdownPoint);
+	const float Side = FVector2D::CrossProduct(Dir, VfrPoints.Last() - Touch) >= 0.f ? 1.f : -1.f;
+	TArray<FVector2D> V;
+	TArray<int32> Named;   // index in V of each reporting point
+	for (const FVector2D& Point : VfrPoints)
+	{
+		Named.Add(V.Num());
+		V.Add(Point);
+	}
+	V.Add(Touch - Dir * 300000.f + Right * Side * 150000.f);
+	V.Add(Touch - Dir * 160000.f);
+	V.Add(Touch);
+	const int32 N = V.Num();
+	// The corners: an arc of at most 800 m radius (a rate-one turn at 90 kt), smaller where the legs are short; the last 800 m straight
+	TArray<float> Tangent, Radius, TurnSign, Turn;
+	Tangent.Init(0.f, N);
+	Radius.Init(0.f, N);
+	TurnSign.Init(1.f, N);
+	Turn.Init(0.f, N);
+	for (int32 Index = 1; Index < N - 1; ++Index)
+	{
+		const FVector2D In = (V[Index] - V[Index - 1]).GetSafeNormal();
+		const FVector2D Out = (V[Index + 1] - V[Index]).GetSafeNormal();
+		const float Angle = FMath::Acos(FMath::Clamp(FVector2D::DotProduct(In, Out), -1.f, 1.f));
+		if (Angle < FMath::DegreesToRadians(1.f) || Angle > FMath::DegreesToRadians(175.f))
+		{
+			continue;
+		}
+		const float InLength = FVector2D::Distance(V[Index - 1], V[Index]) * (Index == 1 ? 1.f : 0.5f);
+		const float OutLength = Index + 1 == N - 1 ? FVector2D::Distance(V[Index], V[Index + 1]) - 80000.f : 0.5f * FVector2D::Distance(V[Index], V[Index + 1]);
+		const float Half = FMath::Tan(0.5f * Angle);
+		Radius[Index] = FMath::Max(FMath::Min(80000.f, FMath::Min(InLength, OutLength) / Half), 1000.f);
+		Tangent[Index] = Radius[Index] * Half;
+		TurnSign[Index] = FVector2D::CrossProduct(In, Out) >= 0.f ? 1.f : -1.f;
+		Turn[Index] = Angle;
+	}
+	// Sampled every 20 m (and the end of each piece)
+	float Dist = 0.f;
+	TArray<float> CornerDist;
+	CornerDist.Init(0.f, N);
+	auto Add = [this, &Dist](const FVector2D& Point, const FVector2D& Heading, float Curvature)
+	{
+		if (VfrPathPoint.Num() > 0)
+		{
+			Dist += FVector2D::Distance(VfrPathPoint.Last(), Point);
+		}
+		VfrPathPoint.Add(Point);
+		VfrPathHeading.Add(Heading);
+		VfrPathCurvature.Add(Curvature);
+		VfrPathDist.Add(Dist);
+	};
+	Add(V[0], (V[1] - V[0]).GetSafeNormal(), 0.f);
+	for (int32 Index = 0; Index < N - 1; ++Index)
+	{
+		const FVector2D D = (V[Index + 1] - V[Index]).GetSafeNormal();
+		const FVector2D From = V[Index] + D * Tangent[Index];
+		const FVector2D To = V[Index + 1] - D * Tangent[Index + 1];
+		const float Length = FVector2D::Distance(From, To);
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt(Length / 2000.f));
+		for (int32 Step = 1; Step <= Steps; ++Step)
+		{
+			Add(From + (To - From) * (float(Step) / Steps), D, 0.f);
+		}
+		if (Index + 1 < N - 1 && Tangent[Index + 1] > 0.f)
+		{
+			const float R = Radius[Index + 1], Sign = TurnSign[Index + 1], Angle = Turn[Index + 1];
+			const FVector2D Center = To + FVector2D(-D.Y, D.X) * Sign * R;
+			const FVector2D Radial = To - Center;
+			const int32 ArcSteps = FMath::Max(2, FMath::CeilToInt(R * Angle / 2000.f));
+			for (int32 Step = 1; Step <= ArcSteps; ++Step)
+			{
+				const float A = Sign * Angle * Step / ArcSteps;
+				const float C = FMath::Cos(A), S = FMath::Sin(A);
+				Add(Center + FVector2D(Radial.X * C - Radial.Y * S, Radial.X * S + Radial.Y * C), FVector2D(D.X * C - D.Y * S, D.X * S + D.Y * C), Sign / R);
+				if (Step == ArcSteps / 2)
+				{
+					CornerDist[Index + 1] = Dist;
+				}
+			}
+		}
+		else
+		{
+			CornerDist[Index + 1] = Dist;
+		}
+	}
+	VfrPathLength = Dist;
+	for (int32 Index : Named)
+	{
+		VfrPointToGo.Add(VfrPathLength - CornerDist[Index]);
+	}
+	bVfrApproach = VfrPathLength > 0.f;
+	return VfrPathLength;
+}
+
+void AATCAircraft::VfrApproachAt(float ToGoCm, FVector2D& OutPoint, FVector2D& OutHeading, float& OutCurvature) const
+{
+	const float Dist = FMath::Clamp(VfrPathLength - ToGoCm, 0.f, VfrPathLength);
+	int32 Index = Algo::UpperBound(VfrPathDist, Dist);
+	Index = FMath::Clamp(Index, 1, VfrPathDist.Num() - 1);
+	const float Span = FMath::Max(VfrPathDist[Index] - VfrPathDist[Index - 1], 1.f);
+	const float U = FMath::Clamp((Dist - VfrPathDist[Index - 1]) / Span, 0.f, 1.f);
+	OutPoint = FMath::Lerp(VfrPathPoint[Index - 1], VfrPathPoint[Index], U);
+	OutHeading = FMath::Lerp(VfrPathHeading[Index - 1], VfrPathHeading[Index], U).GetSafeNormal();
+	OutCurvature = VfrPathCurvature[Index];
 }
 
 void AATCAircraft::SidestepAt(float ToGoCm, FVector2D& OutPoint, FVector2D& OutHeading, float& OutCurvature) const
@@ -790,7 +1058,22 @@ void AATCAircraft::StartLanding(ATaxiRoute* Route, float StartCm, float EndCm, f
 	SinceTouchdown = -1.f;
 	NoseRateDeg = 0.f;
 	BrakeCms2 = 0.f;
-	bSidestep = ApproachRoute && PlanSidestep(ApproachRoute);
+	bSidestep = !IsVfr() && ApproachRoute && PlanSidestep(ApproachRoute);
+	// VFR (small aircraft): in over the reporting points at 1,000 ft, then a base leg onto a short final, at up to 120 kt
+	// before the final (eAIP short pattern: max TAS 120 kt)
+	if (IsVfr() && PlanVfrApproach() > 0.f)
+	{
+		LandingToGoCm = VfrPathLength;
+		LandingSpeedCms = FMath::Min(1.4f * ApproachSpeedCms, 120.f * ATCUnits::KnotsToCms);
+		VfrNext = 0;
+		FString Names;
+		for (const FName& Name : VfrNames)
+		{
+			Names += Name.ToString() + TEXT(" ");
+		}
+		UE_LOG(LogATC, Display, TEXT("%s VFR arrival over %sto %s: %.1f km, base leg on the %s"), *Identity->Callsign.ToString(), *Names, *Route->RouteTag.ToString(),
+			VfrPathLength / 100000.f, FVector2D::CrossProduct(FVector2D(LandingDirection), VfrPoints.Last() - FVector2D(TouchdownPoint)) >= 0.f ? TEXT("right") : TEXT("left"));
+	}
 	if (bSidestep)
 	{
 		// At least 1.5 km on the first final before the turn, so it is seen lined up for that runway
@@ -903,6 +1186,12 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 		// The last 6 km: a little slower towards the threshold
 		const float Slowing = FMath::Min(Approach, 600000.f);
 		float Target = FMath::Lerp(TouchdownSpeedCms, ApproachSpeedCms, FMath::Clamp(LandingToGoCm / Slowing, 0.f, 1.f));
+		if (bVfrApproach)
+		{
+			// VFR: up to 120 kt over the reporting points, slowing to the approach speed from 5 km before touchdown
+			const float Cruise = FMath::Min(1.4f * ApproachSpeedCms, 120.f * ATCUnits::KnotsToCms);
+			Target = FMath::Lerp(Target, FMath::Max(Cruise, Target), FMath::Clamp((LandingToGoCm - 300000.f) / 200000.f, 0.f, 1.f));
+		}
 		// No catching up on final (user 21-12-2026): less than half a mile more than the least landing gap (atc.MinLandingGapNM,
 		// 5 NM; at least 3.5 NM) behind a slower one on the same final, it flies that one's speed (never slower than its own
 		// touchdown speed), like a controller asking for speed control
@@ -948,6 +1237,11 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	}
 	const bool bWasInTheAir = LandingToGoCm > 0.f;
 	LandingToGoCm -= LandingSpeedCms * DeltaSeconds;
+	while (bVfrApproach && VfrPointToGo.IsValidIndex(VfrNext) && LandingToGoCm <= VfrPointToGo[VfrNext])
+	{
+		Report(TAG_ATC_Event_Taxi_Waypoint, FString::Printf(TEXT("VFR %s"), *VfrNames[VfrNext].ToString()));
+		++VfrNext;
+	}
 	// At touchdown: how far behind the next one on this final is (the landing gap, atc.MinLandingGapNM)
 	if (bWasInTheAir && LandingToGoCm <= 0.f)
 	{
@@ -983,7 +1277,7 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	float ThumpPitch = 0.f, ThumpRoll = 0.f;
 	if (LandingToGoCm > FlareCm)
 	{
-		Height = LandingToGoCm * Glide;
+		Height = bVfrApproach ? FMath::Min(LandingToGoCm * Glide, VfrTopCm) : LandingToGoCm * Glide;
 		PitchDeg = 2.5f;
 	}
 	else if (LandingToGoCm > 0.f)
@@ -1026,6 +1320,10 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	{
 		SidestepAt(LandingToGoCm, Ground, Heading, Curvature);
 	}
+	else if (bVfrApproach && LandingToGoCm > 0.f)
+	{
+		VfrApproachAt(LandingToGoCm, Ground, Heading, Curvature);
+	}
 
 	// Hand flown: the pilot's small corrections around the centre line and the glide path (FlyPilot), lined up and on the
 	// path by the flare. In a crosswind more gusts to correct, and they rock the wings. No crab (user 18-11-2026: "haal de
@@ -1065,7 +1363,7 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 	if (-LandingToGoCm >= RolloutCm)
 	{
 		bLanding = false;
-		SetActorTickEnabled(false);
+		SetActorTickEnabled(Propellers.Num() > 0);
 		// On the lane its exit is reserved on. That was picked from the air, before departures now on the taxiways had left
 		// their gates: choose again with the traffic of now (the parallel taxiway when somebody comes the other way, keep
 		// right), and take it if its exit is free (23-11-2026: an arrival met a departure head-on south of the H pier, both
@@ -1410,7 +1708,9 @@ void AATCAircraft::TickTakeoff(float DeltaSeconds)
 
 	// Speed: the engines spool up in a few seconds, the drag grows; in the air it climbs at Vr + 20 kt and speeds up from
 	// about 350 m (1,200 ft), with the nose a little lower
-	const bool bSpeedUp = bLiftedOff && HeightCm > 35000.f;
+	// VFR (SetVfrRoute): it stays at its height (1,000 ft) and flies over the reporting points at up to 140 kt
+	const bool bVfr = VfrPoints.Num() > 0 && !bGoingAround;
+	const bool bSpeedUp = bLiftedOff && HeightCm > (bVfr ? 0.6f * VfrTopCm : 35000.f);
 	if (!bLiftedOff)
 	{
 		const float Spool = FMath::SmoothStep(0.f, 1.f, TakeoffSeconds / (bHeavy ? 6.f : 4.5f));
@@ -1419,7 +1719,7 @@ void AATCAircraft::TickTakeoff(float DeltaSeconds)
 	}
 	else
 	{
-		const float Goal = bSpeedUp ? (bHeavy ? 235.f : 220.f) : RotateSpeedKt + 20.f;
+		const float Goal = bSpeedUp ? (bVfr ? FMath::Min(1.9f * RotateSpeedKt, 140.f) : bHeavy ? 235.f : 220.f) : RotateSpeedKt + 20.f;
 		TakeoffSpeedCms = FMath::FInterpConstantTo(TakeoffSpeedCms, FMath::Max(Goal * ATCUnits::KnotsToCms, TakeoffSpeedCms), DeltaSeconds, bSpeedUp ? 45.f : 0.4f * TakeoffAccelCms2);
 	}
 
@@ -1429,6 +1729,12 @@ void AATCAircraft::TickTakeoff(float DeltaSeconds)
 	if (TakeoffSpeedCms >= Rotate + Pilot.RotateDelay * 0.75f * TakeoffAccelCms2 || bLiftedOff)
 	{
 		PitchGoal = RotateGoalDeg + (bLiftedOff ? 1.5f : 0.f) - (bSpeedUp ? 2.5f : 0.f);
+	}
+	// VFR: levelling off at its height, the nose down to cruise
+	const float VfrClimbLeft = bVfr ? FMath::Clamp((VfrTopCm - HeightCm) / 8000.f, 0.f, 1.f) : 1.f;
+	if (bVfr && bLiftedOff)
+	{
+		PitchGoal = FMath::Lerp(1.5f, PitchGoal, VfrClimbLeft);
 	}
 	const float Nose = PitchGoal - PitchDeg;
 	const float WantPitchRate = FMath::Clamp(Nose / 0.9f, -0.8f, bLiftedOff && !bGoingAround ? 0.7f * RotateRateDeg : RotateRateDeg);
@@ -1448,7 +1754,7 @@ void AATCAircraft::TickTakeoff(float DeltaSeconds)
 	{
 		const float HalfSpan = AircraftType ? AircraftType->GetHalfSpanCm() : 1800.f;
 		const float Cushion = 1.f - 0.6f * GroundEffect * FMath::Exp(-FMath::Max(HeightCm, 0.f) / (0.7f * HalfSpan));
-		const float PathGoal = ClimbGoalDeg * FMath::Clamp((PitchDeg - 0.45f * LiftDeg) / FMath::Max(RotateGoalDeg - 0.45f * LiftDeg, 1.f), 0.f, 1.15f) * (bSpeedUp ? 0.85f : 1.f);
+		const float PathGoal = ClimbGoalDeg * FMath::Clamp((PitchDeg - 0.45f * LiftDeg) / FMath::Max(RotateGoalDeg - 0.45f * LiftDeg, 1.f), 0.f, 1.15f) * (bSpeedUp ? 0.85f : 1.f) * VfrClimbLeft;
 		const float WantPathRate = FMath::Clamp((PathGoal - FlightPathDeg) / 1.2f, -1.f, (bHeavy ? 1.3f : 1.8f) * Cushion);
 		PathRateDeg = FMath::FInterpConstantTo(PathRateDeg, WantPathRate, DeltaSeconds, 1.2f);
 		FlightPathDeg += PathRateDeg * DeltaSeconds;
@@ -1459,7 +1765,7 @@ void AATCAircraft::TickTakeoff(float DeltaSeconds)
 	// The departure: straight along the runway until its first turn, then leg by leg. The bank makes the turn (g tan(bank) / v),
 	// rolls in and out at the type's rate; wings level before 150 m
 	FRotator Rotation = GetActorRotation();
-	if (!bInLeg && bLiftedOff && Departure.Legs.IsValidIndex(DepartureLeg))
+	if (!bVfr && !bInLeg && bLiftedOff && Departure.Legs.IsValidIndex(DepartureLeg))
 	{
 		const FATCDepartureLeg& Leg = Departure.Legs[DepartureLeg];
 		if (HeightCm > Leg.HeightM * 100.f && FlownCm > Leg.FromM * 100.f)
@@ -1474,7 +1780,27 @@ void AATCAircraft::TickTakeoff(float DeltaSeconds)
 		}
 	}
 	float WantRoll = 0.f;
-	if (bInLeg)
+	// VFR: from 120 m straight for the next reporting point (bank up to 25 degrees); passed within 600 m, or once it is behind
+	// and within 3 km. Over the last one it has left the control zone
+	if (bVfr && bLiftedOff && HeightCm > 12000.f && VfrPoints.IsValidIndex(VfrNext))
+	{
+		bTakeoffOnLine = false;
+		const FVector2D To = VfrPoints[VfrNext] - FVector2D(GetActorLocation());
+		const FVector2D Forward = FVector2D(FRotator(0.f, Rotation.Yaw, 0.f).Vector());
+		if (To.Size() < 60000.f || (FVector2D::DotProduct(To, Forward) < 0.f && To.Size() < 300000.f))
+		{
+			Report(TAG_ATC_Event_Taxi_Waypoint, FString::Printf(TEXT("VFR %s"), *VfrNames[VfrNext].ToString()));
+			++VfrNext;
+			if (!VfrPoints.IsValidIndex(VfrNext))
+			{
+				Remove();
+				return;
+			}
+		}
+		const FVector2D Next = VfrPoints[VfrNext] - FVector2D(GetActorLocation());
+		WantRoll = FMath::Clamp(1.5f * FRotator::NormalizeAxis(FVector(Next, 0.f).Rotation().Yaw - Rotation.Yaw), -25.f, 25.f);
+	}
+	else if (bInLeg)
 	{
 		const float Bank = Departure.Legs[DepartureLeg].BankDeg;
 		WantRoll = FMath::Clamp(1.5f * LegTurnLeftDeg, -Bank, Bank);
@@ -1520,7 +1846,8 @@ void AATCAircraft::TickTakeoff(float DeltaSeconds)
 	SetActorLocationAndRotation(Location, Rotation);
 
 	// Out of sight of the tower, well on its way: 2,400 m up or 18 km out (a go-around: 600 m)
-	if (TakeoffSeconds > 330.f || (bLiftedOff && (HeightCm > (bGoingAround ? 60000.f : 240000.f) || FlownCm > 1800000.f)))
+	// (VFR: gone over its last reporting point, or after 15 minutes or 40 km)
+	if (TakeoffSeconds > (bVfr ? 900.f : 330.f) || (bLiftedOff && (HeightCm > (bGoingAround ? 60000.f : 240000.f) || FlownCm > (bVfr ? 4000000.f : 1800000.f))))
 	{
 		Remove();
 	}

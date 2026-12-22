@@ -43,6 +43,7 @@
 #include "TrafficDirector.h"
 #include "TrafficMixData.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshSocket.h"
 #include "Materials/MaterialInterface.h"
 #include "Algo/Reverse.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -2590,7 +2591,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FATCGeneralAviationTest, "ATCSim.Airports.Gener
  * General aviation at Schiphol-Oost (UGeneralAviationSubsystem, 22-12-2026; no ATR 72): the eleven types are in the fleet with
  * their wake (Light, the business jets Medium), code A or B and Oostbaan-sized performance; the runway goes with the wind and
  * the length (a small prop never gets another runway); the K stands do not overlap at their widest aircraft, and the small
- * stands only take small props.
+ * stands only take small props. Every prop has a turning propeller in its model, and the right fuel truck comes (Avgas or Jet A-1).
  */
 bool FATCGeneralAviationTest::RunTest(const FString& Parameters)
 {
@@ -2635,7 +2636,31 @@ bool FATCGeneralAviationTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("a small prop only uses the Oostbaan"), Why.Contains(TEXT("only uses the Oostbaan")));
 		}
+		// Propellers (22-12-2026): a "spin <rpm>" socket on the model with the blades as a mesh of their own beside it
+		if (Expect.Class != EGAClass::BusinessJet)
+		{
+			const UStaticMesh* Model = Type->Liveries[0].Mesh.LoadSynchronous();
+			int32 Props = 0;
+			if (TestNotNull(FString::Printf(TEXT("%s: model"), Expect.ICAO), Model))
+			{
+				for (const UStaticMeshSocket* Socket : Model->Sockets)
+				{
+					if (Socket && Socket->Tag.StartsWith(TEXT("spin ")))
+					{
+						const FString Name = Socket->SocketName.ToString();
+						const FString Part = FString::Printf(TEXT("%s_%s.%s_%s"), *Model->GetPackage()->GetName(), *Name, *Model->GetName(), *Name);
+						Props += LoadObject<UStaticMesh>(nullptr, *Part, nullptr, LOAD_NoWarn | LOAD_Quiet) ? 1 : 0;
+					}
+				}
+			}
+			TestTrue(FString::Printf(TEXT("%s: a propeller that turns (%d)"), Expect.ICAO, Props), Props >= 1);
+		}
 	}
+	// Fuel (22-12-2026): Avgas 100LL for the piston engines, Jet A-1 for the rest (the DA42 has Jet A-1 diesels)
+	TestTrue(TEXT("SR22, PA-28 and Tecnam get Avgas"), UGeneralAviationSubsystem::UsesAvgas(TEXT("SR22")) && UGeneralAviationSubsystem::UsesAvgas(TEXT("P28A"))
+		&& UGeneralAviationSubsystem::UsesAvgas(TEXT("P06T")));
+	TestTrue(TEXT("DA42, turboprops and jets get Jet A-1"), !UGeneralAviationSubsystem::UsesAvgas(TEXT("DA42")) && !UGeneralAviationSubsystem::UsesAvgas(TEXT("TBM9"))
+		&& !UGeneralAviationSubsystem::UsesAvgas(TEXT("C750")));
 	// Small props need less runway than turboprops, and those less than the jets
 	const UAircraftTypeData* SR22 = LoadObject<UAircraftTypeData>(nullptr, TEXT("/Game/Aircraft/SR22/DA_AircraftType_SR22.DA_AircraftType_SR22"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	const UAircraftTypeData* PC12 = LoadObject<UAircraftTypeData>(nullptr, TEXT("/Game/Aircraft/PC12/DA_AircraftType_PC12.DA_AircraftType_PC12"), nullptr, LOAD_NoWarn | LOAD_Quiet);

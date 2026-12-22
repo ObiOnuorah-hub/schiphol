@@ -229,6 +229,23 @@ AGroundVehicle* UGroundServiceSubsystem::Spawn(EGroundJob Job, bool bWide, int32
 	return Vehicle;
 }
 
+AGroundVehicle* UGroundServiceSubsystem::SpawnGAFuelTruck(bool bAvgas, const FVector& Place, float Yaw)
+{
+	UStaticMesh* Driving = CVarGroundVehicles.GetValueOnGameThread() == 0 ? nullptr : Model(bAvgas ? TEXT("TankwagenGAAvgas") : TEXT("TankwagenGAJet"));
+	if (!Driving)
+	{
+		return nullptr;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AGroundVehicle* Vehicle = GetWorld()->SpawnActor<AGroundVehicle>(AGroundVehicle::StaticClass(), FTransform(FRotator(0.f, Yaw, 0.f), Place), Params);
+	if (Vehicle)
+	{
+		Vehicle->SetModels(Driving, Model(bAvgas ? TEXT("TankwagenGAAvgasWerk") : TEXT("TankwagenGAJetWerk")));
+	}
+	return Vehicle;
+}
+
 FGroundCrew* UGroundServiceSubsystem::CrewOf(const AATCAircraft* Aircraft)
 {
 	return Aircraft ? Crews.FindByPredicate([Aircraft](const FGroundCrew& Crew) { return Crew.Aircraft.Get() == Aircraft; }) : nullptr;

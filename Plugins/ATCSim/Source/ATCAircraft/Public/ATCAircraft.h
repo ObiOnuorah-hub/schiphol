@@ -100,6 +100,15 @@ public:
 	/** Landings: the arrival routes over the other exits of its runway to the same stand, for when its own is taken. */
 	void SetOtherExits(const TArray<ATaxiRoute*>& Routes);
 
+	/**
+	 * VFR (small aircraft, eAIP EHAM AD 2.22): over these reporting points (world, cm) at most TopM above the runway.
+	 * Before a takeoff: after lift-off it climbs to TopM and flies over them, and is gone over the last one (it left the
+	 * CTR). Before StartLanding: it comes in over them, then a base leg onto a short final. Each point passed is reported
+	 * (Event.Taxi.Waypoint "VFR <name>"). An empty list: IFR as before.
+	 */
+	void SetVfrRoute(const TArray<FVector>& Points, const TArray<FName>& Names, float TopM);
+	bool IsVfr() const { return VfrPoints.Num() > 0; }
+
 	/** True when it drives, holds or may still take this route (ATC.Routes: planned routes nobody has are left over). */
 	bool UsesRoute(const ATaxiRoute* Route) const;
 
@@ -163,6 +172,13 @@ public:
 
 	/** Engine power for the sound now: 0 off, 0.3 idle, 1 takeoff. */
 	float GetEngineThrust() const;
+
+	/**
+	 * The loose parts of a model on its sockets tagged "spin <rpm>" (the propellers of the GA aircraft, Art/GA/import_ga.py:
+	 * mesh <model>_<socket>, origin on the pivot) as new meshes on Parent, standing still. OutAxes and OutRpm per part: the
+	 * axis in the model (the socket's X) and the rpm (sign = direction, the same as the helicopter rotors).
+	 */
+	static TArray<UStaticMeshComponent*> AddSpinParts(UStaticMeshComponent* Parent, TArray<FVector>* OutAxes = nullptr, TArray<float>* OutRpm = nullptr);
 
 	/**
 	 * Placed by hand on a taxi route: in the editor the aircraft snaps onto the spline (main gear on the line, nose
@@ -250,6 +266,17 @@ private:
 	void LeaveTaxiNetwork();
 	void TickTakeoff(float DeltaSeconds);
 	void TickLanding(float DeltaSeconds);
+
+	/** The propellers of this model (none for jets): made in ApplyType once play has begun, turned in TickPropellers. */
+	void SetupPropellers(UStaticMesh* Model);
+	void TickPropellers(float DeltaSeconds);
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> Propellers;
+	TArray<FVector> PropellerAxes;
+	TArray<float> PropellerRpm;
+	TArray<double> PropellerAngles;
+	/** 0 = still, 0.4 = idle, 1 = takeoff power: follows the engine with a spin-up and a run-down. */
+	float PropellerSpool = 0.f;
 
 	/**
 	 * Claims the runway behind the landing route's start and the exit up to where the tail is clear of the runway, on the
@@ -416,4 +443,22 @@ private:
 	void SidestepAt(float ToGoCm, FVector2D& OutPoint, FVector2D& OutHeading, float& OutCurvature) const;
 	/** Builds the sidestep from the approach route's final to the landing direction; false: no sensible turn. */
 	bool PlanSidestep(const ATaxiRoute* ApproachRoute);
+
+	/** VFR (SetVfrRoute): the reporting points, their names, the height it keeps (cm above the runway), the next one. */
+	TArray<FVector2D> VfrPoints;
+	TArray<FName> VfrNames;
+	float VfrTopCm = 0.f;
+	int32 VfrNext = 0;
+	/** A VFR arrival: its way in sampled every 20 m from the first point to touchdown (ground point, heading, curvature 1/cm + right, distance from the start). */
+	bool bVfrApproach = false;
+	TArray<FVector2D> VfrPathPoint;
+	TArray<FVector2D> VfrPathHeading;
+	TArray<float> VfrPathCurvature;
+	TArray<float> VfrPathDist;
+	float VfrPathLength = 0.f;
+	/** To go at each reporting point (from the first). */
+	TArray<float> VfrPointToGo;
+	/** Builds the way in over VfrPoints and a base leg (on the side they are) onto a short final; the length, or 0. */
+	float PlanVfrApproach();
+	void VfrApproachAt(float ToGoCm, FVector2D& OutPoint, FVector2D& OutHeading, float& OutCurvature) const;
 };

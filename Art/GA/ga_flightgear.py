@@ -38,6 +38,7 @@ WORK = os.path.join(DL, '_lakken')   # de verschoven texturen
 # bestanden), de textuur met de lak, en de lakken: 'fg' = alle lakken van FlightGear (behalve 'not'), plus eigen:
 # (naam, {textuur: andere textuur} of {}, verschuiving van de kleurtint 0..1). Helikopters: spin = draaiende delen (rpm: + is
 # linksom om de as, rechterhand; van boven gezien draait de AW139 linksom, de EC135 rechtsom), gear = wielen die inklappen,
+# prop=True: een propeller (telt mee voor de maten; center = draaipunt in het eigen model, stay = blijft aan de romp),
 # pose = de stand van de animaties op de grond, sink = wielen omhoog (m), light = het bestand van het zoeklicht.
 TYPES = {
     'PC24': dict(name='Pilatus PC-24', group='Zakenjet', dir='Pilatus-PC-24/Pilatus-PC-24', model='Models/pc24.ac', skip=[], base='texture.png',
@@ -59,27 +60,38 @@ TYPES = {
     # (klappen in na de start); draaipunten en hoeken uit de animaties van AW139.xml.
     # Propvliegtuigen voor het GA-platform (user 16-12-2026: "voeg ook prop vliegtuigen en alles dat je zou kunnen vinden",
     # gekozen: Caravan, PC-12, King Air, DA42, SR22, TBM 930, PA-28, P2006T). Lakken: die van FlightGear (fg) plus
-    # kleurvarianten. De HDR-ramen zijn een tweede glas voor FlightGear's HDR-weergave: weg. Propellers staan stil (de
-    # draaiende schijven zijn weg).
-    'C208': dict(name='Cessna 208B Grand Caravan', group='Prop', dir='Cessna-208B/Cessna-208B', model='Models/C208B.xml', base='Default.png',
+    # kleurvarianten. De HDR-ramen zijn een tweede glas voor FlightGear's HDR-weergave: weg. De draaiende schijven zijn weg; de
+    # propellers (bladen + spinner) zijn losse delen (spin, prop=True) die Unreal laat draaien als de motor loopt (22-12-2026).
+    'C208': dict(spin=[dict(name='Prop', path='Prop/prop.xml', center=(0.39094, 0.0, -0.00022), axis=(-1, 0, 0), rpm=1900, prop=True, stay=['exhaust'])],
+                 name='Cessna 208B Grand Caravan', group='Prop', dir='Cessna-208B/Cessna-208B', model='Models/C208B.xml', base='Default.png',
                  skip=['Floats', 'Cargo-Net', 'Shadow', 'Marker', 'wakes', 'cranking', 'LightSource'], fg=True,
                  keep=['door-crew', 'landing-light-fixture'],
                  props={'sim/multiplay/generic/int[11]': 1}, **{'not': ['Default', 'Painkit', 'Paintkit', 'USAF', 'SAAF']},
                  liveries=[('Wit', {}, 0), ('Blauw', {}, 0.55)]),
-    'PC12': dict(name='Pilatus PC-12', group='Prop', dir='Pilatus-PC-12/Pilatus-PC-12', model='Models/pc12.ac', skip=['HDR'], base='texture.png',
+    'PC12': dict(spin=[dict(name='Prop', objects=['helice', 'bol'], center=(-6.72862, 0.0, -0.40130), axis=(-1, 0, 0), rpm=1700, prop=True)],
+                 name='Pilatus PC-12', group='Prop', dir='Pilatus-PC-12/Pilatus-PC-12', model='Models/pc12.ac', skip=['HDR'], base='texture.png',
                  fg=True, **{'not': ['default']}, liveries=[('Basis', {}, 0)]),
-    'B350': dict(name='Beechcraft Super King Air 350', group='Prop', dir='Beechcraft-King-Air/Beechcraft-King-Air', model='Models/kingair.ac', skip=['HDR'],
+    'B350': dict(spin=[dict(name='PropL', objects=['heliceG', 'bolG'], center=(-5.51786, -2.77464, -0.64180), axis=(-1, 0, 0), rpm=1700, prop=True),
+                       dict(name='PropR', objects=['heliceD', 'bolD'], center=(-5.51786, 2.77464, -0.64180), axis=(-1, 0, 0), rpm=1700, prop=True)],
+                 name='Beechcraft Super King Air 350', group='Prop', dir='Beechcraft-King-Air/Beechcraft-King-Air', model='Models/kingair.ac', skip=['HDR'],
                  base='texture.png', fg=True, **{'not': ['default', 'RAF45S', 'SwAF3SWingF']}, liveries=[('Basis', {}, 0)]),
-    'DA42': dict(name='Diamond DA42 Twin Star', group='Prop', dir='Diamond-Da42/Diamond-Da42', model='Models/da42.ac', skip=['HDR', 'lampe', 'antiicelight'],
+    'DA42': dict(spin=[dict(name='PropL', objects=['heliceG', 'bolG'], center=(-2.627, -1.740, 0.021), axis=(-1, 0, 0), rpm=2300, prop=True),
+                       dict(name='PropR', objects=['heliceD', 'bolD'], center=(-2.627, 1.740, 0.021), axis=(-1, 0, 0), rpm=2300, prop=True)],
+                 name='Diamond DA42 Twin Star', group='Prop', dir='Diamond-Da42/Diamond-Da42', model='Models/da42.ac', skip=['HDR', 'lampe', 'antiicelight'],
                  base='texture.png', fg=True, **{'not': ['default']}, liveries=[('Basis', {}, 0), ('Groen', {}, 0.33)]),
-    'SR22': dict(name='Cirrus SR22', group='Prop', dir='Cirrus-SR22/Cirrus-SR22', model='Models/sr22.ac', skip=['HDR', 'lampe'], base='texture.png',
+    'SR22': dict(spin=[dict(name='Prop', objects=['helice', 'bol'], center=(-3.58129, 0.0, -0.11527), axis=(-1, 0, 0), rpm=2700, prop=True)],
+                 name='Cirrus SR22', group='Prop', dir='Cirrus-SR22/Cirrus-SR22', model='Models/sr22.ac', skip=['HDR', 'lampe'], base='texture.png',
                  fg=True, **{'not': ['default']}, liveries=[('Basis', {}, 0), ('Rood', {}, 0.5), ('Groen', {}, 0.25)]),
-    'TBM9': dict(name='Daher TBM 930', group='Prop', dir='TBM-930/TBM-930', model='Models/tbm930.ac', skip=['HDRvitrecrew', 'HDR'], base='texture.png',
+    'TBM9': dict(spin=[dict(name='Prop', objects=['helice', 'bol'], center=(-4.87971, 0.0, -0.63992), axis=(-1, 0, 0), rpm=2000, prop=True)],
+                 name='Daher TBM 930', group='Prop', dir='TBM-930/TBM-930', model='Models/tbm930.ac', skip=['HDRvitrecrew', 'HDR'], base='texture.png',
                  keep=['portecrew', 'vitrecrew'],
                  fg=True, **{'not': ['default']}, liveries=[('Basis', {}, 0), ('Blauw', {}, 0.6), ('Groen', {}, 0.3)]),
-    'P28A': dict(name='Piper PA-28 Cherokee', group='Prop', dir='Piper-PA-28/Piper-PA-28', model='Models/pa28.ac', skip=['HDR', 'lampe', 'projo'],
+    'P28A': dict(spin=[dict(name='Prop', objects=['helice', 'bol'], center=(-3.38184, 0.0, -0.23387), axis=(-1, 0, 0), rpm=2700, prop=True)],
+                 name='Piper PA-28 Cherokee', group='Prop', dir='Piper-PA-28/Piper-PA-28', model='Models/pa28.ac', skip=['HDR', 'lampe', 'projo'],
                  base='texture.png', fg=True, **{'not': ['default', 'Panel']}, liveries=[('Basis', {}, 0)]),
-    'P06T': dict(name='Tecnam P2006T', group='Prop', dir='Tecnam-P2006T/Tecnam-P2006T', model='Models/p2006t.ac', skip=['HDR', 'lampes'],
+    'P06T': dict(spin=[dict(name='PropL', objects=['heliceG', 'bolG'], center=(-1.76661, -1.60207, 0.27557), axis=(-1, 0, 0), rpm=2388, prop=True),
+                       dict(name='PropR', objects=['heliceD', 'bolD'], center=(-1.76661, 1.60207, 0.27557), axis=(-1, 0, 0), rpm=2388, prop=True)],
+                 name='Tecnam P2006T', group='Prop', dir='Tecnam-P2006T/Tecnam-P2006T', model='Models/p2006t.ac', skip=['HDR', 'lampes'],
                  base='texture.png', fg=True, **{'not': ['default', 'AMI', 'P2006TMMA', 'SpainGC']}, liveries=[('Basis', {}, 0)]),
     # Geen ATR 72 meer (user 21-12-2026: "just remove the atr plane i dont want it").
     # Politie (user 16-12-2026): de EC135 P2+ van de Dienst Luchtvaart (PH-PXD) met FLIR, zoeklicht (SX-16) en treden, zoals op
@@ -406,6 +418,7 @@ def build(kind):
     POSES.clear()
     files = parts_of(os.path.join(aircraft, T['model']), aircraft, T)
     gear_of = {n: g['name'] for g in T.get('gear', []) + [p for p in T.get('spin', []) if p.get('objects')] for n in g['objects']}
+    gear_of.update({n: 'Body' for p in T.get('spin', []) for n in p.get('stay', [])})
     for entry in files:
         path, fg = entry['path'], entry['fg']
         mats, root = read_ac(path)
@@ -475,8 +488,8 @@ def build(kind):
         up = T.get('sink', {}).get(ob['part'], 0.0)
         if up:
             ob.data.transform(Matrix.Translation((0, 0, up)))
-    # De oorsprong midden onder het toestel (zonder de draaiende rotors), op de grond
-    still = [ob for ob in made if ob['part'] not in [p['name'] for p in T.get('spin', [])]]
+    # De oorsprong midden onder het toestel (zonder de draaiende rotors; propellers tellen wel mee), op de grond
+    still = [ob for ob in made if ob['part'] not in [p['name'] for p in T.get('spin', []) if not p.get('prop')]]
     co = np.array([v.co[:] for ob in still for v in ob.data.vertices])
     lo, hi = co.min(axis=0), co.max(axis=0)
     shift = Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
@@ -491,7 +504,7 @@ def build(kind):
             pivots[p['name']] = dict(kind='spin', rpm=p['rpm'], pivot=list(B3 @ Vector(p['center']) - shift), axis=list((B3 @ Vector(p['axis'])).normalized()))
         elif p['name'] in PIVOTS:
             m = PIVOTS[p['name']]
-            pivots[p['name']] = dict(kind='spin', rpm=p['rpm'], pivot=list(B3 @ m.translation - shift),
+            pivots[p['name']] = dict(kind='spin', rpm=p['rpm'], pivot=list(B3 @ (m @ Vector(p.get('center', (0, 0, 0)))) - shift),
                                      axis=list((B3 @ (m.to_3x3() @ Vector(p['axis']))).normalized()))
     if 'Searchlight' in PIVOTS:
         # het zoeklicht: een socket waar de lamp zit, schuin naar voren omlaag (Unreal richt hem op wat de politie zoekt)

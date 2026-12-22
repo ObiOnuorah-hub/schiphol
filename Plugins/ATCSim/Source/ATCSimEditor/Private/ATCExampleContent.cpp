@@ -38,6 +38,7 @@
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/StaticMeshSocket.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "FileHelpers.h"
 #include "GameFramework/PlayerStart.h"
@@ -505,6 +506,34 @@ namespace ATCExample
 		return Points;
 	}
 
+	/**
+	 * The loose propellers of a GA model (sockets tagged "spin", mesh <model>_<socket>, Art/GA/import_ga.py) in the model's
+	 * space; empty for other models. They were part of the body before 22-12-2026: with them the fit stays the same.
+	 */
+	FBox SpinPartsBox(const UStaticMesh* Mesh)
+	{
+		FBox Box(ForceInit);
+		const FString Package = Mesh->GetPackage()->GetName();
+		for (const UStaticMeshSocket* Socket : Mesh->Sockets)
+		{
+			const FString Name = Socket ? Socket->SocketName.ToString() : FString();
+			if (Socket && Socket->Tag.StartsWith(TEXT("spin ")))
+			{
+				if (const UStaticMesh* Part = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s_%s.%s_%s"), *Package, *Name, *Mesh->GetName(), *Name)))
+				{
+					Box += Part->GetBoundingBox().ShiftBy(Socket->RelativeLocation);
+				}
+			}
+		}
+		return Box;
+	}
+
+	FBox ModelBox(const UStaticMesh* Mesh)
+	{
+		const FBox Parts = SpinPartsBox(Mesh);
+		return Parts.IsValid ? Mesh->GetBoundingBox() + Parts : Mesh->GetBoundingBox();
+	}
+
 	/** Offset that puts a model with its nose along +X after Rotation, the main gear on the origin and the wheels on the ground. */
 	bool FitModel(const UAircraftTypeData* Type, const TCHAR* MeshPath, TOptional<FRotator> InRotation, UStaticMesh*& OutMesh, FTransform& OutOffset)
 	{
@@ -517,7 +546,7 @@ namespace ATCExample
 		const FRotator Rotation = InRotation.IsSet() ? InRotation.GetValue() : NoseForward(Mesh);
 		// Scale the model to the real length and wingspan: both matter to a controller judging separation, and a model
 		// with other proportions (the KLM 787 is 56.3 m wide at the right length) would be off by metres
-		const FBox Raw = Mesh->GetBoundingBox().TransformBy(FTransform(Rotation));
+		const FBox Raw = ModelBox(Mesh).TransformBy(FTransform(Rotation));
 		const float LengthScale = Type->LengthM * ATCUnits::MetersToCm / FMath::Max(Raw.GetSize().X, 1.f);
 		const float SpanScale = Type->WingspanM * ATCUnits::MetersToCm / FMath::Max(Raw.GetSize().Y, 1.f);
 
@@ -532,7 +561,7 @@ namespace ATCExample
 				Scale[Axis] = SpanScale;
 			}
 		}
-		const FBox Box = Mesh->GetBoundingBox().TransformBy(FTransform(Rotation, FVector::ZeroVector, Scale));
+		const FBox Box = ModelBox(Mesh).TransformBy(FTransform(Rotation, FVector::ZeroVector, Scale));
 		const float NoseTip = (Type->WheelbaseM + 0.12f * Type->LengthM) * ATCUnits::MetersToCm;
 		OutMesh = Mesh;
 		OutOffset = FTransform(Rotation, FVector(NoseTip - Box.Max.X, -Box.GetCenter().Y, -Box.Min.Z), Scale);
@@ -571,6 +600,12 @@ namespace ATCExample
 			for (const FVector& V : Vertices)
 			{
 				Nose = FMath::Max(Nose, V.X);
+			}
+			// the spinner of a loose propeller is the nose of a prop aircraft
+			const FBox Parts = SpinPartsBox(Mesh);
+			if (Parts.IsValid)
+			{
+				Nose = FMath::Max(Nose, Parts.TransformBy(Offset).Max.X);
 			}
 			Type->NoseOffsetM = Nose / 100.0;
 		}

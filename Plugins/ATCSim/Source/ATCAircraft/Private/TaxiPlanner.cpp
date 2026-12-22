@@ -94,6 +94,13 @@ namespace ATCTaxiPlanner
 		default:
 			break;
 		}
+		// Taxiing along its own runway to the threshold (a backtrack) only where no taxiway goes there: 4 times (22-12-2026:
+		// the GA departures for 04 backtracked 1 km over the Oostbaan from G3 instead of taking G to G5, and a VFR landing
+		// went around behind them)
+		if (Edge.Kind == ETaxiEdgeKind::Runway && !Request.Runway.IsNone() && !Request.bLeaveRunway)
+		{
+			Factor *= 4.f;
+		}
 		// A curve the network made up onto the runway (no paint): dearer, so the painted line wins where there is one
 		// (09-12-2026: at 24 the departures cut straight over the platform onto the centre line, next to the paint)
 		if (Edge.Shape == ETaxiEdgeShape::Connector)

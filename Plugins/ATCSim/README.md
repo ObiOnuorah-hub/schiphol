@@ -934,8 +934,9 @@ vliegen vanaf het GA-platform van Schiphol-Oost, naast het airlineverkeer van de
   starten met zijn eigen startrol, weg buiten de map. Staat er iemand in de weg (romp of vleugel binnen eigen halve span + 3 m), dan
   30 s wachten en opnieuw.
 - **Baan**: de Oostbaan tegen de wind in (22 bij wind uit het zuidwesten, anders 04), alleen als hij lang genoeg is (loskomen met
-  15 % marge). Het taxinetwerk heeft geen weg naar de kop van 04: dan vanaf de kruising 1303 m verder (708 m baan over), alleen als
-  het type daar genoeg aan heeft. Gemeten: SR22 los op 544 m, Tecnam op 517 m; een TBM (1117 m nodig) blijft dan staan met de reden in de log.
+  15 % marge). Bij 04 komen ze nu binnen bij een eigen ingang 174 m na de drempel (22-12-2026, `Tools/Lines/bake.js` sluit de
+  taxibaan bij de kop van 04 aan op de baan, alleen voor 04/22; knoop 7373 in `Data/TaxiGraph/EHAM.txt`). Over de eigen baan naar de
+  kop taxiën (backtrack) telt in de planner 4 keer zo zwaar, dus ze nemen G naar G5 en niet 1 km over de Oostbaan.
 - **Aankomst**: een vrij vak wordt vastgehouden (kleine props naar K11-K16), het toestel komt binnen in de wachtrij van de spawn manager
   (5 NM), landt met eigen snelheid en eigen landingspunt (klein 120-220 m, turboprop 200-300 m), neemt de eerste afrit die het haalt
   (ook haakse afritten), taxiet naar de lijn achter zijn vak en rijdt er neus eerst op. **Zakenjets en turboprops die op de Oostbaan
@@ -946,12 +947,33 @@ vliegen vanaf het GA-platform van Schiphol-Oost, naast het airlineverkeer van de
   `ga6_sr22_85.png` (pushback met trekker), `ga6_sr22_175.png` (taxi over het platform), `ga6_fa50_290.png` (Falcon na landing op 27),
   `ga_top_start.png` (platform van boven).
 - **Commando** `ATC.GA`: `list`, `depart <callsign|vak|type|any>`, `arrive <type|any> [vak|any]`, `watch [callsign|type] [m]`,
-  `top [m]`, `exits <baan>`. Dat zijn de haakjes voor het VR-paneel van de operator (vertrek klein toestel, aankomst zakenjet,
+  `top [m]`, `exits <baan>`, `fuel [wie]` (tankwagen nu sturen), `fuelwatch [m]` (kijken bij het toestel dat getankt wordt). Dat zijn de haakjes voor het VR-paneel van de operator (vertrek klein toestel, aankomst zakenjet,
   landing Oostbaan, GA-taxi). Cvars: `atc.GAMinutes` (6, 0 = alleen met de hand), `atc.GAParkedShare` (0,65), `atc.GAMaxMoving` (3).
 - Test: `ATCSim.Airports.GeneralAviation` (types in de vloot met wake/code/lakken, baan bij wind en lengte, kleine props alleen
-  Oostbaan, vakken overlappen niet bij de breedste, K11 alleen props).
-- **Niet gedaan**: draaiende propellers (de modellen hebben geen losse prop), een eigen kleine tankwagen voor GA, VFR-routes (ze krijgen
-  nu een gewone SID).
+  Oostbaan, vakken overlappen niet bij de breedste, K11 alleen props, elke prop heeft een draaiende prop, Avgas of Jet A-1).
+- **Draaiende propellers** (22-12-2026): in `Art/GA/ga_flightgear.py` zijn bladen en spinner een los deel (`spin`, `prop=True`) bij
+  C208, PC-12, King Air, DA42, SR22, TBM, PA-28 en Tecnam. Unreal hangt ze aan de romp (`AATCAircraft::SetupPropellers`) en laat ze
+  draaien zodra de motor loopt: stationair 40 %, meer met gas, op toeren in een paar seconden, langzamer uitlopen. Op het scherm max
+  20° per frame, anders lijkt een prop stil te staan of achteruit te draaien. Ook de geparkeerde modellen hebben een prop (stil).
+- **VFR** (22-12-2026, punten uit de eAIP van LVNL, EH-AD 2 EHAM, AIRAC AMDT 12-2026): kleine props vliegen VFR via de meldpunten
+  ALPHA (52°16'12"N 4°53'01"E), BRAVO (52°17'36"N 4°50'00"E) en VICTOR (52°13'24"N 4°59'01"E), niet hoger dan 1000 ft (305 m).
+  - **Vertrek**: "Schiphol Delivery ... VFR to Lelystad, request start-up", klaring "VICTOR departure, not above 1000 feet". Na de start
+    klimt hij naar 1000 ft, stuurt vanaf 120 m hoogte naar ALPHA en dan VICTOR (meldt elk punt), en verlaat daar de zone.
+  - **Aankomst**: binnen bij VICTOR op 1000 ft, via ALPHA naar BRAVO, dan een base leg (links of rechts, aan de kant van BRAVO) en een
+    korte final van 1,6 km. Het pad heeft ronde bochten (max 800 m straal), max 120 kt. Radio: "proceed via ALPHA to BRAVO", bij BRAVO
+    "join base runway 22, cleared to land".
+  - Van het K-platform melden ze zich bij Ground ("leaving the K apron, request taxi"), want het K-platform zelf is niet van ATC.
+  - Zakenjets en turboprops blijven IFR (gewone SID).
+- **Tankwagen voor GA** (22-12-2026): twee kleine tankwagens (DAF LF, Blender `Art/Voertuigen/gse_blender.py`): Avgas 100LL (rode
+  band, voor SR22, PA-28 en Tecnam) en Jet A-1 (zwarte band, de rest). Ze staan naast de weg midden op het K-platform. 30-70 s na het
+  parkeren van een aankomst rijdt de juiste wagen erheen, naast een vleugeltip (de kant waar het buurvak vrij is), zet de slang uit en
+  tankt 2-4 minuten. Dan door naar de volgende die wacht, of terug. Een toestel dat getankt wordt vertrekt niet. Het merk is verzonnen
+  (onbekend wie bij Schiphol-Oost tankt).
+- **Live getest** (22-12-2026, runs vfr1-vfr6): SR22 VFR van 22 en van 04 (vanaf de nieuwe ingang, los op 549 m) via ALPHA en VICTOR, TBM nu ook van 04 (los op 949 m), PA-28 VFR naar 04 en 22 zonder doorstart (de SR22
+  wacht bij de baankruising tot hij geland is), Citation X los op 1332 m van 22, tankwagen bij K15. Plaatjes in
+  `Saved/Screenshots/ATC`: `v4_c750_384.png` en `v4_c750_396.png` (Citation X stijgt op van 22), `v5_sr22_440.png` (SR22 in de bocht
+  na de start), `v3_p28a_440.png` (PA-28 op base), `v3_fuel_880.png` (tankwagen met slang bij de PA-28), `v5_sr22_350.png` en
+  `v5_sr22_365.png` (prop draait bij het taxiën).
 
 ## Politiehelikopters
 Twee echte types van de Dienst Luchtvaart van de politie, op Schiphol-Oost (16-12-2026): de EC135 P2+ (`Police PXD`, patrouille,
@@ -1061,7 +1083,6 @@ Geen enkele "stays parked"-waarschuwing: elk voertuig vond een weg. Plaatjes: `S
 uit het midden: naar binnen rijden ze krap langs de muur.
 
 ## Nog niet gedaan
-- Een ingang aan de zuidwestkop van de Oostbaan in het taxinetwerk (nu vertrekt GA bij oostenwind vanaf de kruising halverwege).
 - VR op een echte headset meten (zie `Docs/ATC_VR_Bouwblokken.html`, VR-benchmark: alleen met `-emulatestereo` gemeten).
 - Multiplayer (instructeur + VR).
 - Instructeurs-UI (nu console-commando's; in een Shipping-build is er geen console).

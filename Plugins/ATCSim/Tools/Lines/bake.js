@@ -165,6 +165,22 @@ for (const r of runways) for (const E of ends) {
   onCentre++;
 }
 console.log('lines ending on a runway centreline', onCentre);
+// The Oostbaan (04/22): its OSM taxiway lines (G5/G6 at the 04 end, the entries 690-750 m in) curve onto the runway but
+// stop 6.4 m beside the centre line, so the join above (within 3 m) missed them and there was no entry at the 04 end
+// (22-12-2026: GA departures from 04 had to start at the intersection 1303 m in). Joined here with a smooth merge 25 m on.
+// Only this runway (the near misses on 18L and 18R are not needed by their traffic). After the other runway nodes, so the
+// numbers of all earlier nodes stay the same.
+const nearCentre = [];
+for (const r of runways) if (r.ref === '04/22') for (const E of ends) {
+  const n = N[E.v], [al, si] = RW.locate(r, n.x, n.y), along = E.t[0] * r.dir[0] + E.t[1] * r.dir[1];
+  if (al < -30 || al > r.len + 30 || Math.abs(si) < 3 || Math.abs(si) >= 8 || Math.abs(along) < 0.9) continue;
+  if (nearCentre.some(p => Math.hypot(p[0] - n.x, p[1] - n.y) < 0.5)) continue;   // two lines ending on the same spot (joined already)
+  const id = rwyNode(r, Math.max(0, Math.min(r.len, al + Math.sign(along) * 25)));
+  const Q = [nodes[id].x, nodes[id].y], tq = [r.dir[0] * Math.sign(along), r.dir[1] * Math.sign(along)];
+  addEdge(nodeOf.get(E.v), id, NET.hermite(n.x, n.y, E.t[0], E.t[1], Q[0], Q[1], tq[0], tq[1]), 'join', { kind: 'exit', runway: r.ref, ta: E.t, tb: tq });
+  nearCentre.push([n.x, n.y]);
+}
+console.log('Oostbaan lines ending just beside the centre line, joined', nearCentre.length);
 for (const r of runways) {
   const list = rwyNodes.get(r.ref).sort((a, b) => a.aq - b.aq);
   for (let i = 1; i < list.length; i++) addEdge(list[i - 1].id, list[i].id, [[nodes[list[i - 1].id].x, nodes[list[i - 1].id].y], [nodes[list[i].id].x, nodes[list[i].id].y]], 'runway', { kind: 'runway', runway: r.ref, ta: r.dir, tb: r.dir });

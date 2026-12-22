@@ -149,6 +149,116 @@ def dispenser(working):
     text('Zwart', 'KL 614634', b - 0.075, 0.0, 0.54, 0.07, -1, 0.003, 'x')
 
 
+# ---- kleine tankwagen voor de general aviation op Schiphol-Oost (K-platform), 7,3 m, op een DAF LF (22-12-2026) ------------
+# Geen hydrant op Schiphol-Oost: de kleine vliegtuigen tanken uit een wagen met een eigen tank (zo'n 10.000 l). Wit, met een
+# band in de kleur van de brandstof: Avgas 100LL wit op rood (de zuigermotoren), Jet A-1 wit op zwart (turboprops, jets en de
+# DA42 met zijn dieselmotoren). Achterin de kast met pomp, meter en de slanghaspel; bij het werk de rolluiken open en de slang
+# met het vulpistool naar de vleugel (links van de wagen). Geen merk: wie op Schiphol-Oost tankt weten we niet zeker.
+def squash(o, zc, k):
+    for v in o.data.vertices:
+        v.co.z = zc + (v.co.z - zc) * k
+    return o
+
+
+def ga_refueller(avgas, working):
+    f, b = 4.0, -3.3
+    ax_f, ax_r, r = 2.8, -1.45, 0.45
+    band, letters = ('Rood', 'Wit') if avgas else ('Zwart', 'Wit')
+    fuel = 'AVGAS 100LL' if avgas else 'JET A-1'
+    for s in (1, -1):
+        wheel(ax_f, s * 0.98, r, 0.3)
+        wheel(ax_r, s * 1.0, r, 0.26)
+        wheel(ax_r, s * 0.73, r, 0.26)
+        box('Zwart', b + 0.1, 3.6, s * 0.36, s * 0.48, 0.58, 0.86)                 # langsliggers
+        box('Zwart', ax_r - 0.62, ax_r + 0.62, s * 0.55, s * 1.17, 0.92, 0.97)     # spatbord achter
+        box('Rubber', ax_r - 0.68, ax_r - 0.64, s * 0.58, s * 1.15, 0.16, 0.95)    # spatlap
+    for x in (b + 0.3, -0.5, 1.9):
+        box('Zwart', x - 0.05, x + 0.05, -0.48, 0.48, 0.62, 0.84)                   # dwarsbalken
+    day_cab(f, ax_f, 'Wit', None)
+    for s in (1, -1):
+        side_plate(band, 3.2, s * 1.15, 1.35, 1.6, 0.16, s)                       # band over de deur
+        text(letters, 'AVGAS' if avgas else 'JET A-1', 3.2, s * 1.162, 1.35, 0.11, s, 0.003)
+
+    # de tank: ovaal, gebolde kopse kanten, op twee zadels
+    t0, t1, zc, ry, k = -2.3, 2.0, 1.66, 1.1, 0.66
+    squash(disc('Wit', (t0 + t1) / 2, 0.0, zc, ry, t1 - t0, 'x', 48), zc, k)
+    for x, d in ((t0 - 0.06, -1), (t1 + 0.06, 1)):
+        squash(disc('Wit', x, 0.0, zc, ry - 0.06, 0.12, 'x', 48), zc, k)
+        squash(disc('Wit', x + d * 0.08, 0.0, zc, ry - 0.3, 0.06, 'x', 40), zc, k)
+    for x in (-1.6, 1.2):
+        box('Zwart', x - 0.12, x + 0.12, -0.9, 0.9, 0.86, zc - ry * k + 0.12)         # zadels
+    for s in (1, -1):
+        y = s * ry
+        box(band, t0 + 0.15, t1 - 0.15, y - s * 0.012, y + s * 0.006, zc - 0.17, zc + 0.17, 0.0)   # de band van de brandstof
+        text(letters, fuel, (t0 + t1) / 2 + 0.2, y + s * 0.006, zc, 0.24, s, 0.004)
+        for x in (t0 + 0.3, t1 - 0.3):
+            box('Zwart', x - 0.015, x + 0.015, y - s * 0.02, y + s * 0.004, zc - 0.17, zc + 0.17, 0.0)
+        # gevaarbord (oranje met de nummers) en het brandbaar-ruitje
+        side_plate('Zwart', t1 - 0.5, y - s * 0.06, zc - 0.42, 0.42, 0.32, s)
+        side_plate('Oranje', t1 - 0.5, y - s * 0.054, zc - 0.42, 0.38, 0.28, s)
+        text('Zwart', '33' if avgas else '30', t1 - 0.5, y - s * 0.048, zc - 0.35, 0.09, s, 0.003)
+        text('Zwart', '1203' if avgas else '1863', t1 - 0.5, y - s * 0.048, zc - 0.49, 0.09, s, 0.003)
+        side_plate('Wit', t0 + 0.55, y - s * 0.06, zc - 0.42, 0.3, 0.3, s, 45)
+        side_plate('Rood', t0 + 0.55, y - s * 0.054, zc - 0.42, 0.27, 0.27, s, 45)
+        text('Wit', '3', t0 + 0.55, y - s * 0.048, zc - 0.49, 0.1, s, 0.003)
+    # bovenop: mangaten, een loopbrug en een gele klapreling
+    top = zc + ry * k
+    for x in (-1.25, 0.0, 1.2):
+        disc('Aluminium', x, 0.0, top + 0.03, 0.26, 0.1, 'z', 24)
+        disc('Grijs', x, 0.0, top + 0.09, 0.2, 0.03, 'z', 20)
+    box('Grijs', t0 + 0.2, t1 - 0.2, -0.32, 0.32, top - 0.02, top + 0.02, 0.0)
+    for s in (1, -1):
+        for x in (t0 + 0.25, -0.15, t1 - 0.25):
+            cyl('Geel', (x, s * 0.4, top), (x, s * 0.4, top + 0.42), 0.025, 8)
+        cyl('Geel', (t0 + 0.25, s * 0.4, top + 0.42), (t1 - 0.25, s * 0.4, top + 0.42), 0.025, 8)
+    for z in (0.95, 1.25, 1.55, 1.85, 2.15):                                          # ladder achter de cabine
+        cyl('Aluminium', (2.12, -0.55, z), (2.12, -0.25, z), 0.02, 6)
+    for y in (-0.55, -0.25):
+        cyl('Aluminium', (2.12, y, 0.9), (2.12, y, top + 0.1), 0.025, 6)
+
+    # achterin: de kast met pomp, meter en haspel; rolluiken aan beide kanten (open als hij tankt, links)
+    c0, c1 = b + 0.04, t0 - 0.12
+    box('Wit', c0, c1, -1.15, 1.15, 0.95, 2.25)
+    box(band, c0 - 0.006, c1 + 0.006, -1.16, 1.16, 2.04, 2.16, 0.0)
+    for s in (1, -1):
+        y = s * 1.15
+        if working and s == 1:
+            box('Zwart', c0 + 0.08, c1 - 0.08, y - 0.02, y + 0.004, 1.02, 2.06, 0.0)   # open: het donkere binnenwerk
+            disc('Zwart', (c0 + c1) / 2, 0.75, 1.5, 0.42, 0.5, 'y', 28)               # de haspel
+            for yy in (0.5, 1.0):
+                disc('Grijs', (c0 + c1) / 2, yy, 1.5, 0.48, 0.03, 'y', 28)
+            box('Grijs', c0 + 0.1, c0 + 0.35, 0.8, 1.1, 1.75, 2.0, 0.01)              # meter
+            box('Wit', c0 + 0.13, c0 + 0.32, 1.1, 1.11, 1.8, 1.95, 0.0)
+            box('Grijs', c0 + 0.08, c1 - 0.08, y - 0.02, y + 0.03, 2.0, 2.1, 0.0)     # het opgerolde luik
+        else:
+            box('Aluminium', c0 + 0.08, c1 - 0.08, y - 0.01, y + s * 0.012, 1.02, 2.06, 0.0)   # rolluik
+            for z in (1.2, 1.4, 1.6, 1.8, 2.0):
+                side_plate('Grijs', (c0 + c1) / 2, y + s * 0.012, z, c1 - c0 - 0.2, 0.012, s)
+    # achterkant: bumper, lampen, kenteken, ladderopstap
+    box('Zwart', b - 0.06, b + 0.1, -1.15, 1.15, 0.42, 0.78, 0.03)
+    for s in (1, -1):
+        box('Rood', b - 0.07, b - 0.05, s * 0.72, s * 1.05, 0.55, 0.7, 0.0)
+        box('Oranje', b - 0.07, b - 0.05, s * 0.58, s * 0.71, 0.55, 0.7, 0.0)
+    box('Wit', b - 0.075, b - 0.06, -0.26, 0.26, 0.48, 0.6, 0.0)
+    text('Zwart', 'BX-284-T', b - 0.075, 0.0, 0.54, 0.07, -1, 0.003, 'x')
+    front_plate('Zwart', b + 0.03, 0.0, 1.6, 0.42, 0.32, -1)                         # gevaarbord achterop
+    front_plate('Oranje', b + 0.02, 0.0, 1.6, 0.38, 0.28, -1)
+    text('Zwart', '33' if avgas else '30', b + 0.005, 0.0, 1.67, 0.09, -1, 0.003, 'x')
+    text('Zwart', '1203' if avgas else '1863', b + 0.005, 0.0, 1.53, 0.09, -1, 0.003, 'x')
+    if working:
+        # de slang van de haspel naar links (de vleugel), met het vulpistool op 1,2 m
+        x = (c0 + c1) / 2
+        tube_path('Zwart', [(x, 1.15, 1.2), (x + 0.2, 1.6, 0.6), (x + 0.4, 2.4, 0.06), (x + 0.6, 4.0, 0.06), (x + 0.7, 4.8, 0.5), (x + 0.75, 5.2, 1.15)], 0.035)
+        box('Grijs', x + 0.65, x + 0.85, 5.15, 5.45, 1.08, 1.22, 0.01)
+        cyl('Aluminium', (x + 0.75, 5.4, 1.15), (x + 0.75, 5.6, 1.25), 0.02, 8)
+        for dx, dy in ((-3.0, 2.2), (4.8, 2.2)):                                      # pionnen bij het tanken
+            disc('Oranje', b + dx if dx < 0 else dx, dy, 0.02, 0.16, 0.04, 'z', 16)
+            bm = bmesh.new()
+            bmesh.ops.create_cone(bm, cap_ends=True, segments=16, radius1=0.12, radius2=0.03, depth=0.5)
+            bmesh.ops.translate(bm, vec=Vector((b + dx if dx < 0 else dx, dy, 0.27)), verts=bm.verts)
+            obj('pion', bm, 'Oranje')
+
+
 # ---- platformbus van Schiphol: elektrisch, 12 m, wit met donker glas en de blauwe zwaai, naar foto's van bus 206 en 212 --------
 # Deuren aan beide kanten (instappen bij het vliegtuig kan links en rechts), accu's op het dak, gele/oranje zwaailamp.
 def platformbus():
@@ -925,9 +1035,15 @@ VIEWS = {
     'Grondstroom': [('voor', (4.0, -3.5, 2.2), (0.3, 0, 0.8))],
     'Pion': [('voor', (1.2, -1.0, 0.8), (0, 0, 0.35))],
     'LVNL': [('voor', (6.0, -5.0, 2.6), (0, 0, 0.9)), ('zij', (0.0, -7.5, 1.6), (0, 0, 0.9))],
+    'TankwagenGAAvgas': [('voor', (9.5, -7.5, 4.0), (0, 0, 1.4)), ('achter', (-9.0, 7.0, 4.2), (-0.5, 0, 1.3))],
+    'TankwagenGAAvgasWerk': [('werk', (-6.0, 11.0, 6.0), (-1.0, 2.0, 1.0))],
+    'TankwagenGAJet': [('voor', (9.5, -7.5, 4.0), (0, 0, 1.4))],
+    'TankwagenGAJetWerk': [('werk', (-6.0, 11.0, 6.0), (-1.0, 2.0, 1.0))],
     'Platformbus': [('voor', (14.0, -11.0, 4.5), (0.5, 0, 1.5)), ('links', (-9.0, 14.0, 5.0), (0.5, 0, 1.4))],
 }
-MODELS = {'Tankwagen': lambda: dispenser(False), 'TankwagenWerk': lambda: dispenser(True), 'Platformbus': platformbus, 'Bagage': baggage,
+MODELS = {'Tankwagen': lambda: dispenser(False), 'TankwagenWerk': lambda: dispenser(True),
+          'TankwagenGAAvgas': lambda: ga_refueller(True, False), 'TankwagenGAAvgasWerk': lambda: ga_refueller(True, True),
+          'TankwagenGAJet': lambda: ga_refueller(False, False), 'TankwagenGAJetWerk': lambda: ga_refueller(False, True), 'Platformbus': platformbus, 'Bagage': baggage,
           'Pushback': lambda: tug(8.2, 2.1), 'PushbackKlein': lambda: tug(6.6, 1.75), 'Transportband': belt_loader,
           'FollowMe': followme, 'Havendienst': havendienst, 'Marechaussee': marechaussee, 'Onderhoud': onderhoud,
           'Deicing': lambda: deicer(False), 'DeicingWerk': lambda: deicer(True), 'Grondstroom': gpu, 'Pion': cone, 'LVNL': lvnl, 'Catering': lambda: catering(0.0), 'CateringHoog': lambda: catering(2.6),
