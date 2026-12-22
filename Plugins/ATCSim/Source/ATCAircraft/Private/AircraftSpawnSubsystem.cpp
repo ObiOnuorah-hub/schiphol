@@ -18,6 +18,7 @@
 #include "Engine/World.h"
 #include "Misc/ScopeExit.h"
 #include "TimerManager.h"
+#include "HAL/IConsoleManager.h"
 
 namespace
 {
@@ -371,6 +372,9 @@ namespace
 	const float RunwaySeconds = 85.f;
 	const float RunwayHeavySeconds = 104.f;
 	const float LeaderMarginSeconds = 17.f;
+
+	TAutoConsoleVariable<float> CVarMinLandingGapNM(TEXT("atc.MinLandingGapNM"), 5.f,
+		TEXT("Least distance between two landings on one final (NM), measured when the one behind appears; more behind a heavy or super (wake), and more when the one behind is faster (user 21-12-2026: at least 5 NM)"));
 }
 
 bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, ATaxiRoute* Route, float StartCm, AActor*& OutBlocker, const ATaxiRoute* Approach)
@@ -428,8 +432,20 @@ bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, 
 		const float LeaderLeft = !Leader ? 0.f : Recent.DownAt < 0.f ? (Leader->IsLanding() ? FMath::Max(Leader->GetLandingToGoM(), 0.f) / (LeaderKt * ATCUnits::KnotsToCms / 100.f) + Occupancy : 0.f)
 			: FMath::Max(Occupancy - (Now - Recent.DownAt), 0.f);
 		const bool bNotDownLongEnough = Leader && !Leader->IsGoingAround() && LeaderLeft > FollowSeconds - LeaderMarginSeconds;
+		// At least atc.MinLandingGapNM (5 NM) between the two on the final, by distance (user 21-12-2026: the time rule gave 3.3
+		// to 6.8 NM), more behind a heavy or super (its wake miles), and more when this one flies faster: it closes up on the
+		// one ahead until that one is down
+		bool bTooClose = false;
+		if (Leader && Leader->IsLanding() && !Leader->IsOnRunway() && !Leader->IsGoingAround() && Recent.DownAt < 0.f)
+		{
+			const float LeaderToGo = FMath::Max(Leader->GetLandingToGoM(), 0.f);
+			// A quarter mile more: the one ahead slows down to its touchdown speed on the last 6 km (live run 22-12-2026: 4.9 NM at touchdown)
+			const float GapM = (FMath::Max(CVarMinLandingGapNM.GetValueOnGameThread(), WakeSeconds(Leader, Request.Type) / 25.7f) + 0.25f) * 1852.f;
+			const float ClosingM = FMath::Max(FollowKt / LeaderKt - 1.f, 0.f) * LeaderToGo;
+			bTooClose = Leader->ApproachDistanceM - LeaderToGo < GapM + ClosingM;
+		}
 		if ((Direction | Recent.Direction) > 0.98f && FMath::Abs(FVector::CrossProduct(Direction, Recent.Start - Start).Z) < 10000.f
-			&& (Now - Recent.Time < WakeSeconds(Leader, Request.Type) || bNotDownLongEnough))
+			&& (Now - Recent.Time < WakeSeconds(Leader, Request.Type) || bNotDownLongEnough || bTooClose))
 		{
 			OutBlocker = Recent.Aircraft.Get();
 			return true;

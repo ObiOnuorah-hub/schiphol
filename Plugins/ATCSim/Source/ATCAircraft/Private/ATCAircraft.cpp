@@ -903,16 +903,19 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 		// The last 6 km: a little slower towards the threshold
 		const float Slowing = FMath::Min(Approach, 600000.f);
 		float Target = FMath::Lerp(TouchdownSpeedCms, ApproachSpeedCms, FMath::Clamp(LandingToGoCm / Slowing, 0.f, 1.f));
-		// No catching up on final (user 21-12-2026): less than 3.5 NM behind a slower one on the same final, it flies that one's
-		// speed (never slower than its own touchdown speed), like a controller asking for speed control
+		// No catching up on final (user 21-12-2026): less than half a mile more than the least landing gap (atc.MinLandingGapNM,
+		// 5 NM; at least 3.5 NM) behind a slower one on the same final, it flies that one's speed (never slower than its own
+		// touchdown speed), like a controller asking for speed control
 		UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+		static const IConsoleVariable* GapNM = IConsoleManager::Get().FindConsoleVariable(TEXT("atc.MinLandingGapNM"));
+		const float SpeedControlCm = FMath::Max(3.5f, (GapNM ? GapNM->GetFloat() : 5.f) + 0.5f) * 185200.f;
 		for (AActor* Actor : Traffic ? Traffic->GetAllAircraft() : TArray<AActor*>())
 		{
 			const AATCAircraft* Ahead = Cast<AATCAircraft>(Actor);
 			if (Ahead && Ahead != this && Ahead->bLanding && !Ahead->bGoingAround && Ahead->LandingToGoCm > 0.f && Ahead->LandingToGoCm < LandingToGoCm
 				&& (Ahead->LandingDirection | LandingDirection) > 0.98f
 				&& FMath::Abs(FVector::CrossProduct(LandingDirection, Ahead->TouchdownPoint - TouchdownPoint).Z) < 10000.f
-				&& LandingToGoCm - Ahead->LandingToGoCm < 648000.f)
+				&& LandingToGoCm - Ahead->LandingToGoCm < SpeedControlCm)
 			{
 				Target = FMath::Min(Target, FMath::Max(Ahead->LandingSpeedCms, TouchdownSpeedCms));
 			}
@@ -943,7 +946,27 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 			LandingSpeedCms = FMath::Min(LandingSpeedCms + 60.f * DeltaSeconds, Pickup);
 		}
 	}
+	const bool bWasInTheAir = LandingToGoCm > 0.f;
 	LandingToGoCm -= LandingSpeedCms * DeltaSeconds;
+	// At touchdown: how far behind the next one on this final is (the landing gap, atc.MinLandingGapNM)
+	if (bWasInTheAir && LandingToGoCm <= 0.f)
+	{
+		const AATCAircraft* Next = nullptr;
+		UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+		for (AActor* Actor : Traffic ? Traffic->GetAllAircraft() : TArray<AActor*>())
+		{
+			const AATCAircraft* Behind = Cast<AATCAircraft>(Actor);
+			if (Behind && Behind != this && Behind->bLanding && !Behind->bGoingAround && Behind->LandingToGoCm > 0.f
+				&& (Behind->LandingDirection | LandingDirection) > 0.98f
+				&& FMath::Abs(FVector::CrossProduct(LandingDirection, Behind->TouchdownPoint - TouchdownPoint).Z) < 10000.f
+				&& (!Next || Behind->LandingToGoCm < Next->LandingToGoCm))
+			{
+				Next = Behind;
+			}
+		}
+		UE_LOG(LogATC, Display, TEXT("%s touchdown, landing gap: %s"), *Identity->Callsign.ToString(),
+			Next ? *FString::Printf(TEXT("%s %.1f NM behind"), *Next->Identity->Callsign.ToString(), Next->LandingToGoCm / 185200.f) : TEXT("nobody behind on this final"));
+	}
 	// Touchdown: the reversers roar
 	if (LandingToGoCm < 0.f && EngineSound && EngineSound->GetThrust() < 0.6f)
 	{
