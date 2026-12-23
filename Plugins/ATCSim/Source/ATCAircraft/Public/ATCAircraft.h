@@ -24,6 +24,20 @@ enum class ELandingStyle : uint8 { Normal, Butter, Firm };
  * Base aircraft (BP_Aircraft_Base derives from this). The origin is the main gear on the ground, the nose
  * points along +X. All behaviour lives in the components; this class only wires them together.
  */
+/** Phase 3 (B6): the rollout of a landing, for ATC.GroundCheck. Times in game seconds; -1: not (yet). */
+struct FRolloutStats
+{
+	float TouchdownAt = -1.f;
+	float TouchdownKt = 0.f;
+	float At80Kt = -1.f;
+	float At60Kt = -1.f;
+	float TurnOffAt = -1.f;
+	float TurnOffKt = 0.f;
+	/** From touchdown to where its exit route begins (m). */
+	float ToExitM = 0.f;
+	float BrakingFactor = 1.f;
+};
+
 UCLASS(Blueprintable)
 class ATCAIRCRAFT_API AATCAircraft : public AActor, public IAircraftCommands, public IAircraftInfo
 {
@@ -88,6 +102,11 @@ public:
 	/** Landing: metres to the touchdown point (negative: that far down the runway on the rollout). */
 	float GetLandingToGoM() const { return LandingToGoCm / 100.f; }
 
+	/** Landing: its speed now (cm/s), on final and on the rollout; its touchdown point and the way it lands (Phase 2 B5). */
+	float GetLandingSpeedCms() const { return LandingSpeedCms; }
+	FVector GetTouchdownPoint() const { return TouchdownPoint; }
+	FVector GetLandingDirection() const { return LandingDirection; }
+
 	/** The arrival route it lands on (Route.EHAM.D7.Arr27): its runway and stand. */
 	const ATaxiRoute* GetLandingRoute() const { return LandingRoute.Get(); }
 
@@ -96,6 +115,9 @@ public:
 
 	/** Down on the runway, rolling out. */
 	bool IsOnRunway() const { return bLanding && LandingToGoCm <= 0.f; }
+
+	/** Phase 3 (B6): the last landing's rollout. */
+	FRolloutStats RolloutStats;
 
 	/** Landings: the arrival routes over the other exits of its runway to the same stand, for when its own is taken. */
 	void SetOtherExits(const TArray<ATaxiRoute*>& Routes);

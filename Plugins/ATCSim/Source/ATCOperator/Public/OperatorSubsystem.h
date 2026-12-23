@@ -45,6 +45,8 @@ struct ATCOPERATOR_API FOperatorStatus
 	TArray<FString> Events;
 };
 
+class FModifierKeysState;
+
 /**
  * The operator / instructor station (user 22-12-2026). Separate from the trainee in the headset: the panel (UOperatorPanel)
  * is on the monitor only, in its own window on a second monitor when there is one. Everything the panel and the keys do goes
@@ -75,6 +77,15 @@ public:
 	/** One key or button: what it does (F1 ... ALT+3). Ignored while text is typed. */
 	void HandleAction(EOperatorAction Action);
 
+	/**
+	 * Simulate in the editor (user 22-12-2026: "wnr ik simulate dat ik ook die paneel krijg"): the editor's viewport shows no
+	 * game widgets and the player gets no keys (or there is no player at all). The panel comes in a window of its own and the
+	 * operator keys are taken there, while that window is the active one.
+	 */
+	bool IsWithoutPlayer() const { return bWithoutPlayer; }
+	/** A key in the panel's own window while there is no player: its operator action, or a scenario digit (true: it was one). */
+	bool HandleKeyWithoutPlayer(const FKey& Key, const FModifierKeysState& Modifiers);
+
 	// --- The panel ---
 
 	/** Section: 0 Scenarios, 1 Weather & time, 2 Runways, 3 Aircraft & traffic, 4 Aircraft info, 5 Instructor events, 6 Easter eggs, 7 VR tools, 8 Save & settings. */
@@ -95,6 +106,8 @@ public:
 	/** Local time at Schiphol; smooth: the clock runs fast to it (the sun moves), else at once. Month 0: keeps the date. */
 	void SetLocalTime(float LocalHour, bool bSmooth, int32 Month = 0);
 	void SetWind(float FromDeg, float Kt);
+	/** Phase 3: the visibility (m), the rest of the weather as it is (LVP from it: UTrafficSubsystem::UpdateWeatherOps). */
+	void SetVisibility(float Meters);
 	void RandomizeWeatherAndTime();
 	void SetNight() { SetLocalTime(22.5f, true); }
 	void SetDay() { SetLocalTime(12.f, true); }
@@ -103,7 +116,11 @@ public:
 
 	// --- Runways (section 9) ---
 
-	/** Rotation, By wind, Peak (land 18R+18C, depart 24+18L), and the combinations of the traffic: 27/24, 18R/24, ... */
+	/**
+	 * Training and Training peak (Phase 3: Schiphol's preference table by wind, visibility and time of day), the showcase ones
+	 * Rotation, By wind, Peak (land 18R+18C, depart 24+18L), and the combinations of the traffic by hand: 27/24, 18R/24, ...,
+	 * Demo 18R+36C (the user's dual-arrival demonstration, with a warning)
+	 */
 	TArray<FString> GetRunwayPresets() const;
 	FString GetRunwayPreset() const;
 	/** Empty: fine; else why it cannot be used now (a closed runway, a combination without routes). */
@@ -116,6 +133,11 @@ public:
 	/** "landing KLM1234 (3.2 km), departures 24", "free", "closed". */
 	FString DescribeRunway(const FString& Strip) const;
 	FString DescribeRunways() const;
+	/**
+	 * Phase 3: the runway status for the panel, one item a line: mode, why these runways, wind per runway, visibility and
+	 * weather operations, peak, transition, queues, and a restriction warning.
+	 */
+	FString DescribeRunwayStatus(bool* OutWarning = nullptr) const;
 
 	// --- Easter eggs (section 11): 0 flyby, 1 pigeon, 2 random. Not in Training mode, never two at a time ---
 
@@ -219,6 +241,7 @@ public:
 private:
 	// Setup
 	void SetupPlayer();
+	void SetupWithoutPlayer();
 	void SetupInput(APlayerController* Controller);
 	void SetupPanel(APlayerController* Controller);
 	void CloseOwnWindow();
@@ -251,6 +274,8 @@ private:
 	bool bDebug = false;
 	bool bPanelShown = false;
 	bool bScenarioMenu = false;
+	bool bWithoutPlayer = false;
+	int32 SetupTries = 0;
 	int32 Section = 0;
 	FOperatorStatus Status;
 	TArray<FString> Messages;
@@ -322,6 +347,8 @@ private:
 	int32 PeakTakeoffs = 0;
 	/** The traffic director's settings before a scenario changed them, put back at its end. */
 	bool bDirectorChanged = false;
+	/** Phase 3: the runway preset before the peak hour scenario, back after it. */
+	FString PresetBeforePeak;
 	bool bAutoBefore = true;
 
 	bool SetupScenario(const FOperatorScenarioConfig& Config, bool bRestart, FString& OutWhy);

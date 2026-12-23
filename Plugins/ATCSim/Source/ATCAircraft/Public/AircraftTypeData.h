@@ -246,6 +246,59 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ground performance")
 	float MaxLateralAccelMs2 = 0.28f;
 
+	/**
+	 * Largest nose wheel steering angle (deg) for taxiing. 0 = by type from the makers' airport planning data: E-jets 76,
+	 * A320 family 75, 737 78, 787, 777, 747 and A380 70, A330 and A350 72; small aircraft 60 (Phase 2, B9).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ground performance")
+	float MaxNoseSteeringDeg = 0.f;
+
+	float GetMaxNoseSteeringDeg() const
+	{
+		if (MaxNoseSteeringDeg > 0.f)
+		{
+			return MaxNoseSteeringDeg;
+		}
+		const FString Code = ICAOType.ToString();
+		if (Code.StartsWith(TEXT("E1")) || Code.StartsWith(TEXT("E2")))
+		{
+			return 76.f;
+		}
+		if (Code.StartsWith(TEXT("A31")) || Code.StartsWith(TEXT("A32")) || Code.StartsWith(TEXT("A20")) || Code.StartsWith(TEXT("A21")))
+		{
+			return 75.f;
+		}
+		if (Code.StartsWith(TEXT("B73")) || Code.StartsWith(TEXT("B3")))
+		{
+			return 78.f;
+		}
+		if (Code.StartsWith(TEXT("A33")) || Code.StartsWith(TEXT("A35")))
+		{
+			return 72.f;
+		}
+		return AerodromeCode >= EAerodromeCode::C ? 70.f : 60.f;
+	}
+
+	/**
+	 * Tightest bend (radius, cm) the nose gear can follow on the line: wheelbase / sin(steering limit). A route that bends
+	 * tighter cannot be taxied by this type (a 777-300ER: 33 m, an A320: 13 m).
+	 */
+	float GetMinTurnRadiusCm() const
+	{
+		return GetWheelbaseCm() / FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(GetMaxNoseSteeringDeg(), 30.f, 85.f)));
+	}
+
+	/**
+	 * The bend the route planner aims for (radius, cm): normal taxiing, not full steering lock (50 degrees), and at least
+	 * the Phase 2 design targets per code letter: C 30 m, D 38 m, E and F 45 m (A and B 15 m). Where the taxiway gives no
+	 * room for that, a route may bend down to GetMinTurnRadiusCm.
+	 */
+	float GetTaxiTurnRadiusCm() const
+	{
+		const float Floor = AerodromeCode >= EAerodromeCode::E ? 4500.f : AerodromeCode == EAerodromeCode::D ? 3800.f : AerodromeCode == EAerodromeCode::C ? 3000.f : 1500.f;
+		return FMath::Max3(Floor, GetWheelbaseCm() / FMath::Sin(FMath::DegreesToRadians(50.f)), GetMinTurnRadiusCm());
+	}
+
 	float GetMaxTaxiSpeedCms() const { return MaxTaxiSpeedKt * ATCUnits::KnotsToCms; }
 	float GetPushbackSpeedCms() const { return PushbackSpeedKt * ATCUnits::KnotsToCms; }
 	float GetAccelerationCms2() const { return AccelerationMs2 * ATCUnits::MetersToCm; }

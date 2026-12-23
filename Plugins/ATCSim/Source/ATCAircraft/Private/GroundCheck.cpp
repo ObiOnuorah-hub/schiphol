@@ -11,7 +11,9 @@
 #include "Stand.h"
 #include "TaxiControllerComponent.h"
 #include "TaxiGraphData.h"
+#include "TaxiPlanner.h"
 #include "TaxiRoute.h"
+#include "EngineUtils.h"
 #include "TrafficDirector.h"
 #include "TrafficSubsystem.h"
 #include "Components/SplineComponent.h"
@@ -52,6 +54,13 @@ namespace
 		bool bTaxiing = false;
 		/** Landing: when it touched down (-1: not yet), and whether its time on the runway was counted. */
 		float TouchdownAt = -1.f;
+		/** Phase 3 (B6): the runway it landed on ("06"), and when its body was off that one (runway occupancy; -1: not yet). */
+		FString LandedOn;
+		float OffLandingRunwayAt = -1.f;
+		/** Phase 3 (B6): the slow-vacate line logged (once per landing). */
+		bool bVacateLogged = false;
+		/** Another runway it was over before it was off every runway (crossing it, or a taxiway close to it). */
+		FString AlsoOver;
 		bool bParkMeasured = false;
 		TSet<FString> HoldsMeasured;
 		bool bValid = false;
@@ -69,10 +78,17 @@ namespace
 		/** Main gear past (+) or short of (-) its holding stop (m): the nose past the stop line. */
 		FTally Holds;
 		int32 HardBrakes = 0, HardPulls = 0, Shakes = 0;
+		/** Phase 3: who (callsign and type), so a count can be put down to someone (the lines are cut off after 15). */
+		TMap<FString, int32> HardBrakesBy, HardPullsBy;
 		/** Lines logged per kind (each kind at most 15). */
 		TMap<FString, int32> Logged;
-		/** Runway occupancy of a landing: from touchdown until its whole body is off the runway strip (s). */
+		/** From touchdown until its whole body is off every runway (s): as the audit measured it (crossings of other runways count). */
 		FTally RunwayTimes;
+		/** Phase 3 (B6): runway occupancy, from touchdown until its whole body is off the runway it landed on (s). */
+		FTally LandingRunwayTimes;
+		/** Phase 3 (B6): per type, touchdown speed (kt), time to 60 kt, to the turn-off, turn-off speed (kt), touchdown to exit (m). */
+		struct FRollout { FTally Occupied, TouchdownKt, To60, ToTurnOff, TurnOffKt, ToExitM; };
+		TMap<FString, FRollout> Rollouts;
 		/** Two on one runway while one of them is fast, or one on it with a landing under 1 km out. */
 		TSet<FString> Conflicts;
 		FTally Waits;
@@ -171,6 +187,7 @@ namespace
 				if (Change < -150.f)
 				{
 					++Check.HardBrakes;
+					++Check.HardBrakesBy.FindOrAdd(Callsign.ToString() + TEXT(" ") + (Aircraft->AircraftType ? Aircraft->AircraftType->GetName().Replace(TEXT("DA_AircraftType_"), TEXT("")) : FString(TEXT("?"))));
 					// What it stops for: the traffic ahead, or the end of its reservation (and who holds the next piece)
 					AActor* Ahead = nullptr;
 					AActor* Holder = nullptr;
@@ -189,6 +206,7 @@ namespace
 				else if (Change > 150.f)
 				{
 					++Check.HardPulls;
+					++Check.HardPullsBy.FindOrAdd(Callsign.ToString() + TEXT(" ") + (Aircraft->AircraftType ? Aircraft->AircraftType->GetName().Replace(TEXT("DA_AircraftType_"), TEXT("")) : FString(TEXT("?"))));
 					LogOnce(TEXT("pulling"), FString::Printf(TEXT("%s pulls away %.1f m/s2 at %.0f kt at (%.0f, %.0f) m"), *Callsign.ToString(), Change / 100.f, Speed / ATCUnits::KnotsToCms,
 						Location.X / 100.f, Location.Y / 100.f));
 				}
@@ -261,18 +279,92 @@ namespace
 			if (Aircraft->IsOnRunway() && Seen.TouchdownAt < 0.f)
 			{
 				Seen.TouchdownAt = Now;
+				Seen.OffLandingRunwayAt = -1.f;
+				Seen.AlsoOver.Reset();
+				const FString Tag = Aircraft->GetLandingRoute() ? Aircraft->GetLandingRoute()->RouteTag.ToString() : FString();
+				const int32 Arr = Tag.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+				Seen.LandedOn = Arr != INDEX_NONE ? Tag.Mid(Arr + 4) : FString();
 			}
 			else if (Seen.TouchdownAt >= 0.f && Seen.TouchdownAt < BIG_NUMBER && !Aircraft->IsGoingAround())
 			{
 				bool bOver = false;
+				FString OverWhich;
 				for (const FTaxiGraphRunway& Runway : Graph ? Graph->Runways : TArray<FTaxiGraphRunway>())
 				{
-					bOver |= ATrafficDirector::IsOverRunway(Aircraft, Runway);
+					const bool bThis = ATrafficDirector::IsOverRunway(Aircraft, Runway);
+					bOver |= bThis;
+					const bool bLandedOn = Runway.EndA.ToString() == Seen.LandedOn || Runway.EndB.ToString() == Seen.LandedOn;
+					if (bThis && !bLandedOn)
+					{
+						OverWhich = Runway.EndA.ToString() + TEXT("/") + Runway.EndB.ToString();
+					}
+					// Off the runway it landed on: its runway occupancy
+					if (bLandedOn && !bThis && Seen.OffLandingRunwayAt < 0.f)
+					{
+						Seen.OffLandingRunwayAt = Now;
+						Check.LandingRunwayTimes.Add(Now - Seen.TouchdownAt);
+					}
+				}
+				// Phase 3 (B6) diagnosis: off the rollout (turned off) 20 s ago but still over its own runway: how fast, how far out,
+				// what it waits for (once per landing)
+				const float SinceTurnOff = Now - Seen.TouchdownAt - (Aircraft->RolloutStats.TurnOffAt - Aircraft->RolloutStats.TouchdownAt);
+				if (!Aircraft->IsLanding() && Seen.OffLandingRunwayAt < 0.f && Graph && !Seen.bVacateLogged && Aircraft->RolloutStats.TurnOffAt >= 0.f && SinceTurnOff >= 20.f)
+				{
+					Seen.bVacateLogged = true;
+					AActor* Ahead = nullptr;
+					AActor* Claim = nullptr;
+					float TrafficRoom = BIG_NUMBER, ClaimRoom = BIG_NUMBER;
+					Aircraft->TaxiController->GetStopReason(Ahead, TrafficRoom, Claim, ClaimRoom);
+					const AATCAircraft* TrafficPlane = Cast<AATCAircraft>(Ahead);
+					const AATCAircraft* ClaimPlane = Cast<AATCAircraft>(Claim);
+					for (const FTaxiGraphRunway& Runway : Graph->Runways)
+					{
+						if (Runway.EndA.ToString() == Seen.LandedOn || Runway.EndB.ToString() == Seen.LandedOn)
+						{
+							const FVector2D Along = FVector2D(Runway.B - Runway.A).GetSafeNormal();
+							const float Out = float(FMath::Abs((FVector2D(Location) - FVector2D(Runway.A)) ^ Along)) / 100.f;
+							UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: slow vacate %s (%s): turned off %.0f s ago, still over %s: %.0f kt, centre %.0f m from the centreline (half width %.0f m), taxi state %d, heading off the runway %.0f deg, %.0f m along its route; traffic ahead %s (%.0f m), reservation held by %s (%.0f m)"),
+								*Callsign.ToString(), Aircraft->AircraftType ? *Aircraft->AircraftType->GetName() : TEXT("?"), SinceTurnOff, *Seen.LandedOn, Speed / ATCUnits::KnotsToCms,
+								Out, Runway.HalfWidthCm / 100.f, int32(Aircraft->TaxiController->GetState()),
+								FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(FVector2D(Aircraft->GetActorForwardVector()) ^ Along), -1.f, 1.f))),
+								Aircraft->Movement->Distance / 100.f, TrafficPlane ? *TrafficPlane->Identity->Callsign.ToString() : Ahead ? *Ahead->GetName() : TEXT("none"),
+								TrafficRoom < BIG_NUMBER ? TrafficRoom / 100.f : -1.f, ClaimPlane ? *ClaimPlane->Identity->Callsign.ToString() : Claim ? *Claim->GetName() : TEXT("none"),
+								ClaimRoom < BIG_NUMBER ? ClaimRoom / 100.f : -1.f);
+						}
+					}
+				}
+				if (bOver && !OverWhich.IsEmpty() && Seen.AlsoOver.IsEmpty())
+				{
+					Seen.AlsoOver = OverWhich;
 				}
 				if (!bOver)
 				{
 					const float Occupied = Now - Seen.TouchdownAt;
+					const float OnOwn = Seen.OffLandingRunwayAt >= 0.f ? Seen.OffLandingRunwayAt - Seen.TouchdownAt : Occupied;
 					Check.RunwayTimes.Add(Occupied);
+					// Phase 3 (B6): the rollout, per type
+					const FRolloutStats& Roll = Aircraft->RolloutStats;
+					FGroundCheck::FRollout& PerType = Check.Rollouts.FindOrAdd(Aircraft->AircraftType ? Aircraft->AircraftType->GetName() : TEXT("?"));
+					PerType.Occupied.Add(OnOwn);
+					if (Roll.TouchdownAt >= 0.f)
+					{
+						PerType.TouchdownKt.Add(Roll.TouchdownKt);
+						PerType.ToExitM.Add(Roll.ToExitM);
+						if (Roll.At60Kt >= 0.f)
+						{
+							PerType.To60.Add(Roll.At60Kt - Roll.TouchdownAt);
+						}
+						if (Roll.TurnOffAt >= 0.f)
+						{
+							PerType.ToTurnOff.Add(Roll.TurnOffAt - Roll.TouchdownAt);
+							PerType.TurnOffKt.Add(Roll.TurnOffKt);
+						}
+						UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: rollout %s (%s) on %s: touchdown %.0f kt, 80 kt after %.0f s, 60 kt after %.0f s, turn-off after %.0f s at %.0f kt, exit %.0f m after touchdown, off its runway after %.0f s, off every runway after %.0f s, braking x%.2f"),
+							*Callsign.ToString(), Aircraft->AircraftType ? *Aircraft->AircraftType->GetName() : TEXT("?"),
+							*(Seen.LandedOn + (Seen.AlsoOver.IsEmpty() ? FString() : TEXT(" (then over ") + Seen.AlsoOver + TEXT(")"))), Roll.TouchdownKt,
+							Roll.At80Kt >= 0.f ? Roll.At80Kt - Roll.TouchdownAt : -1.f, Roll.At60Kt >= 0.f ? Roll.At60Kt - Roll.TouchdownAt : -1.f,
+							Roll.TurnOffAt >= 0.f ? Roll.TurnOffAt - Roll.TouchdownAt : -1.f, Roll.TurnOffKt, Roll.ToExitM, OnOwn, Occupied, Roll.BrakingFactor);
+					}
 					if (Occupied > 75.f)
 					{
 						LogOnce(TEXT("rot"), FString::Printf(TEXT("%s (%s) was %.0f s on the runway after touchdown, off at (%.0f, %.0f) m"), *Callsign.ToString(),
@@ -313,6 +405,10 @@ namespace
 					if (bFast && !Check.Conflicts.Contains(Key))
 					{
 						Check.Conflicts.Add(Key);
+						// Phase 3: how far apart along the runway, for the report (a crossing behind a landing that rolls away counts too)
+						const FVector2D Along = FVector2D(Runway.B - Runway.A).GetSafeNormal();
+						const float Apart = float(FMath::Abs((FVector2D(On[I]->GetActorLocation() - On[J]->GetActorLocation())) | Along)) / 100.f;
+						LogOnce(TEXT("runway"), FString::Printf(TEXT("runway %s, %.0f m apart along it:"), *Runway.Ref.ToString(), Apart));
 						LogOnce(TEXT("runway"), FString::Printf(TEXT("runway %s: %s (%.0f kt) and %s (%.0f kt) on it together"), *Runway.Ref.ToString(), *A, On[I]->Movement->Speed / ATCUnits::KnotsToCms,
 							*B, On[J]->Movement->Speed / ATCUnits::KnotsToCms));
 					}
@@ -374,9 +470,51 @@ namespace
 			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: parked on a stop mark (m): %s; on a stand without marks: %d"), *AllParking.Text(), Check.ParkedWithoutMarks);
 			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: at a stop bar, past (+) its stop (m): %s"), *Check.Holds.Text());
 			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: taxiing: %d hard brakings, %d hard pull-aways (over 1.5 m/s2), %d shakes while standing"), Check.HardBrakes, Check.HardPulls, Check.Shakes);
+			for (const TPair<const TCHAR*, const TMap<FString, int32>*>& By : { TPair<const TCHAR*, const TMap<FString, int32>*>(TEXT("hard brakings"), &Check.HardBrakesBy), TPair<const TCHAR*, const TMap<FString, int32>*>(TEXT("hard pull-aways"), &Check.HardPullsBy) })
+			{
+				TArray<TPair<FString, int32>> Sorted;
+				for (const TPair<FString, int32>& Each : *By.Value)
+				{
+					Sorted.Emplace(Each.Key, Each.Value);
+				}
+				Sorted.Sort([](const TPair<FString, int32>& A, const TPair<FString, int32>& B) { return A.Value > B.Value; });
+				FString Text;
+				for (int32 Index = 0; Index < FMath::Min(Sorted.Num(), 12); ++Index)
+				{
+					Text += FString::Printf(TEXT("%s%s %d"), Index > 0 ? TEXT(", ") : TEXT(""), *Sorted[Index].Key, Sorted[Index].Value);
+				}
+				UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: %s by: %s"), By.Key, Text.IsEmpty() ? TEXT("none") : *Text);
+			}
 			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: runway conflicts: %d%s%s"), Check.Conflicts.Num(), Check.Conflicts.Num() ? TEXT(": ") : TEXT(""),
 				*FString::Join(Check.Conflicts.Array(), TEXT("; ")));
 			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: landings on the runway after touchdown (s): %s"), *Check.RunwayTimes.Text());
+			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: runway occupancy, touchdown until off the runway it landed on (s): %s"), *Check.LandingRunwayTimes.Text());
+			for (const TPair<FString, FGroundCheck::FRollout>& Pair : Check.Rollouts)
+			{
+				UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck:   rollout %-6s occupancy (s) %s | touchdown (kt) %s | to 60 kt (s) %s | to turn-off (s) %s | turn-off (kt) %s | to exit (m) %s"),
+					*Pair.Key, *Pair.Value.Occupied.Text(), *Pair.Value.TouchdownKt.Text(), *Pair.Value.To60.Text(), *Pair.Value.ToTurnOff.Text(),
+					*Pair.Value.TurnOffKt.Text(), *Pair.Value.ToExitM.Text());
+			}
 			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: waits at a stop bar (s): %s; over 4 minutes: %d"), *Check.Waits.Text(), Check.LongWaits);
+			// Phase 2: crossings (B5), steering and turns (B9)
+			for (TActorIterator<ATrafficDirector> It(World); It; ++It)
+			{
+				const ATrafficDirector::FCrossingStats& Cross = It->GetCrossingStats();
+				TArray<FString> Reasons;
+				for (const TPair<FString, int32>& Pair : Cross.Reasons)
+				{
+					Reasons.Add(FString::Printf(TEXT("%s %d"), *Pair.Key, Pair.Value));
+				}
+				UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: runway crossings cleared: %d, %d waited, mean %.0f s, worst %.0f s (%s), over 4 minutes %d; %d crossed while another crossed elsewhere; gap requests %d (arrivals moved %d, delayed %d); wait reasons: %s"),
+					Cross.Cleared, Cross.Waited, Cross.Cleared ? Cross.WaitSum / Cross.Cleared : 0.0, Cross.WaitMax, *Cross.WaitMaxWho, Cross.Over4Min, Cross.AtOnce,
+					Cross.GapRequests, Cross.ArrivalsMoved, Cross.ArrivalsDelayed, *FString::Join(Reasons, TEXT(", ")));
+				break;
+			}
+			const UAircraftMovementComponent::FSteerStats& Steer = UAircraftMovementComponent::SteerStats();
+			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: nose wheel steering: at most %.0f %% of a type's limit (%.0f deg, %s); %.1f s past the limit"), 100.f * Steer.MaxShare,
+				Steer.MaxDeg, Steer.Worst.IsEmpty() ? TEXT("-") : *Steer.Worst, Steer.SecondsOver);
+			const ATCTaxiPlanner::FTurnCount& Turns = ATCTaxiPlanner::TurnCount();
+			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: planned routes smoothed on the type's normal turn %d, on its steering limit %d; not used (a bend too tight for the type) %d"),
+				Turns.Preferred, Turns.Least, Turns.Rejected);
 		}));
 }

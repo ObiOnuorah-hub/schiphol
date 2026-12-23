@@ -38,6 +38,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/Paths.h"
+#include "Slate/SceneViewport.h"
 #include "TimerManager.h"
 #include "Widgets/SWindow.h"
 
@@ -49,15 +50,37 @@ static TAutoConsoleVariable<int32> CVarOperatorWindow(TEXT("atc.OperatorWindow")
  * on to the game as if its window had them: the operator's F-keys, and the trainee's VR controllers (their buttons reach
  * Slate as key events of the focused window). Not while text is typed in the panel.
  */
+namespace
+{
+	/**
+	 * Simulate in the editor (22-12-2026): there is a player controller, but the editor's viewport shows no game widgets
+	 * (SLevelViewport sets no game layer for Simulate) and takes the keys itself.
+	 */
+	bool IsSimulateInEditor(UWorld* World)
+	{
+		UGameViewportClient* Client = World && World->IsPlayInEditor() ? World->GetGameViewport() : nullptr;
+		const FSceneViewport* Viewport = Client ? Client->GetGameViewport() : nullptr;
+		return Viewport && Viewport->GetPlayInEditorIsSimulate();
+	}
+}
+
 class FOperatorKeyForwarder : public IInputProcessor
 {
 public:
 	TWeakPtr<SWindow> Window;
+	TWeakObjectPtr<UOperatorSubsystem> Operator;
 
 	virtual void Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor) override {}
 
 	virtual bool HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent) override
 	{
+		// Simulate in the editor (no player): the operator's keys straight to it, while its window is the active one
+		if (UOperatorSubsystem* Sub = Operator.Get(); Sub && Sub->IsWithoutPlayer())
+		{
+			const TSharedPtr<SWindow> Own = Window.Pin();
+			return Own.IsValid() && SlateApp.GetActiveTopLevelWindow() == Own && !ATCOperator::IsTextInputFocused() && !InKeyEvent.IsRepeat()
+				&& Sub->HandleKeyWithoutPlayer(InKeyEvent.GetKey(), InKeyEvent.GetModifierKeys());
+		}
 		if (!ShouldForward(SlateApp))
 		{
 			return false;
@@ -95,7 +118,9 @@ private:
 	bool ShouldForward(FSlateApplication& SlateApp) const
 	{
 		const TSharedPtr<SWindow> Own = Window.Pin();
-		return Own.IsValid() && GEngine && GEngine->GameViewport && SlateApp.GetActiveTopLevelWindow() == Own && !ATCOperator::IsTextInputFocused();
+		const UOperatorSubsystem* Sub = Operator.Get();
+		return Own.IsValid() && GEngine && GEngine->GameViewport && SlateApp.GetActiveTopLevelWindow() == Own && !ATCOperator::IsTextInputFocused()
+			&& !(Sub && Sub->IsWithoutPlayer());
 	}
 
 	static void Forward(const FKey& Key, EInputEvent Event, float Amount, FInputDeviceId Device)
@@ -216,10 +241,25 @@ void UOperatorSubsystem::SetupPlayer()
 	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 	if (!PC || !PC->GetLocalPlayer())
 	{
+		// Simulate in the editor: a play-in-editor world without a player. After 2 s the panel in a window of its own
+		// without one; the check goes on (every 0.5 s), for a player that comes later (possessed)
+		if (World && World->WorldType == EWorldType::PIE && !Panel && ++SetupTries >= 4)
+		{
+			SetupWithoutPlayer();
+		}
 		return;
 	}
 	World->GetTimerManager().ClearTimer(SetupTimer);
 	Controller = PC;
+	if (bWithoutPlayer)
+	{
+		// A player came after all: its keys too, the panel stays where it is
+		bWithoutPlayer = false;
+		SetupInput(PC);
+		UpdateInputMode();
+		Message(TEXT("A player came: the operator keys work through it now"));
+		return;
+	}
 	// Where the trainee stands once the session has settled (the tower placement is done a few seconds after the start)
 	World->GetTimerManager().SetTimer(HomeTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
@@ -241,6 +281,70 @@ void UOperatorSubsystem::SetupPlayer()
 		Message(TEXT("Key conflict: ") + Line, true);
 	}
 	Message(FString::Printf(TEXT("Operator ready, %s mode. F1: panel"), Mode == EOperatorMode::Training ? TEXT("Training") : TEXT("Free")));
+	// Simulate in the editor: no game widgets in its viewport and no keys for the player there. The panel at once in a window
+	// of its own, the operator keys in that window
+	if (IsSimulateInEditor(World))
+	{
+		bWithoutPlayer = true;
+		UE_LOG(LogATC, Display, TEXT("Operator: Simulate in the editor: the panel in a window of its own, its keys work while that window is active"));
+		Message(TEXT("Simulate: the operator panel in its own window. The keys work while that window is active (ATC.Op panel opens it again)"));
+		ShowPanel(true, 0);
+	}
+}
+
+void UOperatorSubsystem::SetupWithoutPlayer()
+{
+	UWorld* World = GetWorld();
+	if (!World || Panel || !FSlateApplication::IsInitialized())
+	{
+		return;
+	}
+	Panel = CreateWidget<UOperatorPanel>(World, UOperatorPanel::StaticClass(), TEXT("OperatorPanel"));
+	if (!Panel)
+	{
+		return;
+	}
+	bWithoutPlayer = true;
+	Panel->SetOperator(this);
+	if (ATrafficDirector* Director = FindDirector())
+	{
+		NoteHandle = Director->OnNote.AddUObject(this, &UOperatorSubsystem::HandleDirectorNote);
+	}
+	UE_LOG(LogATC, Display, TEXT("Operator: no player in this world (Simulate in the editor): the panel in a window of its own, its keys work while that window is active"));
+	Message(TEXT("Simulate: the operator panel in its own window. The keys work while that window is active (ATC.Op panel opens it again)"));
+	ShowPanel(true, 0);
+}
+
+bool UOperatorSubsystem::HandleKeyWithoutPlayer(const FKey& Key, const FModifierKeysState& Modifiers)
+{
+	if (bScenarioMenu)
+	{
+		const FKey Digits[8] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight };
+		const FKey Pad[8] = { EKeys::NumPadOne, EKeys::NumPadTwo, EKeys::NumPadThree, EKeys::NumPadFour, EKeys::NumPadFive, EKeys::NumPadSix, EKeys::NumPadSeven, EKeys::NumPadEight };
+		for (int32 Index = 0; Index < 8; ++Index)
+		{
+			if (Key == Digits[Index] || Key == Pad[Index])
+			{
+				SetScenarioMenu(false);
+				FString Why;
+				if (!StartScenario(EOperatorScenario(Index + 1), &Why))
+				{
+					Message(FString::Printf(TEXT("%s: not started, %s"), ATCOperator::ScenarioName(EOperatorScenario(Index + 1)), *Why), true);
+				}
+				return true;
+			}
+		}
+	}
+	for (const FOperatorKeyBinding& Binding : GetBindings())
+	{
+		if (Binding.Key == Key && Binding.Action != EOperatorAction::Count && Binding.bCtrl == Modifiers.IsControlDown() && Binding.bAlt == Modifiers.IsAltDown()
+			&& Binding.bShift == Modifiers.IsShiftDown())
+		{
+			HandleAction(Binding.Action);
+			return true;
+		}
+	}
+	return false;
 }
 
 void UOperatorSubsystem::SetupInput(APlayerController* PC)
@@ -547,7 +651,15 @@ void UOperatorSubsystem::SetPaused(bool bPause)
 	{
 		return;
 	}
-	UGameplayStatics::SetGamePaused(World, bPause);
+	if (!Controller.IsValid() && World->IsPlayInEditor())
+	{
+		// A play-in-editor world without a player: none to pause through; the flag of the editor's own pause button
+		World->bDebugPauseExecution = bPause;
+	}
+	else
+	{
+		UGameplayStatics::SetGamePaused(World, bPause);
+	}
 	if (UATCSimClockSubsystem* Clock = World->GetSubsystem<UATCSimClockSubsystem>())
 	{
 		Clock->SetPaused(bPause);
@@ -622,6 +734,8 @@ void UOperatorSubsystem::ShowPanel(bool bShow, int32 NewSection)
 		// 2: always a window of its own, also when no monitor is known (22-12-2026: under -RenderOffscreen the list is empty)
 		bOwn = bOwn || WindowMode == 2;
 	}
+	// No player (Simulate in the editor): no game view to lay it over, always a window of its own
+	bOwn = bOwn || (bShow && bWithoutPlayer && FSlateApplication::IsInitialized());
 	if (bShow && bOwn)
 	{
 		Panel->RemoveFromParent();
@@ -648,6 +762,7 @@ void UOperatorSubsystem::ShowPanel(bool bShow, int32 NewSection)
 			OwnWindow = Window;
 			KeyForwarder = MakeShared<FOperatorKeyForwarder>();
 			KeyForwarder->Window = Window;
+			KeyForwarder->Operator = this;
 			FSlateApplication::Get().RegisterInputPreProcessor(KeyForwarder);
 		}
 		else
@@ -758,12 +873,16 @@ void UOperatorSubsystem::ApplyWeather(const FOperatorWeatherSettings& Settings, 
 	const float Seconds = GetDefault<UATCOperatorSettings>()->TransitionSeconds;
 	Weather = Settings;
 	Weather.WindFromDeg = FMath::Fmod(FMath::Fmod(Settings.WindFromDeg, 360.f) + 360.f, 360.f);
-	if (UWeatherSubsystem* WeatherSystem = World ? World->GetSubsystem<UWeatherSubsystem>() : nullptr)
+	UWeatherSubsystem* WeatherSystem = World ? World->GetSubsystem<UWeatherSubsystem>() : nullptr;
+	if (WeatherSystem)
 	{
 		WeatherSystem->SetWeatherState(ATCOperator::MakeWeather(Weather), Seconds);
 	}
-	// The traffic reads the wind for its runways (as ATC.Wind)
-	if (UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr)
+	// The traffic reads the wind for its runways (as ATC.Wind). With the environment rig the ground services hand it the rig's
+	// wind every 2 s, as it changes over the transition; set here too, it jumped to the new wind and 2 s later back to the
+	// old one (Phase 3, 22-12-2026: the runway choice went T4 -> T5b -> T4 within 8 s)
+	UTrafficSubsystem* Traffic = World ? World->GetSubsystem<UTrafficSubsystem>() : nullptr;
+	if (Traffic && (!WeatherSystem || !WeatherSystem->HasRig()))
 	{
 		Traffic->WindFromDeg = Weather.WindFromDeg;
 		Traffic->WindSpeedKt = Weather.WindKt;
@@ -841,6 +960,13 @@ void UOperatorSubsystem::SetWind(float FromDeg, float Kt)
 	ApplyWeather(Settings, false);
 }
 
+void UOperatorSubsystem::SetVisibility(float Meters)
+{
+	FOperatorWeatherSettings Settings = Weather;
+	Settings.VisibilityM = FMath::Clamp(Meters, 50.f, 50000.f);
+	ApplyWeather(Settings, false);
+}
+
 void UOperatorSubsystem::RandomizeWeatherAndTime()
 {
 	const FOperatorWeatherSettings Settings = ATCOperator::RandomWeather(Random);
@@ -878,12 +1004,13 @@ TArray<FString> UOperatorSubsystem::GetRunwayStrips()
 
 TArray<FString> UOperatorSubsystem::GetRunwayPresets() const
 {
-	TArray<FString> Presets = { TEXT("Rotation"), TEXT("By wind"), TEXT("Peak") };
+	TArray<FString> Presets = { TEXT("Training"), TEXT("Training peak"), TEXT("Rotation"), TEXT("By wind"), TEXT("Peak") };
 	if (const ATrafficDirector* Director = FindDirector())
 	{
 		for (const FRunwayCombination& Combination : Director->RunwayCombinations)
 		{
-			if (!Combination.bPeak)
+			// Phase 3: the Training combinations are chosen by the table, not by hand; the showcase list and the demo are
+			if (!Combination.bPeak && Combination.Preference == INDEX_NONE)
 			{
 				Presets.AddUnique(Combination.Name);
 			}
@@ -898,13 +1025,18 @@ FString UOperatorSubsystem::GetRunwayPreset() const
 	const IConsoleVariable* Runways = Console.FindConsoleVariable(TEXT("atc.Runways"));
 	const IConsoleVariable* Peak = Console.FindConsoleVariable(TEXT("atc.PeakHour"));
 	const IConsoleVariable* Rotation = Console.FindConsoleVariable(TEXT("atc.RunwayRotationMinutes"));
-	if (Peak && Peak->GetInt() == 1)
-	{
-		return TEXT("Peak");
-	}
 	if (Runways && !Runways->GetString().IsEmpty())
 	{
 		return Runways->GetString();
+	}
+	// Phase 3: Training (the preference table) or the showcase ones
+	if (ATrafficDirector::GetRunwayMode() == ERunwayMode::Training)
+	{
+		return Peak && Peak->GetInt() == 1 ? TEXT("Training peak") : TEXT("Training");
+	}
+	if (Peak && Peak->GetInt() == 1)
+	{
+		return TEXT("Peak");
 	}
 	return Rotation && Rotation->GetFloat() <= 0.f ? TEXT("By wind") : TEXT("Rotation");
 }
@@ -916,7 +1048,7 @@ FString UOperatorSubsystem::CheckRunwayPreset(const FString& Name) const
 	{
 		return TEXT("no traffic in this map");
 	}
-	if (Name == TEXT("Rotation") || Name == TEXT("By wind"))
+	if (Name == TEXT("Rotation") || Name == TEXT("By wind") || Name == TEXT("Training") || Name == TEXT("Training peak"))
 	{
 		return FString();
 	}
@@ -945,21 +1077,49 @@ bool UOperatorSubsystem::ApplyRunwayPreset(const FString& Name, FString* OutWhy)
 	{
 		return false;
 	}
-	if (Name == TEXT("Rotation") || Name == TEXT("By wind"))
+	// Phase 3 (C1): Training (Schiphol's preference table) or Showcase (Rotation, By wind, Peak: a demonstration)
+	IConsoleVariable* RunwayMode = Console.FindConsoleVariable(TEXT("atc.RunwayMode"));
+	if (Name == TEXT("Training") || Name == TEXT("Training peak"))
+	{
+		Runways->Set(TEXT(""), ECVF_SetByConsole);
+		Peak->Set(Name == TEXT("Training peak") ? 1 : -1, ECVF_SetByConsole);
+		if (RunwayMode)
+		{
+			RunwayMode->Set(TEXT("Training"), ECVF_SetByConsole);
+		}
+	}
+	else if (Name == TEXT("Rotation") || Name == TEXT("By wind"))
 	{
 		Runways->Set(TEXT(""), ECVF_SetByConsole);
 		Peak->Set(-1, ECVF_SetByConsole);
 		Rotation->Set(Name == TEXT("By wind") ? 0.f : (Rotation->GetFloat() > 0.f ? Rotation->GetFloat() : 5.f), ECVF_SetByConsole);
+		if (RunwayMode)
+		{
+			RunwayMode->Set(TEXT("Showcase"), ECVF_SetByConsole);
+		}
 	}
 	else if (Name == TEXT("Peak"))
 	{
 		Runways->Set(TEXT(""), ECVF_SetByConsole);
 		Peak->Set(1, ECVF_SetByConsole);
+		if (RunwayMode)
+		{
+			RunwayMode->Set(TEXT("Showcase"), ECVF_SetByConsole);
+		}
 	}
 	else
 	{
 		Runways->Set(*Name, ECVF_SetByConsole);
 		Peak->Set(0, ECVF_SetByConsole);
+		// The dual-arrival demonstration and a hand choice with tailwind: the operator is told (not a standard configuration)
+		if (const ATrafficDirector* Director = FindDirector())
+		{
+			const FString Warning = Director->CombinationWarning(Name);
+			if (!Warning.IsEmpty())
+			{
+				Message(FString::Printf(TEXT("Runways %s: %s"), *Name, *Warning), true);
+			}
+		}
 	}
 	// At once, not at the director's next 10 s look. Landings on final and departures lined up finish on their runway
 	if (ATrafficDirector* Director = FindDirector())
@@ -1062,6 +1222,62 @@ FString UOperatorSubsystem::DescribeRunway(const FString& Strip) const
 	return FString::Printf(TEXT("%s%s%s"), Uses.Num() > 0 ? *FString::Join(Uses, TEXT(", ")) : TEXT("not in use"),
 		On.Num() > 0 ? *(TEXT(" | on it: ") + FString::Join(On, TEXT(" "))) : TEXT(" | free"),
 		Final.Num() > 0 ? *(TEXT(" | final: ") + FString::Join(Final, TEXT(", "))) : TEXT(""));
+}
+
+FString UOperatorSubsystem::DescribeRunwayStatus(bool* OutWarning) const
+{
+	const ATrafficDirector* Director = FindDirector();
+	const UTrafficSubsystem* Traffic = GetWorld() ? GetWorld()->GetSubsystem<UTrafficSubsystem>() : nullptr;
+	if (!Director || !Traffic)
+	{
+		return TEXT("no traffic in this map");
+	}
+	TArray<FString> Lines;
+	const ERunwayMode RunMode = ATrafficDirector::GetRunwayMode();
+	Lines.Add(RunMode == ERunwayMode::Training ? FString(TEXT("Mode: TRAINING (Schiphol's runway preference table: wind, visibility, time of day)"))
+		: FString(TEXT("Mode: SHOWCASE (demonstration: not real Schiphol runway use)")));
+	Lines.Add(TEXT("Why: ") + (Director->GetRunwayChoiceWhy().IsEmpty() ? FString(TEXT("-")) : Director->GetRunwayChoiceWhy()));
+	// The wind on the runways in use (true headings from the map)
+	const FRunwayChoiceInput In = Director->MakeChoiceInput();
+	TArray<FString> Winds;
+	const FRunwayCombination* Combination = Director->GetRunwayCombination();
+	TArray<FString> InUse = { Director->GetArrivalRunway() };
+	if (!Director->GetSecondArrivalRunway().IsEmpty())
+	{
+		InUse.Add(Director->GetSecondArrivalRunway());
+	}
+	for (const TCHAR* Own : { TEXT("24"), TEXT("36L") })
+	{
+		const FString* Swap = Combination ? Combination->Departures.Find(Own) : nullptr;
+		InUse.AddUnique(Swap ? *Swap : FString(Own));
+	}
+	for (const FString& Runway : InUse)
+	{
+		if (Runway.IsEmpty())
+		{
+			continue;
+		}
+		const FRunwayWind Wind = ATCRunwayOps::WindOn(ATCRunwayOps::HeadingOf(In, Runway), In.WindFromDeg, In.WindKt);
+		Winds.Add(FString::Printf(TEXT("%s %s %.0f, cross %.0f"), *Runway, Wind.TailKt > 0.5f ? TEXT("TAIL") : TEXT("head"), FMath::Abs(Wind.HeadKt), Wind.CrossKt));
+	}
+	Lines.Add(FString::Printf(TEXT("Wind %03.0f/%.0f kt: %s"), Traffic->WindFromDeg, Traffic->WindSpeedKt, *FString::Join(Winds, TEXT("; "))));
+	Lines.Add(FString::Printf(TEXT("Visibility %.0f m (%s), cloud base %.0f ft, %s; runways %s (braking x%.2f)%s%s"), Traffic->VisibilityM, ATCRunwayOps::Name(Traffic->Visibility),
+		Traffic->CloudBaseFt, ATCRunwayOps::Name(Traffic->Lvp), ATCRunwayOps::Name(Traffic->RunwayCondition), Traffic->BrakingFactor,
+		Traffic->WeatherLandingGapNM > 0.f ? *FString::Printf(TEXT(", landings at least %.0f NM apart"), Traffic->WeatherLandingGapNM) : TEXT(""),
+		Traffic->WeatherTaxiCapKt > 0.f ? *FString::Printf(TEXT(", taxi at most %.0f kt"), Traffic->WeatherTaxiCapKt) : TEXT("")));
+	Lines.Add(FString::Printf(TEXT("Peak: %s"), Director->IsPeakHour() ? TEXT("yes (second runways where the wind allows)") : TEXT("no")));
+	Lines.Add(TEXT("Transition: ") + Director->GetTransitionStatus());
+	Lines.Add(TEXT("Queues: ") + Director->GetQueues());
+	const bool bWarning = Director->IsRunwayChoiceRestricted() || Director->GetRunwayChoiceWhy().Contains(TEXT("RESTRICTED"));
+	if (bWarning)
+	{
+		Lines.Add(Combination && Combination->bDemo ? Director->CombinationWarning(Combination->Name) : FString(TEXT("RESTRICTED: these runways are outside the wind limits; none better can be used")));
+	}
+	if (OutWarning)
+	{
+		*OutWarning = bWarning;
+	}
+	return FString::Join(Lines, TEXT("\n"));
 }
 
 FString UOperatorSubsystem::DescribeRunways() const

@@ -224,4 +224,40 @@ namespace ATCTaxiPlanner
 
 	/** The lead-in edges of a stand: from its node over lead-in edges. */
 	ATCAIRCRAFT_API TSet<int32> OwnLeadInEdges(const UTaxiGraphData& Graph, FName Stand);
+
+	/**
+	 * Phase 2 B9 (atc.TypeTurns): a line of points smoothed for this type (ATCTaxiShape::SmoothForType with its normal taxi
+	 * turn and its steering limit); 21 m for all without a type or with atc.TypeTurns 0.
+	 */
+	ATCAIRCRAFT_API TArray<FVector> SmoothFor(const TArray<FVector>& Line, const UAircraftTypeData* Type, bool* bOutSmooth, float KeepEndCm = 0.f);
+
+	/** Can this type follow the route: no bend (over 4 m) tighter than 95 % of the tightest its nose wheel steers? OutWhy: where not. */
+	ATCAIRCRAFT_API bool CanTaxi(const ATaxiRoute* Route, const UAircraftTypeData* Type, FString* OutWhy);
+
+	/** How the planned routes were smoothed since the start: on the type's normal turn, on its steering limit, not used (too tight). */
+	struct FTurnCount
+	{
+		int32 Preferred = 0;
+		int32 Least = 0;
+		int32 Rejected = 0;
+	};
+	ATCAIRCRAFT_API FTurnCount& TurnCount();
+
+	/**
+	 * Only for finding out why a way cannot be planned (ATC.CheckAllGates, Phase 2): the goal may be reached facing any way,
+	 * or edges may follow each other at any angle. Never set during the traffic; ATC.CheckAllGates resets both.
+	 */
+	struct FDiagnosis
+	{
+		bool bIgnoreGoalHeading = false;
+		bool bIgnoreKinks = false;
+	};
+	ATCAIRCRAFT_API FDiagnosis& Diagnosis();
+
+	/**
+	 * Further goals for a stand whose node lies at the taxilane end of its lead-in line, behind the place where the turn from
+	 * the taxilane joins that line (Phase 2 B7: Y74). The nodes of its own lead-in line between Goal and the parking place
+	 * (at least 15 m behind where the main gear parks), nearer to it than Goal. Asked only when no way to Goal was found.
+	 */
+	ATCAIRCRAFT_API TArray<int32> LeadInGoals(const UTaxiGraphData& Graph, int32 Goal, const FTransform& Park);
 }

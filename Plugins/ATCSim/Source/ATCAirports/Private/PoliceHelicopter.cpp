@@ -4,6 +4,7 @@
 #include "ATCAircraft.h"
 #include "ATCSoundComponent.h"
 #include "ATCUnits.h"
+#include "GroundObstacles.h"
 #include "RadioSubsystem.h"
 #include "TaxiGraphData.h"
 #include "TimeOfDaySubsystem.h"
@@ -577,6 +578,11 @@ bool APoliceHelicopter::Setup(EPoliceHeli InKind, const FVector& InSpot, float I
 	UpdateSound();
 	UE_LOG(LogATC, Display, TEXT("Police helicopter %s (%s) on its spot at Schiphol-Oost, %.0f m from the H, %d moving parts"), *Callsign.ToString(), D.Model,
 		Flat(Spot, Pad) / 100.0, Parts.Num());
+	// Aircraft taxiing past see it (Phase 2 B10): its rotor disc, 4.5 m high
+	if (UGroundObstacleSubsystem* Obstacles = GetWorld() ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+	{
+		Obstacles->Register(this, EGroundObstacleKind::Helicopter, float(D.RotorCm), float(D.RotorCm), 450.f);
+	}
 	return true;
 }
 

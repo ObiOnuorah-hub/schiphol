@@ -11,7 +11,7 @@ public class ATCSimEditor : ModuleRules
 		{
 			"UnrealEd", "AssetTools", "AssetRegistry", "DataValidation", "MaterialEditor", "GameplayTags", "Niagara", "NiagaraEditor", "NiagaraCore",
 			"ImageCore", "MeshDescription", "StaticMeshDescription", "RenderCore", "Json", "Projects",
-			"ATCSimCore", "ATCAircraft", "ATCCamera", "ATCEnvironment", "ATCAirports", "ATCOperator", "EnhancedInput", "InputCore"
+			"ATCSimCore", "ATCAircraft", "ATCCamera", "ATCEnvironment", "ATCAirports", "ATCOperator", "EnhancedInput", "InputCore", "LevelEditor", "Slate", "SlateCore"
 		});
 	}
 }

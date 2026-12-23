@@ -37,6 +37,7 @@ public:
 	AGroundVehicle();
 
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** The model, and the one it has while it works (a catering truck with its body up); empty = the same. */
 	void SetModels(UStaticMesh* Driving, UStaticMesh* Working = nullptr);

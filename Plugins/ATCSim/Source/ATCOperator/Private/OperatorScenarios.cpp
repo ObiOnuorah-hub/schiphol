@@ -379,7 +379,9 @@ bool UOperatorSubsystem::SetupScenario(const FOperatorScenarioConfig& Config, bo
 	}
 	case EOperatorScenario::PeakHour:
 	{
-		ApplyRunwayPreset(TEXT("Peak"));
+		// Phase 3: in Training the table's peak (second runways where the wind allows), in Showcase the fixed 18R + 18C
+		PresetBeforePeak = GetRunwayPreset();
+		ApplyRunwayPreset(ATrafficDirector::GetRunwayMode() == ERunwayMode::Training ? TEXT("Training peak") : TEXT("Peak"));
 		break;
 	}
 	default:
@@ -743,10 +745,12 @@ void UOperatorSubsystem::StopScenario(bool bRemove)
 		Director->SetAutoClearances(bAutoBefore);
 	}
 	bDirectorChanged = false;
-	// The peak hour's runways back to the rotation
+	// The peak hour's runways back to what they were (Phase 3; before: the rotation)
 	if (Was == EOperatorScenario::PeakHour)
 	{
-		ApplyRunwayPreset(TEXT("Rotation"));
+		ApplyRunwayPreset(PresetBeforePeak.IsEmpty() || PresetBeforePeak == TEXT("Peak") || PresetBeforePeak == TEXT("Training peak")
+			? (ATrafficDirector::GetRunwayMode() == ERunwayMode::Training ? TEXT("Training") : TEXT("Rotation")) : *PresetBeforePeak);
+		PresetBeforePeak.Reset();
 	}
 	ATCTaxiPlanner::AvoidedTaxiways().Reset();
 	if (Events[int32(EOperatorEvent::AlternativeTaxiRoute)].bActive)

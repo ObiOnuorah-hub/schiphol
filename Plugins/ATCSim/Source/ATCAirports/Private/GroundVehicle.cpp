@@ -3,6 +3,7 @@
 #include "AircraftTypeData.h"
 #include "ATCAircraft.h"
 #include "ATCUnits.h"
+#include "GroundObstacles.h"
 #include "TrafficSubsystem.h"
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -28,6 +29,26 @@ void AGroundVehicle::SetModels(UStaticMesh* Driving, UStaticMesh* Working)
 	DrivingMesh = Driving;
 	WorkingMesh = Working ? Working : Driving;
 	Body->SetStaticMesh(DrivingMesh);
+	// Aircraft look ahead for it (Phase 2 B10): its size from the larger of its two models (a raised catering box is higher)
+	if (UGroundObstacleSubsystem* Obstacles = GetWorld() ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+	{
+		FBox Box(ForceInit);
+		for (const UStaticMesh* Mesh : { DrivingMesh.Get(), WorkingMesh.Get() })
+		{
+			Box += Mesh ? Mesh->GetBoundingBox() : FBox(FVector(-300.f, -120.f, 0.f), FVector(300.f, 120.f, 300.f));
+		}
+		const FVector Scale = GetActorScale3D();
+		Obstacles->Register(this, EGroundObstacleKind::Vehicle, 0.5f * float(Box.GetSize().X * Scale.X), 0.5f * float(Box.GetSize().Y * Scale.Y), float(Box.Max.Z * Scale.Z));
+	}
+}
+
+void AGroundVehicle::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UGroundObstacleSubsystem* Obstacles = GetWorld() ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+	{
+		Obstacles->Unregister(this);
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void AGroundVehicle::SetWorking(bool bWorking)
@@ -81,6 +102,10 @@ void AGroundVehicle::Drive(const TArray<FVector>& Points, float MaxSpeedKt, bool
 	Distance = 0.f;
 	StopAt = TNumericLimits<float>::Max();
 	Along.Reset();
+	if (UGroundObstacleSubsystem* Obstacles = GetWorld() ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+	{
+		Obstacles->SetMoving(this, true);
+	}
 	float Total = 0.f;
 	for (int32 Index = 0; Index < Path.Num(); ++Index)
 	{
@@ -106,6 +131,10 @@ void AGroundVehicle::StopDriving()
 	Path.Reset();
 	Along.Reset();
 	Speed = 0.f;
+	if (UGroundObstacleSubsystem* Obstacles = GetWorld() ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+	{
+		Obstacles->SetMoving(this, false);
+	}
 	SetActorTickEnabled(Towed.IsValid());
 }
 
@@ -335,6 +364,10 @@ void AGroundVehicle::AttachTo(AATCAircraft* Aircraft)
 {
 	StopDriving();
 	Towed = Aircraft;
+	if (UGroundObstacleSubsystem* Obstacles = GetWorld() ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+	{
+		Obstacles->SetWith(this, Aircraft);   // the tug is never in its own aircraft's way
+	}
 	LastGear = Aircraft ? TowGear(Aircraft) : FVector::ZeroVector;
 	TowAngle = Aircraft ? FMath::Clamp(FRotator::NormalizeAxis(GetActorRotation().Yaw - Aircraft->GetActorRotation().Yaw), -75.f, 75.f) : 0.f;
 	if (Aircraft)
@@ -351,5 +384,9 @@ void AGroundVehicle::Detach()
 		RemoveTickPrerequisiteActor(Aircraft);
 	}
 	Towed = nullptr;
+	if (UGroundObstacleSubsystem* Obstacles = GetWorld() ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+	{
+		Obstacles->SetWith(this, nullptr);
+	}
 	SetActorTickEnabled(IsDriving());
 }

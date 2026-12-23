@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "GameplayTagContainer.h"
+#include "RunwayOps.h"
 #include "TrafficSubsystem.generated.h"
 
 class AATCAircraft;
@@ -42,6 +43,9 @@ class ATCAIRCRAFT_API UTrafficSubsystem : public UWorldSubsystem
 
 public:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+
+	/** How often a way to a stand was only found onto its own lead-in line further on (Phase 2 B7, ATC.CheckAllGates). */
+	static int32 LeadInGoalsUsed;
 
 	void RegisterAircraft(AActor* Aircraft);
 	void UnregisterAircraft(AActor* Aircraft);
@@ -167,6 +171,12 @@ public:
 	/** The runway end in use for landings (for example 27), kept up to date by the traffic director: planned routes cross it only when there is no other way. */
 	FName LandingRunwayEnd;
 
+	/** Phase 3 (transition safety): the runway ends in use now, landings and departures (traffic director); a queued landing for the other way of one of them is dropped (UAircraftSpawnSubsystem). */
+	TArray<FName> ActiveRunwayEnds;
+
+	/** Phase 3 (wind safety): runway ends outside the hard wind limits that the combination in use does not use (traffic director); a queued landing for one is dropped. */
+	TArray<FName> WindBlockedRunwayEnds;
+
 	/** atc.FixedDepartureRoutes 0: the map's fixed departure routes are left out at Play (ATaxiRoute::BeginPlay). */
 	static bool UsesFixedDepartureRoutes();
 
@@ -202,6 +212,30 @@ public:
 	float WindSpeedKt = 0.f;
 	float WindFromDeg = 240.f;
 	bool bWetRunway = false;
+
+	/** Phase 3 (B11): the rest of the weather, kept up to date the same way. Defaults: a clear day. */
+	float VisibilityM = 10000.f;
+	float CloudBaseFt = 3000.f;
+	float RainRate = 0.f;
+	bool bSnowing = false;
+	float SnowCover = 0.f;
+	float Wetness = 0.f;
+	/** The sun's elevation (degrees); unset: day. */
+	TOptional<float> SunElevationDeg;
+
+	/** What the weather means for the operation (UpdateWeatherOps): read by the runways, landings, taxiing. */
+	ELvpPhase Lvp = ELvpPhase::None;
+	EVisibilityClass Visibility = EVisibilityClass::Good;
+	ERunwayCondition RunwayCondition = ERunwayCondition::Dry;
+	/** Rollout braking multiplied by (wet, snow). */
+	float BrakingFactor = 1.f;
+	/** Least landing gap for the weather (NM); 0: the normal one. */
+	float WeatherLandingGapNM = 0.f;
+	/** Most taxi speed for the weather (kt); 0: none. */
+	float WeatherTaxiCapKt = 0.f;
+
+	/** From the weather fields above: LVP phase, visibility class, runway condition and what they change. Logs a change. */
+	void UpdateWeatherOps();
 
 private:
 	TArray<TWeakObjectPtr<AActor>> Aircraft;

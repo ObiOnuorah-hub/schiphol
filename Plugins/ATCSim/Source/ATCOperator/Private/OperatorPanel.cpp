@@ -79,6 +79,7 @@ private:
 
 	// Runways
 	TSharedPtr<STextBlock> RunwaysNow;
+	TSharedPtr<STextBlock> RunwayStatus;
 	TMap<FString, TSharedPtr<STextBlock>> StripTexts;
 	TMap<FString, TSharedPtr<STextBlock>> StripButtons;
 	TSharedPtr<SWrapBox> PresetBox;
@@ -605,8 +606,9 @@ TSharedRef<SWidget> SOperatorPanel::MakeRunways()
 	}
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[SAssignNew(RunwaysNow, STextBlock).Font(OperatorStyle::Font(10, true)).ColorAndOpacity(OperatorStyle::Text).AutoWrapText(true)]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f))[SAssignNew(RunwayStatus, STextBlock).Font(OperatorStyle::Font(9)).ColorAndOpacity(OperatorStyle::Text).AutoWrapText(true)]
 		+ SVerticalBox::Slot().AutoHeight()[Heading(TEXT("Runway configuration"))]
-		+ SVerticalBox::Slot().AutoHeight()[Label(TEXT("Rotation: the next combination every few minutes. By wind: as the wind wants. Peak: land 18R + 18C, depart 24 + 18L. Aircraft already committed finish on their runway."))]
+		+ SVerticalBox::Slot().AutoHeight()[Label(TEXT("Training: Schiphol's preference table by wind, visibility and time of day, stable (Training peak: with the table's second runways). SHOWCASE (a demonstration): Rotation, the next combination every few minutes; By wind; Peak, land 18R + 18C, depart 24 + 18L. Demo 18R+36C: the dual-arrival demonstration, not a standard configuration. Aircraft already committed finish on their runway."))]
 		+ SVerticalBox::Slot().AutoHeight()[SAssignNew(PresetBox, SWrapBox).UseAllottedSize(true)]
 		+ SVerticalBox::Slot().AutoHeight()[Heading(TEXT("The six runways: use, occupancy, close / open"))]
 		+ SVerticalBox::Slot().AutoHeight()[Strips];
@@ -927,6 +929,9 @@ void SOperatorPanel::RefreshSection()
 	case 2:
 	{
 		RunwaysNow->SetText(FText::FromString(FString::Printf(TEXT("In use: %s   (preset: %s)"), *Sub->DescribeRunways(), *Sub->GetRunwayPreset())));
+		bool bRunwayWarning = false;
+		RunwayStatus->SetText(FText::FromString(Sub->DescribeRunwayStatus(&bRunwayWarning)));
+		RunwayStatus->SetColorAndOpacity(bRunwayWarning ? OperatorStyle::Warning : OperatorStyle::Text);
 		if (PresetBox.IsValid() && PresetBox->GetChildren()->Num() == 0)
 		{
 			for (const FString& Preset : Sub->GetRunwayPresets())

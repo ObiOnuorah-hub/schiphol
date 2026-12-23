@@ -7,10 +7,17 @@
 #include "ATCSimSettings.h"
 #include "ATCUnits.h"
 #include "TaxiGraphData.h"
+#include "GroundObstacles.h"
 #include "TaxiNetworkSubsystem.h"
 #include "TrafficSubsystem.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<int32> CVarTaxiLookAhead(TEXT("atc.TaxiLookAhead"), 1,
+	TEXT("Phase 2 B10: a taxiing aircraft looks along its swept area (wings, engines, tail at their heights) to its stopping distance and 30 m on for vehicles and "
+		"helicopters, and stands before one in its way (a standing vehicle: 30 s, then it is reported and passed). 0: off"));
+
 
 static TAutoConsoleVariable<int32> CVarLogLateStops(TEXT("atc.LogLateStops"), 0,
 	TEXT("1 = log when traffic ahead or the end of the reservation turns up closer than a normal stop needs (what it was before, who, how close)"));
@@ -101,7 +108,28 @@ float UTaxiControllerComponent::GetEndDistance() const
 
 float UTaxiControllerComponent::GetMaxSpeedCms() const
 {
-	return (AircraftType ? AircraftType->GetMaxTaxiSpeedCms() : 25.f * ATCUnits::KnotsToCms) * PilotTaxi;
+	const float Own = (AircraftType ? AircraftType->GetMaxTaxiSpeedCms() : 25.f * ATCUnits::KnotsToCms) * PilotTaxi;
+	// Phase 3 (B11): slower in LVP C and D (UTrafficSubsystem::WeatherTaxiCapKt, placeholders in UATCRunwayOpsSettings)
+	const UTrafficSubsystem* Weather = GetWorld() ? GetWorld()->GetSubsystem<UTrafficSubsystem>() : nullptr;
+	if (!Weather || Weather->WeatherTaxiCapKt <= 0.f)
+	{
+		return Own;
+	}
+	// Not while it still leaves its landing runway: off at its exit speed, then slower on the taxiway (22-12-2026: with the
+	// limit from the start of the exit an E190 took 75 s more to get off 27 in LVP D)
+	if (Route && Route->RunwayBeforeStartCm > 0.f && Movement)
+	{
+		if (WeatherCapRoute.Get() != Route.Get())
+		{
+			WeatherCapRoute = Route.Get();
+			WeatherCapFromCm = Route->GetRunwayVacatedCm();
+		}
+		if (Movement->Distance < WeatherCapFromCm)
+		{
+			return Own;
+		}
+	}
+	return FMath::Min(Own, Weather->WeatherTaxiCapKt * ATCUnits::KnotsToCms);
 }
 
 float UTaxiControllerComponent::GetDecelerationCms2() const
@@ -401,6 +429,89 @@ void UTaxiControllerComponent::Abort()
 	TryTransition(ETaxiState::Idle);
 }
 
+void UTaxiControllerComponent::CheckObstaclesAhead(UGroundObstacleSubsystem* Obstacles, float AtDistance)
+{
+	ObstacleStopCm = -1.f;
+	if (!Route || !Route->Spline || !Movement || !Obstacles || Obstacles->Num() == 0)
+	{
+		return;
+	}
+	// From where it is to its stopping distance and 30 m on (and a wheelbase more: the nose gear leads)
+	const float Length = Route->GetLength();
+	const bool bTrack = Movement->bNoseAlongTravel && UAircraftMovementComponent::TracksNoseGear();
+	const float To = FMath::Min(AtDistance + Movement->GetBrakingDistance() + 3000.f, Length);
+	TArray<FTransform> Poses = { GetOwner()->GetActorTransform() };
+	if (bTrack)
+	{
+		UAircraftMovementComponent::TrackPoses(Route->Spline, AtDistance, To, 300.f, Movement->WheelbaseCm, Poses);
+	}
+	else
+	{
+		for (float Distance = AtDistance; Distance <= To; Distance += 300.f)
+		{
+			const FVector Heading = UAircraftMovementComponent::HeadingOn(Route->Spline, Distance, Movement->WheelbaseCm, true, Movement->bNoseAlongTravel);
+			if (!Heading.IsNearlyZero())
+			{
+				Poses.Add(FTransform(Heading.Rotation(), UAircraftMovementComponent::PointOn(Route->Spline, Distance)));
+			}
+		}
+	}
+	// Left out: one it already passed after waiting, and what touches it where it stands now behind its main gear (it drives
+	// on) or standing ahead without it having come up to it (it was there first: reported once, by the look-ahead of others)
+	TSet<const AActor*> Ignore;
+	if (const AActor* Passed = ObstaclePassed.Get())
+	{
+		Ignore.Add(Passed);
+	}
+	const FVector Gear = GetOwner()->GetActorLocation();
+	FGroundObstacleHit Hit;
+	AActor* Obstacle = nullptr;
+	for (int32 Try = 0; Try < 4 && !Obstacle; ++Try)
+	{
+		Hit = FGroundObstacleHit();
+		if (!Obstacles->FindInSweep(AircraftType, Poses, 100.f, GetOwner(), Hit, &Ignore) || !Hit.Actor.IsValid())
+		{
+			ObstacleActor = nullptr;
+			return;
+		}
+		AActor* Found = Hit.Actor.Get();
+		const bool bAhead = FVector::DotProduct(Found->GetActorLocation() - Gear, GetOwner()->GetActorForwardVector()) > 0.f;
+		if (Hit.Pose == 0 && (!bAhead || (!Hit.bMoving && ObstacleActor != Found)))
+		{
+			Ignore.Add(Found);
+			continue;
+		}
+		Obstacle = Found;
+	}
+	if (!Obstacle)
+	{
+		ObstacleActor = nullptr;
+		return;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (ObstacleActor != Obstacle)
+	{
+		ObstacleActor = Obstacle;
+		ObstacleSince = Now;
+		UGroundObstacleSubsystem::FStats& Stats = Obstacles->Stats;
+		++(Hit.Kind == EGroundObstacleKind::Helicopter ? Stats.TaxiStopsHelicopter : Stats.TaxiStopsVehicle);
+		UE_LOG(LogATC, Display, TEXT("Taxi look-ahead: %s stops for %s in its way (its %s, %.0f m ahead, %s)"), GetOwner()->Implements<UAircraftInfo>() ? *IAircraftInfo::Execute_GetCallsign(GetOwner()).ToString() : *GetOwner()->GetName(), *Hit.What, *Hit.Part,
+			FMath::Max(Hit.Pose - 1, 0) * 3.f, Hit.bMoving ? TEXT("moving") : TEXT("standing"));
+	}
+	// A vehicle that stands in its way for 30 s does not go away by itself: reported, and passed (no deadlock)
+	if (!Hit.bMoving && Hit.Kind == EGroundObstacleKind::Vehicle && Now - ObstacleSince > 30.f)
+	{
+		++Obstacles->Stats.StandingInTheWay;
+		UE_LOG(LogATC, Warning, TEXT("Taxi look-ahead: %s waited 30 s for %s standing in its way (its %s): passes it"), GetOwner()->Implements<UAircraftInfo>() ? *IAircraftInfo::Execute_GetCallsign(GetOwner()).ToString() : *GetOwner()->GetName(), *Hit.What, *Hit.Part);
+		ObstaclePassed = Obstacle;
+		ObstacleActor = nullptr;
+		return;
+	}
+	// Its nose 5 m before the first pose that touches it
+	const float Along = bTrack ? AtDistance + FMath::Max(Hit.Pose - 1, 0) * 300.f : AtDistance + FMath::Max(Hit.Pose - 1, 0) * 300.f;
+	ObstacleStopCm = FMath::Max(Along - 500.f, AtDistance);
+}
+
 float UTaxiControllerComponent::CurveSpeed(float CurvatureInvCm, float MaxLateralAccelCms2)
 {
 	return CurvatureInvCm > KINDA_SMALL_NUMBER ? FMath::Sqrt(MaxLateralAccelCms2 / CurvatureInvCm) : BIG_NUMBER;
@@ -432,11 +543,14 @@ float UTaxiControllerComponent::GetCurveSpeedLimit(float AtDistance, float Curre
 	const float BrakeDistance = CurrentSpeed * CurrentSpeed / (2.f * Decel) + MinLookAheadCm;
 	const float Length = Route->GetLength();
 	float Limit = GetMaxSpeedCms();
+	// With the nose gear on the line (atc.NoseGearTracking) the nose wheel is in a bend a wheelbase before the main gear: it
+	// is slow by then (Phase 2 B9)
+	const float NoseLead = Movement && Movement->bNoseAlongTravel && UAircraftMovementComponent::TracksNoseGear() ? Movement->WheelbaseCm : 0.f;
 
 	// At fixed places on the route, so the limit changes smoothly as the aircraft comes closer
-	for (float Place = FMath::FloorToFloat(AtDistance / SampleStepCm) * SampleStepCm; Place < AtDistance + BrakeDistance && Place < Length; Place += SampleStepCm)
+	for (float Place = FMath::FloorToFloat(AtDistance / SampleStepCm) * SampleStepCm; Place < AtDistance + NoseLead + BrakeDistance && Place < Length; Place += SampleStepCm)
 	{
-		const float Ahead = FMath::Max(Place - AtDistance, 0.f);
+		const float Ahead = FMath::Max(Place - AtDistance - NoseLead, 0.f);
 		const FVector T0 = Route->GetDirectionAt(Place);
 		const FVector T1 = Route->GetDirectionAt(FMath::Min(Place + Window, Length));
 		const float Curvature = FMath::Acos(FMath::Clamp(FVector::DotProduct(T0, T1), -1.f, 1.f)) / Window;
@@ -657,6 +771,27 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 		Target = FMath::Min(Target, CommandedSpeedKt * ATCUnits::KnotsToCms);
 	}
 	Target = FMath::Min(Target, GetCurveSpeedLimit(D, Movement->Speed));
+	// The nose wheel turned far: walking pace (6 kt over 45 degrees, 3 kt over 60), whatever the bend ahead says (Phase 2 B9)
+	const float Steering = FMath::Abs(Movement->GetSteeringDeg());
+	if (Steering > 45.f)
+	{
+		Target = FMath::Min(Target, (Steering > 60.f ? 3.f : 6.f) * ATCUnits::KnotsToCms);
+	}
+	if (AircraftType && Steering > 1.f)
+	{
+		UAircraftMovementComponent::FSteerStats& Stats = UAircraftMovementComponent::SteerStats();
+		const float Share = Steering / AircraftType->GetMaxNoseSteeringDeg();
+		if (Share > Stats.MaxShare)
+		{
+			Stats.MaxShare = Share;
+			Stats.MaxDeg = Steering;
+			Stats.Worst = FString::Printf(TEXT("%s (%s) on %s at %.0f m"), GetOwner()->Implements<UAircraftInfo>() ? *IAircraftInfo::Execute_GetCallsign(GetOwner()).ToString() : *GetOwner()->GetName(), *AircraftType->ICAOType.ToString(), *Route->RouteTag.ToString(), D / 100.f);
+		}
+		if (Share > 1.f && Movement->Speed > 1.f)
+		{
+			Stats.SecondsOver += DeltaTime;
+		}
+	}
 
 	// A stop beyond the end of this taxi does not count: the aircraft arrives at the end
 	const float End = GetEndDistance();
@@ -674,8 +809,25 @@ void UTaxiControllerComponent::TickDriving(float DeltaTime)
 		// Creep the last centimetres, otherwise sqrt(2ad) never quite reaches the line
 		Target = FMath::Max(Target, FMath::Min(20.f, Remaining / FMath::Max(DeltaTime, 0.001f)));
 	}
+	// A vehicle or helicopter in its swept area ahead (Phase 2 B10): it stands before it
+	float ObstacleRoom = BIG_NUMBER;
+	if (UGroundObstacleSubsystem* Obstacles = CVarTaxiLookAhead.GetValueOnGameThread() > 0 && GetWorld() ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+	{
+		ObstacleCheckIn -= DeltaTime;
+		if (ObstacleCheckIn <= 0.f)
+		{
+			ObstacleCheckIn = 0.5f;
+			CheckObstaclesAhead(Obstacles, D);
+		}
+		if (ObstacleStopCm >= 0.f)
+		{
+			ObstacleRoom = FMath::Max(ObstacleStopCm - D, 0.f);
+			Target = FMath::Min(Target, FollowCurve(StopCurve(GetPlannedDecelCms2(), ObstacleRoom, Movement->Speed)));
+		}
+	}
 	float StopRoom = BIG_NUMBER;
 	Target = FMath::Min(Target, GetTrafficSpeedLimit(DeltaTime, StopRoom));
+	StopRoom = FMath::Min(StopRoom, ObstacleRoom);
 	Movement->SetTargetSpeed(bTowerHold ? 0.f : Target);
 
 	// Normally the planned braking of the type; when traffic or the end of the reservation needs more (just after a

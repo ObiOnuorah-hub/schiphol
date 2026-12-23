@@ -1,5 +1,6 @@
 #include "TaxiShape.h"
 #include "Components/SplineComponent.h"
+#include "Algo/Reverse.h"
 
 namespace ATCTaxiShape
 {
@@ -92,8 +93,13 @@ namespace ATCTaxiShape
 			const double Cross = FMath::Abs((B - A) ^ (C - A));
 			return Cross < 1e-3 ? TNumericLimits<double>::Max() : (B - A).Size() * (C - B).Size() * (C - A).Size() / (2.0 * Cross);
 		};
-		// One bend at a time (a corner needs a few thousand passes to spread over 40 m; the rest of the line not)
-		for (int32 Round = 0; Round < 20; ++Round)
+		// One bend at a time (a corner needs a few thousand passes to spread over 40 m; the rest of the line not).
+		// Phase 3: at most 5 million point visits in all (about a tenth of a second). A bend that never gets wide enough (its
+		// neighbours fixed) took 20 rounds of 20,000 passes: 16-22 s in one frame for wide-bodies from the 06 exit at 1605 m
+		// to S61-S67 (CheckPlanned, 22-12-2026). A corner that does get smooth needs about 100,000 visits; one that has not by
+		// the budget is left as it is (bOutReached false: CanTaxi decides)
+		int64 Budget = 5000000;
+		for (int32 Round = 0; Round < 20 && Budget > 0; ++Round)
 		{
 			TArray<TPair<int32, int32>> Regions;
 			for (int32 I = K; I < Num - K; ++I)
@@ -118,8 +124,9 @@ namespace ATCTaxiShape
 			{
 				int32 Low = FMath::Max(K, Region.Key - 2 * K);
 				int32 High = FMath::Min(Num - K - 1, Region.Value + 2 * K);
-				for (int32 Pass = 0; Pass < 20000 && Low <= High; ++Pass)
+				for (int32 Pass = 0; Pass < 20000 && Low <= High && Budget > 0; ++Pass)
 				{
+					Budget -= High - Low + 1;
 					int32 NewLow = Num, NewHigh = -1;
 					for (int32 I = Low; I <= High; ++I)
 					{
@@ -202,6 +209,119 @@ namespace ATCTaxiShape
 		return Result;
 	}
 
+	TArray<FVector> GradeSpacing(const TArray<FVector>& Points)
+	{
+		if (Points.Num() < 3)
+		{
+			return Points;
+		}
+		TArray<FVector> Result = { Points[0] };
+		for (int32 Index = 1; Index < Points.Num(); ++Index)
+		{
+			const FVector A = Points[Index - 1];
+			const FVector B = Points[Index];
+			const double Length = FVector::Dist(A, B);
+			const double Before = Index >= 2 ? FVector::Dist(Points[Index - 2], A) : Length;
+			const double After = Index + 1 < Points.Num() ? FVector::Dist(B, Points[Index + 1]) : Length;
+			TArray<double> Cuts;   // distances from A
+			for (double Step = 2.0 * Before; Before >= 50.0 && Step < 0.5 * Length; Step *= 2.0)
+			{
+				Cuts.Add(Step);
+			}
+			TArray<double> FromEnd;
+			for (double Step = 2.0 * After; After >= 50.0 && Step < 0.5 * Length; Step *= 2.0)
+			{
+				FromEnd.Add(Length - Step);
+			}
+			Algo::Reverse(FromEnd);
+			Cuts.Append(FromEnd);
+			Cuts.Sort();
+			double Last = 0.0;
+			for (const double Cut : Cuts)
+			{
+				if (Cut - Last > 20.0 && Length - Cut > 20.0)
+				{
+					Result.Add(FMath::Lerp(A, B, Cut / Length));
+					Last = Cut;
+				}
+			}
+			Result.Add(B);
+		}
+		return Result;
+	}
+
+	float TightestBendCm(const USplineComponent* Spline, float FromCm, float ToCm, float ChordCm, float* OutAtCm)
+	{
+		if (!Spline)
+		{
+			return BIG_NUMBER;
+		}
+		auto At = [Spline](float Distance) { return FVector2D(Spline->GetLocationAtDistanceAlongSpline(Distance, ESplineCoordinateSpace::World)); };
+		const float Length = Spline->GetSplineLength();
+		float Tightest = BIG_NUMBER;
+		for (float Distance = FMath::Max(FromCm, ChordCm); Distance <= FMath::Min(ToCm, Length - ChordCm); Distance += 0.5f * ChordCm)
+		{
+			const FVector2D In = At(Distance) - At(Distance - ChordCm);
+			const FVector2D Out = At(Distance + ChordCm) - At(Distance);
+			const double Turn = FMath::Abs(FMath::Atan2(FVector2D::CrossProduct(In, Out), FVector2D::DotProduct(In, Out)));
+			const float Radius = Turn > 1e-6 ? float(0.5 * (In.Size() + Out.Size()) / Turn) : BIG_NUMBER;
+			if (Radius < Tightest)
+			{
+				Tightest = Radius;
+				if (OutAtCm)
+				{
+					*OutAtCm = Distance;
+				}
+			}
+		}
+		return Tightest;
+	}
+
+	float MaxShiftCm(const TArray<FVector>& From, const TArray<FVector>& To)
+	{
+		float Worst = 0.f;
+		for (const FVector& Point : To)
+		{
+			float Best = BIG_NUMBER;
+			for (int32 Index = 1; Index < From.Num(); ++Index)
+			{
+				Best = FMath::Min(Best, float(FMath::PointDistToSegment(FVector(Point.X, Point.Y, 0.0), FVector(From[Index - 1].X, From[Index - 1].Y, 0.0),
+					FVector(From[Index].X, From[Index].Y, 0.0))));
+			}
+			Worst = FMath::Max(Worst, Best);
+		}
+		return Worst;
+	}
+
+	TArray<FVector> SmoothForType(const TArray<FVector>& Points, float PreferredCm, float LeastCm, bool* bOutReached, float KeepEndCm, float* OutRadiusCm)
+	{
+		// The bend the type taxies normally; where that needs more than 4 m off the line (no room on the taxiway), the
+		// tightest it can follow (its steering limit), at least the 21 m the routes always had
+		const float Least = FMath::Max(LeastCm, 2100.f);
+		bool bPreferred = false;
+		if (PreferredCm > Least + 50.f)
+		{
+			TArray<FVector> Shape = SmoothBends(Points, PreferredCm, &bPreferred, KeepEndCm);
+			if (bPreferred && MaxShiftCm(Points, Shape) <= 400.f)
+			{
+				if (bOutReached)
+				{
+					*bOutReached = true;
+				}
+				if (OutRadiusCm)
+				{
+					*OutRadiusCm = PreferredCm;
+				}
+				return Shape;
+			}
+		}
+		if (OutRadiusCm)
+		{
+			*OutRadiusCm = Least;
+		}
+		return SmoothBends(Points, Least, bOutReached, KeepEndCm);
+	}
+
 	void SetSplinePoints(USplineComponent* Spline, const TArray<FVector>& Points)
 	{
 		Spline->ClearSplinePoints(false);
@@ -213,6 +333,11 @@ namespace ATCTaxiShape
 				Clean.Add(Point);
 			}
 		}
+		// Spacing that changes gradually (Phase 2 B9): where a long straight meets the short steps of a curve, extra points
+		// on the straight (2, 4, 8 ... times the curve's step back from it). The line is the same, but no tangent has to
+		// turn a whole curve step within one short segment next to a long one (that made bends of 7 to 19 m in the spline
+		// where the line itself bent no tighter than 21 m)
+		Clean = GradeSpacing(Clean);
 		for (const FVector& Point : Clean)
 		{
 			Spline->AddSplinePoint(Point, ESplineCoordinateSpace::World, false);

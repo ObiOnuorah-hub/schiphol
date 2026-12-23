@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
 #include "AircraftTypeData.h"
+#include "RunwayOps.h"
 #include "TrafficDirector.generated.h"
 
 class AATCAircraft;
@@ -113,6 +114,13 @@ struct ATCAIRCRAFT_API FRunwayCombination
 	/** Only in the peak hours (PeakHours), not in the rotation or by the wind. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Runways")
 	bool bPeak = false;
+
+	/** Phase 3 (Training): a row of the preference table (index into UATCRunwayOpsSettings::Preferences); INDEX_NONE: the showcase list. */
+	int32 Preference = INDEX_NONE;
+	/** With the row's second landing / takeoff runway (a peak). */
+	bool bSecondDeparture = false;
+	/** Phase 3: the user-requested dual-arrival demonstration (18R + 36C, departures 24 + 18L): only by hand, with a warning. */
+	bool bDemo = false;
 };
 
 /** Something the operator should know (UOperatorSubsystem): who, and what. */
@@ -416,6 +424,8 @@ public:
 	 * around at 1 km when they have none; with AUTO also the pushbacks, taxis and takeoffs that wait from before.
 	 */
 	void UpdateClearances();
+	/** Those cleared onto a runway (RunwayUsers): seen on it, and out again once they left it (or after 3 minutes). */
+	void UpdateRunwayUsers();
 
 	/**
 	 * A tow from a hangar back to a gate (UHangarTowSubsystem, 22-12-2026): a free gate for Type (a wide-body gate for code E
@@ -474,6 +484,47 @@ public:
 	/** The runway combination chosen again now (after atc.Runways, atc.PeakHour or a closure changed), not at the next 10 s. */
 	void RefreshRunways() { UpdateRunwayCombination(); }
 
+	/** Phase 3 (C1): Training (Schiphol's preference table) or Showcase (the rotation, a demonstration): atc.RunwayMode, else the settings. */
+	static ERunwayMode GetRunwayMode();
+
+	/** Why the runways in use were chosen ("preference 2", "showcase ...", "outside the table: ...", "RESTRICTED: ..."). */
+	const FString& GetRunwayChoiceWhy() const { return RunwayChoiceWhy; }
+
+	/** The combination in use is outside the wind limits (none better) or a demonstration: shown as restricted. */
+	bool IsRunwayChoiceRestricted() const { return bRunwaysRestricted; }
+
+	/** Runway changes still going on: landings held, aircraft finishing on the runways of the combination before. "stable": none. */
+	FString GetTransitionStatus() const;
+	bool IsInTransition() const;
+
+	/** Aircraft on final (not yet down) and departures on their way (not yet off), by runway: "18R 3, 18C 2". */
+	FString GetQueues(int32* OutArrivals = nullptr, int32* OutDepartures = nullptr) const;
+
+	/** A warning for a hand-chosen combination (the dual-arrival demo); empty: none. */
+	FString CombinationWarning(const FString& Name) const;
+
+	/** The runways' true headings from the map ("27" -> 267.x), for the wind. */
+	const TMap<FString, float>& GetRunwayHeadings() const { return RunwayHeadings; }
+
+	/** The input of a Training choice now: wind, visibility, time of day, peak, runways that cannot be used. */
+	FRunwayChoiceInput MakeChoiceInput() const;
+
+	/** The runways a combination uses: its landing runways and the departure runways of the gates. */
+	TArray<FString> RunwaysOf(int32 Combination) const;
+
+	/** Within the hard wind limits of the runway condition (UATCRunwayOpsSettings) on all its runways; else the worst one. */
+	bool IsWithinWindLimits(int32 Combination, FString* OutWorst = nullptr) const;
+
+	/**
+	 * How close (m) a climb-out from DepartureRunway (10 km on from its far end) comes to the final of ArrivalRunway (15 km
+	 * before its threshold). Under DeparturePathFinalSpacingM the departure waits while a landing is on that final.
+	 */
+	static float DeparturePathToFinalM(const UTaxiGraphData* Graph, const FString& DepartureRunway, const FString& ArrivalRunway);
+
+	/** See DeparturePathToFinalM: 2 km (an assumption, not a verified Schiphol figure). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic|Runways")
+	float DeparturePathFinalSpacingM = 2000.f;
+
 	/** Whether this combination (atc.Runways name, or "Peak") can be used now; else OutWhy (no routes, a closed runway). */
 	bool CanUseCombination(const FString& Name, FString* OutWhy = nullptr) const;
 
@@ -492,6 +543,21 @@ public:
 	 * every other aircraft on the ground, MarginCm to spare. Empty: clear; else who is in the way and where.
 	 */
 	FString CheckPushbackClearance(const AATCAircraft* Aircraft, const ATaxiRoute* Push, float MarginCm = 300.f) const;
+
+	/**
+	 * The same for an aircraft of Type that is not there yet (Self: one to leave out, may be null); ATC.CheckAllGates.
+	 * bStaticOnly: only what stays there (buildings, jet bridges, masts), not the vehicles, helicopters and aircraft of the moment.
+	 */
+	FString CheckPushbackClearanceFor(const UAircraftTypeData* Type, const ATaxiRoute* Push, const AActor* Self, float MarginCm = 300.f, bool bStaticOnly = false) const;
+
+	/**
+	 * Whether a landing this far out (m to its threshold, at this approach speed) leaves room for a crossing that takes
+	 * CrossingSeconds: not inside MinFinalM, and its time to the threshold at least the crossing plus MarginSeconds (Phase 2 B5).
+	 */
+	static bool LeavesCrossingSlot(float ToGoM, float LandingSpeedCms, float CrossingSeconds, float MinFinalM, float MarginSeconds, float* OutEtaSeconds = nullptr);
+
+	/** The types of the traffic mix that may come to this gate, as PickType chooses among them (Phase 2, ATC.CheckAllGates). */
+	TArray<UAircraftTypeData*> GetGateTypes(int32 Gate) const;
 
 	/** The gate of a stand (Stand.EHAM.D57); INDEX_NONE when it is none. */
 	int32 FindGate(FGameplayTag Stand) const;
@@ -570,12 +636,32 @@ private:
 
 	/** A departure for the other way of this runway that is on its way there, or took off less than 90 s ago (a landing would meet it). */
 	FName DepartsAgainst(const FString& Arrival) const;
+	/** Phase 3: an aircraft landing (on final or rolling out) on this runway the other way; NAME_None if none. */
+	FName LandsAgainst(const FString& Arrival) const;
+	/** Phase 3: runway ends outside the hard wind limits that the combination in use does not use (refreshed in UpdateRunwayCombination). */
+	TSet<FString> WindBlockedEnds;
 
 	/** The last one DepartsAgainst named in the log (once per aircraft). */
 	FName HeldBy;
 
 	/** Departures on their way (pushed back, or in the queue at the start) -> their runway ("24"); out once they take off. */
 	TMap<FName, FString> DepartingTo;
+
+	/** Phase 3: the Training choice (with its waiting times), the index of the combination. */
+	int32 ChooseTrainingCombination();
+	int32 FindTrainingCombination(int32 Preference, bool bSecondArrival, bool bSecondDeparture) const;
+
+	/** Phase 3: a departure from this runway flies towards an arrival on final for a parallel runway the other way; who. */
+	FString OppositeApproachConflict(const FString& DepartureRunway) const;
+
+	TMap<FString, float> RunwayHeadings;
+	/** MakeChoiceInput at the last look (UpdateRunwayCombination, every 10 s): the wind checks between two looks use it. */
+	FRunwayChoiceInput ChoiceInput;
+	TArray<FString> OwnDepartureRunways;
+	FString RunwayChoiceWhy;
+	bool bRunwaysRestricted = false;
+	FRunwayHold Hold;
+	FString ShowcaseSkipLogged;
 
 	/** Runway ("24") -> the last takeoff from it: who, and when it began. */
 	TMap<FString, TPair<FName, float>> LastTakeoff;
@@ -619,8 +705,11 @@ private:
 	/** One of TaxiWays that will come the other way over these taxi poses (head on, nobody can pass); None = none. */
 	FName FindOncoming(const AActor* Self, const TArray<FTransform>& Way) const;
 
+public:
 	/** A stand of a cargo platform (CargoStands): freighters only. */
 	bool IsCargoGate(int32 Gate) const;
+
+private:
 
 	/**
 	 * Another gate whose stand overlaps this one's (closer than 30 m, Schiphol's MARS stands: one wide-body or two
@@ -689,7 +778,7 @@ private:
 	 * aircraft on it (its body over the strip, on the ground or below 30 m), a landing on final for it within FinalM, or one
 	 * that was cleared onto it and has not left it again (RunwayUsers). Empty: free.
 	 */
-	FString RunwayBusy(const TArray<FString>& Runways, const AATCAircraft* Self, float FinalM);
+	FString RunwayBusy(const TArray<FString>& Runways, const AATCAircraft* Self, float FinalM, bool bCrossing = false);
 
 	/** Cleared to cross a runway or to take off from it: its runways, since when, and whether it has been on them. Out once it has left them again. */
 	struct FRunwayUser
@@ -697,8 +786,74 @@ private:
 		TArray<FString> Runways;
 		float Since = 0.f;
 		bool bEntered = false;
+		/** A crossing (not a takeoff), and where it crosses (its stop bar): crossings far enough apart may cross at once (Phase 2 B5). */
+		bool bCrossing = false;
+		FVector At = FVector::ZeroVector;
 	};
 	TMap<FName, FRunwayUser> RunwayUsers;
+
+	/**
+	 * Predictive runway crossings (atc.PredictiveCrossings, Phase 2 B5). How long a crossing takes this aircraft from its stop
+	 * bar until its tail is clear of the far side of the strip (s): its way over the runway on its route, its acceleration
+	 * and crossing speed, and a reaction time. 0 when it cannot be worked out (then the old fixed window counts).
+	 */
+	float CrossingSeconds(const AATCAircraft* Aircraft, const TArray<FString>& Runways) const;
+
+	/** Has Other passed the place where Self crosses and does it move away from it along the runway (a rollout or a takeoff roll)? */
+	static bool IsPastCrossing(const AATCAircraft* Self, const AATCAircraft* Other, const FTaxiGraphRunway& Strip);
+
+	/** Why a landing on final blocks this crossing now (empty: there is time). The slot: ETA to the threshold against the crossing time. */
+	FString LandingBlocksCrossing(const AATCAircraft* Self, const AATCAircraft* Landing, const TArray<FString>& Runways) const;
+
+	/** Runway -> until when a landing that just appeared keeps it closed (LandingRunwaySeconds): departures; crossings look at the ETA. */
+	TMap<FString, float> LandingClosedUntil;
+
+	/**
+	 * Runway -> since when a crossing waits for a gap between the landings on it (over GapRequestSeconds): the next arrival
+	 * for that runway goes to the other landing runway (peak hour) or comes a little later, until the crossings are across.
+	 * Landings already on final are never touched.
+	 */
+	TMap<FString, float> CrossingGapRequest;
+
+public:
+	/** Runway crossings since the start (ATC.Crossings): clearances, waits, how long, why. */
+	struct FCrossingStats
+	{
+		int32 Cleared = 0;
+		int32 Waited = 0;
+		double WaitSum = 0.0;
+		float WaitMax = 0.f;
+		FString WaitMaxWho;
+		int32 Over4Min = 0;
+		int32 AtOnce = 0;
+		int32 BehindTraffic = 0;
+		int32 SlotsBeforeLanding = 0;
+		int32 GapRequests = 0;
+		int32 ArrivalsMoved = 0;
+		int32 ArrivalsDelayed = 0;
+		TMap<FString, int32> Reasons;
+	};
+	const FCrossingStats& GetCrossingStats() const { return CrossingStats; }
+
+	/** A crossing waits this long for a gap between landings before the next arrivals for that runway make room. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "s"))
+	float GapRequestSeconds = 90.f;
+
+	/**
+	 * A crossing clearance needs the next landing at least this many seconds after the crossing is clear. An assumption of
+	 * this simulation, not a verified Schiphol minimum. 15 s: for a crossing of about 45 s the same 5 km as the old fixed
+	 * window (CrossingFinalM), longer for a slow crossing (22-12-2026, 60-minute runs: 30 s gave crossings 101 s on average,
+	 * 15 s 62 s, both 0 runway conflicts).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "s"))
+	float CrossingMarginSeconds = 15.f;
+
+	/** And that landing at least this far out (m, 2 NM). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "m"))
+	float CrossingMinFinalM = 3704.f;
+
+private:
+	FCrossingStats CrossingStats;
 
 	/** Police helicopter callsign -> the runway it has claimed (ClaimRunwayForHelicopter). */
 	TMap<FName, FString> HelicopterRunways;

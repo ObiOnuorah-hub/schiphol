@@ -2,6 +2,64 @@
 #include "AircraftTypeData.h"
 #include "Components/SplineComponent.h"
 #include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<int32> CVarNoseGearTracking(TEXT("atc.NoseGearTracking"), 0,
+	TEXT("1 (Phase 2 B9): taxiing nose first, the nose gear rolls on the line and the main gear trails behind it (cuts inside a turn). "
+		"0 (default): the main gear on the line and the nose swinging out, the main gear the pivot (user 25-11-2026; the tests expect it, "
+		"so 1 waits for the user's choice)"));
+
+UAircraftMovementComponent::FSteerStats& UAircraftMovementComponent::SteerStats()
+{
+	static FSteerStats Stats;
+	return Stats;
+}
+
+bool UAircraftMovementComponent::TracksNoseGear()
+{
+	return CVarNoseGearTracking.GetValueOnGameThread() > 0;
+}
+
+void UAircraftMovementComponent::TrailGear(const FVector& Nose, FVector& Gear, float WheelbaseCm)
+{
+	const FVector Back = FVector(Gear.X - Nose.X, Gear.Y - Nose.Y, 0.0);
+	if (Back.SizeSquared() < 1.0)
+	{
+		return;
+	}
+	const FVector Placed = FVector(Nose.X, Nose.Y, 0.0) + Back.GetSafeNormal() * WheelbaseCm;
+	Gear = FVector(Placed.X, Placed.Y, Gear.Z);
+}
+
+void UAircraftMovementComponent::TrackPoses(const USplineComponent* Spline, float FromCm, float ToCm, float StepCm, float WheelbaseCm, TArray<FTransform>& OutPoses)
+{
+	if (!Spline || ToCm < FromCm)
+	{
+		return;
+	}
+	FVector Gear = PointOn(Spline, FromCm);
+	float Next = FromCm;
+	// Small steps (a tractrix needs steps much shorter than the wheelbase), a pose every StepCm
+	for (float Distance = FromCm; ; Distance = FMath::Min(Distance + 50.f, ToCm))
+	{
+		const FVector Nose = PointOn(Spline, Distance + WheelbaseCm);
+		TrailGear(Nose, Gear, WheelbaseCm);
+		Gear.Z = PointOn(Spline, Distance).Z;
+		if (Distance >= Next - 1.f || Distance >= ToCm)
+		{
+			const FVector Heading = (Nose - Gear).GetSafeNormal();
+			if (!Heading.IsNearlyZero())
+			{
+				OutPoses.Add(FTransform(Heading.Rotation(), Gear));
+			}
+			Next += StepCm;
+		}
+		if (Distance >= ToCm)
+		{
+			break;
+		}
+	}
+}
 
 UAircraftMovementComponent::UAircraftMovementComponent()
 {
@@ -44,13 +102,35 @@ void UAircraftMovementComponent::SetPath(USplineComponent* NewPath, ETravelDirec
 	BlendOffset = FVector::ZeroVector;
 	BlendLeftCm = 0.f;
 	EndExtraCm = 0.f;
+	bTracking = false;
+	NoseBlend = FVector::ZeroVector;
+	NoseBlendLeftCm = 0.f;
+	SteeringDeg = 0.f;
 
 	if (Path)
 	{
 		Distance = FMath::Clamp(StartDistance, 0.f, Path->GetSplineLength());
 		// Beside the line at the start (up to 20 m): not a jump onto it, the aircraft joins it as it rolls
 		const FVector Offset = GetOwner()->GetActorLocation() - PointOn(Path, Distance);
-		if (!bSnap && Offset.Size() > 2.f && Offset.Size() < 2000.f)
+		const bool bTrack = bNoseAlongTravel && TracksNoseGear() && WheelbaseCm > 100.f;
+		if (bTrack && !bSnap && Offset.Size() < 2000.f)
+		{
+			// Nose gear tracking: the main gear stays where it is and the nose gear goes from where it is now onto the line
+			// as it rolls; with the old heading, so nothing turns at once
+			const float Ahead = Direction == ETravelDirection::Forward ? 1.f : -1.f;
+			TrackGear = GetOwner()->GetActorLocation();
+			TrackDistance = Distance;
+			bTracking = true;
+			const FVector NoseNow = TrackGear + GetOwner()->GetActorForwardVector().GetSafeNormal2D() * WheelbaseCm;
+			NoseBlend = NoseNow - PointOn(Path, Distance + Ahead * WheelbaseCm);
+			NoseBlend.Z = 0.f;
+			if (NoseBlend.Size() > 2.f)
+			{
+				NoseBlendLengthCm = FMath::Max(4000.f, 12.f * float(NoseBlend.Size2D()));
+				NoseBlendLeftCm = NoseBlendLengthCm;
+			}
+		}
+		else if (!bSnap && Offset.Size() > 2.f && Offset.Size() < 2000.f)
 		{
 			BlendOffset = Offset;
 			BlendLengthCm = FMath::Max(4000.f, 12.f * float(Offset.Size2D()));
@@ -190,7 +270,65 @@ void UAircraftMovementComponent::UpdateTransform(float DeltaTime, bool bSnap)
 {
 	const bool bNoseAhead = (Direction == ETravelDirection::Forward) == bNoseAlongTravel;
 	FVector MainGear = PointOn(Path, Distance);
-	const FVector Heading = HeadingOn(Path, Distance, WheelbaseCm, bNoseAhead, bNoseAlongTravel);
+	// Nose first with the nose gear on the line: the main gear trails (Phase 2 B9)
+	const bool bTrack = bNoseAlongTravel && TracksNoseGear() && WheelbaseCm > 100.f;
+	FVector Heading;
+	if (bTrack)
+	{
+		const float Ahead = bNoseAhead ? 1.f : -1.f;
+		FVector BlendNow = FVector::ZeroVector;
+		if (NoseBlendLeftCm > 0.f)
+		{
+			NoseBlendLeftCm = FMath::Max(NoseBlendLeftCm - Speed * DeltaTime, 0.f);
+			const float Share = NoseBlendLeftCm / NoseBlendLengthCm;
+			BlendNow = NoseBlend * (Share * Share * (3.f - 2.f * Share));
+		}
+		const FVector Nose = PointOn(Path, Distance + Ahead * WheelbaseCm) + BlendNow;
+		if (bSnap || !bTracking)
+		{
+			TrackGear = MainGear;
+			bTracking = true;
+		}
+		else
+		{
+			// In steps of at most a tenth of the wheelbase (a long frame would cut the bend short)
+			const int32 Steps = FMath::Clamp(FMath::CeilToInt(FMath::Abs(Distance - TrackDistance) / FMath::Max(0.1f * WheelbaseCm, 50.f)), 1, 30);
+			for (int32 Index = 1; Index < Steps; ++Index)
+			{
+				const float At = FMath::Lerp(TrackDistance, Distance, float(Index) / Steps);
+				TrailGear(PointOn(Path, At + Ahead * WheelbaseCm) + BlendNow, TrackGear, WheelbaseCm);
+			}
+			TrailGear(Nose, TrackGear, WheelbaseCm);
+		}
+		TrackDistance = Distance;
+		TrackGear.Z = MainGear.Z;
+		MainGear = TrackGear;
+		Heading = (Nose - MainGear).GetSafeNormal();
+		// The nose wheel's angle: between the body and the way the line goes under the nose gear
+		const FVector LineWay = (PointOn(Path, Distance + Ahead * (WheelbaseCm + 50.f)) - PointOn(Path, Distance + Ahead * (WheelbaseCm - 50.f))).GetSafeNormal2D() * Ahead;
+		SteeringDeg = LineWay.IsNearlyZero() ? 0.f : FMath::RadiansToDegrees(FMath::Atan2(float(FVector::CrossProduct(Heading.GetSafeNormal2D(), LineWay).Z),
+			float(FVector::DotProduct(Heading.GetSafeNormal2D(), LineWay))));
+	}
+	else
+	{
+		bTracking = false;
+		Heading = HeadingOn(Path, Distance, WheelbaseCm, bNoseAhead, bNoseAlongTravel);
+		// The nose wheel's angle this bend asks for (as a bicycle: tan = wheelbase / radius), for the speed in a turn and the
+		// statistics (Phase 2 B9); the main gear stays on the line
+		SteeringDeg = 0.f;
+		if (bNoseAlongTravel && WheelbaseCm > 100.f && Path)
+		{
+			const float Half = FMath::Max(0.5f * WheelbaseCm, 200.f);
+			const FVector2D A(PointOn(Path, Distance - Half)), B(PointOn(Path, Distance)), C(PointOn(Path, Distance + Half));
+			const double Cross = FVector2D::CrossProduct(B - A, C - A);
+			const double Sides = FVector2D::Distance(A, B) * FVector2D::Distance(B, C) * FVector2D::Distance(A, C);
+			if (FMath::Abs(Cross) > 1.0 && Sides > 1.0)
+			{
+				const double Radius = Sides / (2.0 * FMath::Abs(Cross));
+				SteeringDeg = FMath::RadiansToDegrees(FMath::Atan(float(WheelbaseCm / Radius))) * (Cross > 0.0 ? 1.f : -1.f) * (bNoseAhead ? 1.f : -1.f);
+			}
+		}
+	}
 	if (Heading.IsNearlyZero())
 	{
 		return;
@@ -203,7 +341,29 @@ void UAircraftMovementComponent::UpdateTransform(float DeltaTime, bool bSnap)
 	}
 
 	const FRotator Target = Heading.Rotation();
-	if (bSnap || SteeringSeconds <= 0.f)
+	if (bTrack && !bSnap)
+	{
+		// The heading comes from where the gears roll (smooth by itself): no steering spring on top, that would take the
+		// nose gear off the line. The body still leans and dips
+		const float Turned = FRotator::NormalizeAxis(Target.Yaw - YawDeg);
+		YawDeg = Target.Yaw;
+		YawRateDeg = 0.f;
+		PitchDeg = FMath::FInterpTo(PitchDeg, Target.Pitch, DeltaTime, 2.f);
+		if (DeltaTime > KINDA_SMALL_NUMBER)
+		{
+			const float YawRate = FMath::DegreesToRadians(Turned) / DeltaTime;
+			const float Forward = bNoseAhead ? Speed : -Speed;
+			LeanDeg = FMath::FInterpTo(LeanDeg, FMath::Clamp(-Forward * YawRate / 981.f * 10.f, -0.45f, 0.45f), DeltaTime, 1.6f);
+			const float WantDip = FMath::Clamp(Accel / 100.f, -1.5f, 1.5f) * 0.09f * (bNoseAhead ? 1.f : -1.f);
+			for (float Left = FMath::Min(DeltaTime, 0.2f); Left > 0.f; Left -= 0.02f)
+			{
+				const float Dt = FMath::Min(Left, 0.02f);
+				DipRateDeg += (12.f * (WantDip - DipDeg) - 2.2f * DipRateDeg) * Dt;
+				DipDeg += DipRateDeg * Dt;
+			}
+		}
+	}
+	else if (bSnap || SteeringSeconds <= 0.f)
 	{
 		YawDeg = Target.Yaw;
 		PitchDeg = Target.Pitch;

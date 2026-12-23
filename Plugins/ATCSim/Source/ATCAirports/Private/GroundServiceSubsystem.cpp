@@ -1,4 +1,5 @@
 #include "GroundServiceSubsystem.h"
+#include "GroundObstacles.h"
 #include "AircraftIdentityComponent.h"
 #include "AircraftLightsComponent.h"
 #include "AircraftMovementComponent.h"
@@ -583,6 +584,12 @@ void UGroundServiceSubsystem::UpdateFollowMe(float DeltaTime)
 			{
 				Car = Spawn(EGroundJob::Follow, false, 0, UAircraftMovementComponent::PointOn(Line, NoseAt + Follow.Lead), 0.f);
 				Follow.Car = Car;
+				// It drives on the aircraft's own line ahead of it: never in that one's way (Phase 2 B10 look-ahead)
+				if (UGroundObstacleSubsystem* Obstacles = Car ? GetWorld()->GetSubsystem<UGroundObstacleSubsystem>() : nullptr)
+				{
+					Obstacles->SetWith(Car, Aircraft);
+					Obstacles->SetMoving(Car, true);
+				}
 			}
 			if (Car)
 			{
@@ -828,7 +835,18 @@ void UGroundServiceSubsystem::Tick(float DeltaTime)
 		const FWeatherState State = Weather->GetCurrentWeather();
 		Traffic->WindSpeedKt = State.WindSpeedKt;
 		Traffic->WindFromDeg = State.WindDirectionDeg;
-		Traffic->bWetRunway = State.Wetness > 0.25f || State.SnowCover > 0.1f;
+		// Phase 3 (B11): visibility, cloud base, rain and snow too; UpdateWeatherOps turns them into LVP and the runway condition
+		Traffic->VisibilityM = State.VisibilityM;
+		Traffic->CloudBaseFt = State.CloudBaseFt;
+		Traffic->RainRate = State.Precipitation == EPrecipitationType::Rain ? State.PrecipitationRate : 0.f;
+		Traffic->bSnowing = State.Precipitation == EPrecipitationType::Snow && State.PrecipitationRate > 0.f;
+		Traffic->SnowCover = State.SnowCover;
+		Traffic->Wetness = State.Wetness;
+		if (TimeOfDay)
+		{
+			Traffic->SunElevationDeg = TimeOfDay->GetSunElevation();
+		}
+		Traffic->UpdateWeatherOps();
 	}
 	if (!Traffic || CVarGroundVehicles.GetValueOnGameThread() == 0)
 	{

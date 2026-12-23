@@ -229,6 +229,19 @@ private:
 	bool TryTransition(ETaxiState NewState);
 	static bool CanTransition(ETaxiState From, ETaxiState To);
 	void TickDriving(float DeltaTime);
+
+	/**
+	 * Phase 2 B10 (atc.TaxiLookAhead): its swept area from here to its stopping distance and 30 m on (wings, engines, tail at
+	 * their heights) against the vehicles and helicopters (UGroundObstacleSubsystem), every half second. Sets ObstacleStopCm.
+	 */
+	void CheckObstaclesAhead(class UGroundObstacleSubsystem* Obstacles, float AtDistance);
+	float ObstacleCheckIn = 0.f;
+	/** Where on the route it must stand before what is in its way; below zero: nothing. */
+	float ObstacleStopCm = -1.f;
+	TWeakObjectPtr<AActor> ObstacleActor;
+	float ObstacleSince = 0.f;
+	/** A standing vehicle it waited 30 s for: passed (reported), not waited for again. */
+	TWeakObjectPtr<AActor> ObstaclePassed;
 	void TickHolding(float DeltaTime);
 
 	float GetMaxSpeedCms() const;
@@ -288,5 +301,8 @@ private:
 	bool bHoldCommanded = false;
 	bool bTowerHold = false;
 	bool bWaitingForClearance = false;
+	/** Phase 3 (B11): where its landing route is off the runway (the weather's taxi limit counts from there), for this route. */
+	mutable TWeakObjectPtr<const ATaxiRoute> WeatherCapRoute;
+	mutable float WeatherCapFromCm = 0.f;
 	float HoldTimer = 0.f;
 };

@@ -6,12 +6,109 @@
 #include "TaxiRoute.h"
 #include "TaxiRules.h"
 #include "TaxiShape.h"
+#include "TaxiControllerComponent.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
 static TAutoConsoleVariable<float> CVarEmptyApronFactor(TEXT("atc.EmptyApronFactor"), 4.f,
 	TEXT("A metre over a platform without stands (the de-icing pads south of 36C) costs the taxi planner this many metres. 1 = like any other line."));
+
+static TAutoConsoleVariable<int32> CVarTypeTurns(TEXT("atc.TypeTurns"), 1,
+	TEXT("Phase 2 B9: planned routes bend no tighter than the aircraft type taxies (its normal turn where there is room, never past its nose wheel "
+		"steering limit); a route that still bends tighter than the type can follow is not used (the planner takes another). 0: 21 m for every type"));
+
+namespace ATCTaxiPlanner
+{
+	FTurnCount& TurnCount()
+	{
+		static FTurnCount Count;
+		return Count;
+	}
+
+	FDiagnosis& Diagnosis()
+	{
+		static FDiagnosis Flags;
+		return Flags;
+	}
+
+	TArray<int32> LeadInGoals(const UTaxiGraphData& Graph, int32 Goal, const FTransform& Park)
+	{
+		TArray<int32> Result;
+		if (!Graph.Nodes.IsValidIndex(Goal))
+		{
+			return Result;
+		}
+		const FVector2D Forward(Park.GetRotation().GetForwardVector());
+		auto Behind = [&Graph, &Park, &Forward](int32 Node) { return -FVector2D::DotProduct(FVector2D(Graph.Nodes[Node].Location - Park.GetLocation()), Forward); };
+		const double GoalBehind = Behind(Goal);
+		TSet<int32> Seen = { Goal };
+		TArray<int32> Open = { Goal };
+		while (Open.Num() > 0 && Seen.Num() < 40)
+		{
+			const int32 Node = Open.Pop();
+			for (const int32 Edge : Graph.Nodes[Node].Edges)
+			{
+				if (Graph.Edges[Edge].Kind != ETaxiEdgeKind::LeadIn)
+				{
+					continue;
+				}
+				const int32 Other = Graph.Edges[Edge].A == Node ? Graph.Edges[Edge].B : Graph.Edges[Edge].A;
+				const double OtherBehind = Behind(Other);
+				if (!Seen.Contains(Other) && OtherBehind > 1500.0 && OtherBehind < GoalBehind - 100.0 && (Graph.Nodes[Other].Stand.IsNone() || Graph.Nodes[Other].Stand == Graph.Nodes[Goal].Stand))
+				{
+					Seen.Add(Other);
+					Open.Add(Other);
+					Result.Add(Other);
+				}
+			}
+		}
+		return Result;
+	}
+
+	TArray<FVector> SmoothFor(const TArray<FVector>& Line, const UAircraftTypeData* Type, bool* bOutSmooth, float KeepEndCm)
+	{
+		if (!Type || CVarTypeTurns.GetValueOnGameThread() <= 0)
+		{
+			return ATCTaxiShape::SmoothBends(Line, 2100.f, bOutSmooth, KeepEndCm);
+		}
+		float Used = 0.f;
+		TArray<FVector> Shape = ATCTaxiShape::SmoothForType(Line, Type->GetTaxiTurnRadiusCm(), Type->GetMinTurnRadiusCm(), bOutSmooth, KeepEndCm, &Used);
+		(Used >= Type->GetTaxiTurnRadiusCm() - 1.f ? TurnCount().Preferred : TurnCount().Least)++;
+		return Shape;
+	}
+
+	bool CanTaxi(const ATaxiRoute* Route, const UAircraftTypeData* Type, FString* OutWhy)
+	{
+		if (!Route || !Route->Spline || !Type || CVarTypeTurns.GetValueOnGameThread() <= 0)
+		{
+			return true;
+		}
+		// Over half a wheelbase on each side, as the steering itself is worked out (UAircraftMovementComponent: the main gear on
+		// the line, the nose half a wheelbase ahead): a kink of the spline over 2 m is no bend the nose wheel has to follow.
+		// (22-12-2026: over 2 m chords 5867 routes of a 60-minute run were refused for "bends" of 0 to 20 m, 67 landings
+		// without a way and up to 95 s planning in one frame.) 5 % slack
+		float At = 0.f;
+		const float Chord = FMath::Max(0.5f * Type->WheelbaseM * 100.f, 200.f);
+		const float Tightest = ATCTaxiShape::TightestBendCm(Route->Spline, 0.f, Route->Spline->GetSplineLength(), Chord, &At);
+		const float Least = Type->GetMinTurnRadiusCm();
+		if (Tightest >= 0.95f * Least)
+		{
+			return true;
+		}
+		++TurnCount().Rejected;
+		const FVector Where = Route->Spline->GetLocationAtDistanceAlongSpline(At, ESplineCoordinateSpace::World);
+		const FString Why = FString::Printf(TEXT("%s: a %.0f m bend at (%.0f %.0f) m, %.0f m along it; a %s steers no tighter than %.0f m (wheelbase %.1f m, %.0f deg)"),
+			*Route->RouteTag.ToString(), Tightest / 100.f, Where.X / 100.f, Where.Y / 100.f, At / 100.f, *Type->ICAOType.ToString(), Least / 100.f, Type->WheelbaseM,
+			Type->GetMaxNoseSteeringDeg());
+		UE_LOG(LogATC, Display, TEXT("Taxi planner: route not used, %s"), *Why);
+		if (OutWhy)
+		{
+			*OutWhy = Why;
+		}
+		return false;
+	}
+}
 
 namespace ATCTaxiPlanner
 {
@@ -227,7 +324,7 @@ namespace ATCTaxiPlanner
 			}
 			const FVector2D Arrive = Graph.EndTangent(Edge, bReverse);
 			if (Goals.Contains(Here) && (Request.GoalEdge == INDEX_NONE || Edge == Request.GoalEdge)
-				&& (GoalHeading.IsZero() || Arrive.IsZero() || FVector2D::DotProduct(Arrive, GoalHeading) >= MinTurnCos))
+				&& (GoalHeading.IsZero() || Arrive.IsZero() || Diagnosis().bIgnoreGoalHeading || FVector2D::DotProduct(Arrive, GoalHeading) >= MinTurnCos))
 			{
 				Found = Current.State;
 				break;
@@ -245,7 +342,7 @@ namespace ATCTaxiPlanner
 						continue;
 					}
 					const FVector2D Leave = Graph.StartTangent(Next, bNextReverse);
-					if (!Arrive.IsZero() && !Leave.IsZero() && FVector2D::DotProduct(Arrive, Leave) < MinTurnCos)
+					if (!Arrive.IsZero() && !Leave.IsZero() && FVector2D::DotProduct(Arrive, Leave) < MinTurnCos && !Diagnosis().bIgnoreKinks)
 					{
 						continue;   // a kink or turning back
 					}
@@ -613,7 +710,7 @@ namespace ATCTaxiPlanner
 				TArray<FVector> Line = Points;
 				Line.Add(Lineup + FVector(Way, 0.0) * Straight.Key);
 				bSmooth = true;
-				Shape = ATCTaxiShape::SmoothBends(Shaped(Line), 2100.f, &bSmooth, Straight.Value);
+				Shape = SmoothFor(Shaped(Line), Spec.Type, &bSmooth, Straight.Value);
 				if (bSmooth)
 				{
 					break;
@@ -622,7 +719,7 @@ namespace ATCTaxiPlanner
 		}
 		else
 		{
-			Shape = ATCTaxiShape::SmoothBends(Shaped(Points), 2100.f, &bSmooth);
+			Shape = SmoothFor(Shaped(Points), Spec.Type, &bSmooth);
 		}
 		if (Shape.Num() < 2)
 		{
@@ -677,6 +774,12 @@ namespace ATCTaxiPlanner
 		if (!bSmooth)
 		{
 			UE_LOG(LogATC, Warning, TEXT("Planned route %s: a bend stays tighter than 21 m"), *Spec.Tag.ToString());
+		}
+		// A bend its nose wheel cannot follow: not this route (the caller tries another way)
+		if (!CanTaxi(Route, Spec.Type, nullptr))
+		{
+			Route->Destroy();
+			return nullptr;
 		}
 		ATCTaxiRules::Note(Graph, Plan, Spec.Tag.ToString(), Spec.Type ? Spec.Type->WingspanM : 0.f, false);
 		return Route;
@@ -984,7 +1087,7 @@ namespace ATCTaxiPlanner
 				Line.Add(Lane->GetLocationAtDistanceAlongSpline(Distance, Space));
 			}
 			Line.Add(Join);
-			Shape = ATCTaxiShape::SmoothBends(Line, 2100.f, &bSmooth, 300.f);
+			Shape = SmoothFor(Line, Type, &bSmooth, 300.f);
 		}
 		if (Shape.Num() < 2)
 		{
@@ -1414,9 +1517,40 @@ namespace ATCTaxiPlanner
 		const FTurnOff Turn = MakeTurnOff(Graph, Frame, Plan.Edges[0], Plan.Reverse[0]);
 		const float Touchdown = TouchdownFromEnd(Graph, End, Spec.TouchdownFromEndCm);
 
-		// The head, exactly so: the centre line from where taxiing takes over (350 m before the turn off, at least 400 m past
-		// the touchdown), the arc onto the exit line
-		const double StartCm = FMath::Min(FMath::Max(Turn.TurnOffCm - 35000.0, Touchdown + 40000.0), Turn.TurnOffCm - 5000.0);
+		// The head, exactly so: the centre line from where taxiing takes over (at least 400 m past the touchdown), the arc onto
+		// the exit line. Phase 3 (B6): taxiing took over 350 m before the turn-off, so every landing rolled 350 m down the centre
+		// line at taxi speed, half a minute more on the runway (measured 22-12-2026: turned off the rollout after 27 s, off the
+		// runway after 70 s). Now as far before it as slowing from the rollout's exit speed (30 kt) to the speed of the exit's
+		// bend takes at 0.7 m/s2 (the taxi braking it plans with), plus 30 m: 60 m before a high-speed exit, about 190 m before a
+		// right-angle one; at most 350 m.
+		// atc.BrakingExits 0: 350 m, as before
+		double LeadCm = 35000.0;
+		static const IConsoleVariable* BrakingExits = IConsoleManager::Get().FindConsoleVariable(TEXT("atc.BrakingExits"));
+		if (!BrakingExits || BrakingExits->GetInt() != 0)
+		{
+			double BendRadius = Turn.bArc ? Turn.Radius : 0.0;
+			if (!Turn.bArc && Turn.LeadOff && Turn.LeadOff->Points.Num() > 2)
+			{
+				// A painted lead-off line: its mean bend (length over the angle it turns)
+				double Length = 0.0, Angle = 0.0;
+				for (int32 Index = 1; Index < Turn.LeadOff->Points.Num(); ++Index)
+				{
+					Length += FVector::Dist2D(Turn.LeadOff->Points[Index - 1], Turn.LeadOff->Points[Index]);
+				}
+				const FVector2D First = FVector2D(Turn.LeadOff->Points[1] - Turn.LeadOff->Points[0]).GetSafeNormal();
+				const FVector2D Last = FVector2D(Turn.LeadOff->Points.Last() - Turn.LeadOff->Points[Turn.LeadOff->Points.Num() - 2]).GetSafeNormal();
+				Angle = FMath::Acos(FMath::Clamp(First | Last, -1.0, 1.0));
+				BendRadius = Angle > 0.05 ? Length / Angle : 100000.0;
+			}
+			const float Lateral = (Spec.Type ? Spec.Type->GetMaxLateralAccelCms2() : 28.f) * UTaxiControllerComponent::LateralShare(float(BendRadius));
+			const float Exit = 30.f * ATCUnits::KnotsToCms;
+			const float Bend = BendRadius > 0.0 ? FMath::Min(FMath::Sqrt(Lateral * float(BendRadius)), Exit) : 12.f * ATCUnits::KnotsToCms;
+			LeadCm = FMath::Clamp((FMath::Square(Exit) - FMath::Square(Bend)) / (2.0 * 70.0) + 3000.0, 6000.0, 35000.0);
+		}
+		const double StartCm = FMath::Min(FMath::Max(Turn.TurnOffCm - LeadCm, Touchdown + 40000.0), Turn.TurnOffCm - 5000.0);
+		UE_LOG(LogATC, Verbose, TEXT("Landing route on %s: taxiing from %.0f m, the turn-off at %.0f m (%s, radius %.0f m, %.0f deg), vacated at %.0f m, lead %.0f m"),
+			*End.ToString(), StartCm / 100.0, Turn.TurnOffCm / 100.0, Turn.bArc ? TEXT("arc") : Turn.LeadOff ? TEXT("painted lead-off") : TEXT("network line"),
+			Turn.Radius / 100.0, FMath::RadiansToDegrees(Turn.TurnRad), Turn.VacatedCm / 100.0, LeadCm / 100.0);
 		const FVector TurnOffAt = Frame.At(Turn.TurnOffCm);
 		TArray<FVector> Head = { Frame.At(StartCm) };
 		for (double Along = StartCm + 5000.0; Along < Turn.TurnOffCm - 100.0; Along += 5000.0)
@@ -1487,7 +1621,13 @@ namespace ATCTaxiPlanner
 		Line.Append(ATCTaxiShape::RoundCorners(ATCTaxiShape::Simplify(Rest, 80.f), 3500.f));
 		Algo::Reverse(Line);
 		bool bSmooth = false;
-		TArray<FVector> Shape = ATCTaxiShape::SmoothBends(Line, 2100.f, &bSmooth, float(FMath::Max(HeadLength - 2000.0, 0.0)));
+		const double SmoothStart = FPlatformTime::Seconds();
+		TArray<FVector> Shape = SmoothFor(Line, Spec.Type, &bSmooth, float(FMath::Max(HeadLength - 2000.0, 0.0)));
+		if (FPlatformTime::Seconds() - SmoothStart > 0.2)
+		{
+			UE_LOG(LogATC, Display, TEXT("Landing route on %s (%s): smoothing took %.0f ms (%s)"), *End.ToString(), *Spec.Tag.ToString(),
+				(FPlatformTime::Seconds() - SmoothStart) * 1000.0, bSmooth ? TEXT("smooth") : TEXT("not smooth everywhere"));
+		}
 		Algo::Reverse(Shape);
 		if (Shape.Num() < 2)
 		{
@@ -1532,6 +1672,12 @@ namespace ATCTaxiPlanner
 		if (!bSmooth)
 		{
 			UE_LOG(LogATC, Warning, TEXT("Planned landing route %s: a bend stays tighter than 21 m"), *Spec.Tag.ToString());
+		}
+		// A bend its nose wheel cannot follow: not this exit (the caller tries the next)
+		if (!CanTaxi(Route, Spec.Type, nullptr))
+		{
+			Route->Destroy();
+			return nullptr;
 		}
 		ATCTaxiRules::Note(Graph, Plan, Spec.Tag.ToString(), Spec.Type ? Spec.Type->WingspanM : 0.f, true);
 		return Route;

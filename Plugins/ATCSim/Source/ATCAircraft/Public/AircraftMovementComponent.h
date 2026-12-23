@@ -21,10 +21,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnPathEndReached);
 /**
  * The only component that moves the aircraft. It follows a spline at a target speed and knows nothing about
  * stops or turns: the taxi and pushback controllers decide which spline and which speed.
- * The actor origin is the main gear, exactly on the spline, and the aircraft turns about it: the nose points at a place
- * on the line a little ahead of the main gear (SteerPointShare) and swings wide in a turn, as a real one does. Speed
- * and heading have inertia (AircraftTypeData::Handling). Nothing moves an aircraft off its line: other traffic only
- * changes its speed.
+ * The actor origin is the main gear, and the aircraft turns about it. Taxiing nose first (atc.NoseGearTracking 1,
+ * Phase 2 B9): the nose gear rolls on the line a wheelbase ahead (Distance + wheelbase) and the main gear trails behind
+ * it without sliding sideways (a tractrix), so in a turn the main gear cuts inside, as on a real aircraft. Distance stays
+ * the main gear's place along the line (exact on straights, a few metres inside it in a turn). A pushback keeps the main
+ * gear on the line (the tug steers). Speed has inertia (AircraftTypeData::Handling). Nothing moves an aircraft off its
+ * line: other traffic only changes its speed.
  */
 UCLASS(ClassGroup = (ATC), meta = (BlueprintSpawnableComponent))
 class ATCAIRCRAFT_API UAircraftMovementComponent : public UActorComponent
@@ -68,6 +70,31 @@ public:
 
 	/** Point on the line; past its ends straight on. */
 	static FVector PointOn(const USplineComponent* Spline, float AtDistance);
+
+	/** One step of the main gear behind a nose gear that moved to Nose: it rolls towards it and stays a wheelbase back (no sideways slide). */
+	static void TrailGear(const FVector& Nose, FVector& Gear, float WheelbaseCm);
+
+	/**
+	 * The poses (main gear, heading) of an aircraft taxiing nose first along Spline from FromCm to ToCm, every StepCm, with
+	 * its nose gear on the line as the movement has it (atc.NoseGearTracking): the main gear starts on the line at FromCm.
+	 */
+	static void TrackPoses(const USplineComponent* Spline, float FromCm, float ToCm, float StepCm, float WheelbaseCm, TArray<FTransform>& OutPoses);
+
+	/** Is the nose gear on the line when taxiing nose first (atc.NoseGearTracking 1, the default)? */
+	static bool TracksNoseGear();
+
+	/** Nose gear steering angle now (deg, 0 = straight on): how far the nose wheel is turned to keep on the line. */
+	float GetSteeringDeg() const { return SteeringDeg; }
+
+	/** Steering of all aircraft since the start: the largest share of a type's steering limit, seconds past it (ATC.GroundCheck). */
+	struct FSteerStats
+	{
+		float MaxShare = 0.f;
+		float MaxDeg = 0.f;
+		float SecondsOver = 0.f;
+		FString Worst;
+	};
+	static FSteerStats& SteerStats();
 
 	/** Distance left to the end of the spline in the travel direction. */
 	UFUNCTION(BlueprintPure, Category = "ATC|Movement")
@@ -147,6 +174,17 @@ private:
 	float DipRateDeg = 0.f;
 	/** Body roll on the gear in a turn (outwards): small, the wheels of the model do not move in their struts. */
 	float LeanDeg = 0.f;
+	/**
+	 * Nose gear tracking: where the main gear rolled to (while bTracking), how far the nose gear was beside the line when
+	 * the path began (goes away over NoseBlendLengthCm as it rolls, so the nose does not jump onto the line), the steering.
+	 */
+	FVector TrackGear = FVector::ZeroVector;
+	float TrackDistance = 0.f;
+	bool bTracking = false;
+	FVector NoseBlend = FVector::ZeroVector;
+	float NoseBlendLeftCm = 0.f;
+	float NoseBlendLengthCm = 1.f;
+	float SteeringDeg = 0.f;
 	/** Where the aircraft was beside the line when the path began (a landing onto its exit): goes away over BlendLengthCm. */
 	FVector BlendOffset = FVector::ZeroVector;
 	float BlendLeftCm = 0.f;

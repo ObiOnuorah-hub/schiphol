@@ -12,6 +12,7 @@
 #include "TaxiControllerComponent.h"
 #include "TaxiNetworkSubsystem.h"
 #include "TaxiRoute.h"
+#include "TrafficDirector.h"
 #include "TrafficMixData.h"
 #include "TrafficSubsystem.h"
 #include "Components/SplineComponent.h"
@@ -448,7 +449,9 @@ bool UAircraftSpawnSubsystem::HoldLanding(const FAircraftSpawnRequest& Request, 
 		{
 			const float LeaderToGo = FMath::Max(Leader->GetLandingToGoM(), 0.f);
 			// A quarter mile more: the one ahead slows down to its touchdown speed on the last 6 km (live run 22-12-2026: 4.9 NM at touchdown)
-			const float GapM = (FMath::Max(CVarMinLandingGapNM.GetValueOnGameThread(), WakeSeconds(Leader, Request.Type) / 25.7f) + 0.25f) * 1852.f;
+			// Phase 3 (B11): in LVP and on snow at least the weather's gap (UTrafficSubsystem::WeatherLandingGapNM, placeholders)
+			const UTrafficSubsystem* Weather = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+			const float GapM = (FMath::Max3(CVarMinLandingGapNM.GetValueOnGameThread(), WakeSeconds(Leader, Request.Type) / 25.7f, Weather ? Weather->WeatherLandingGapNM : 0.f) + 0.25f) * 1852.f;
 			const float ClosingM = FMath::Max(FollowKt / LeaderKt - 1.f, 0.f) * LeaderToGo;
 			bTooClose = Leader->ApproachDistanceM - LeaderToGo < GapM + ClosingM;
 		}
@@ -558,9 +561,39 @@ void UAircraftSpawnSubsystem::ProcessQueue()
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(ATC_SpawnQueue);
 	// First come, first served per place: a later request for the same place waits for the earlier one
 	TArray<FString> Blocked;
+	const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 	for (int32 Index = 0; Index < Queue.Num();)
 	{
 		const FAircraftSpawnRequest& Request = Queue[Index];
+		// Phase 3 (transition safety): a landing queued before a change of runways, for a runway now in use the other way
+		// (landings or departures), is dropped: it would come head-on (22-12-2026, Demo 18R+36C: two queued for 18C came
+		// after the change and met landings on 36C)
+		if (Request.bLand && Request.Route && Traffic && Traffic->ActiveRunwayEnds.Num() > 0)
+		{
+			const FString Tag = Request.Route->RouteTag.ToString();
+			const int32 Arr = Tag.Find(TEXT(".Arr"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+			const FString End = Arr == INDEX_NONE ? FString() : Tag.Mid(Arr + 4);
+			const bool bAgainst = !End.IsEmpty() && Traffic->ActiveRunwayEnds.Contains(FName(*ATrafficDirector::OtherWay(End)));
+			const bool bWind = !End.IsEmpty() && Traffic->WindBlockedRunwayEnds.Contains(FName(*End));
+			if (bAgainst || bWind)
+			{
+				UE_LOG(LogATC, Display, TEXT("%s: queued landing on %s dropped, %s"), *Request.Callsign.ToString(), *End,
+					bAgainst ? *FString::Printf(TEXT("%s is in use the other way now"), *ATrafficDirector::OtherWay(End)) : TEXT("it is outside the wind limits and not in use"));
+				for (ATaxiRoute* Route : Request.OtherExitRoutes)
+				{
+					if (IsValid(Route) && Route->bTemporary)
+					{
+						Route->Destroy();
+					}
+				}
+				if (IsValid(Request.Route) && Request.Route->bTemporary)
+				{
+					Request.Route->Destroy();
+				}
+				Queue.RemoveAt(Index);
+				continue;
+			}
+		}
 		const FString Place = Request.Route ? FString::Printf(TEXT("%s@%d"), *Request.Route->GetName(), FMath::RoundToInt(Request.StartDistanceM))
 			: Request.StandTag.ToString();
 		AActor* Blocker = nullptr;

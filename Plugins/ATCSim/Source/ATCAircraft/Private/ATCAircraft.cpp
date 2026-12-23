@@ -1203,7 +1203,8 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 		// touchdown speed), like a controller asking for speed control
 		UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
 		static const IConsoleVariable* GapNM = IConsoleManager::Get().FindConsoleVariable(TEXT("atc.MinLandingGapNM"));
-		const float SpeedControlCm = FMath::Max(3.5f, (GapNM ? GapNM->GetFloat() : 5.f) + 0.5f) * 185200.f;
+		// Phase 3 (B11): in LVP and on snow the weather's larger gap (UTrafficSubsystem::WeatherLandingGapNM)
+		const float SpeedControlCm = FMath::Max3(3.5f, (GapNM ? GapNM->GetFloat() : 5.f) + 0.5f, Traffic ? Traffic->WeatherLandingGapNM + 0.5f : 0.f) * 185200.f;
 		for (AActor* Actor : Traffic ? Traffic->GetAllAircraft() : TArray<AActor*>())
 		{
 			const AATCAircraft* Ahead = Cast<AATCAircraft>(Actor);
@@ -1227,14 +1228,21 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 		const float Left = FMath::Max(RolloutCm + LandingToGoCm, 500.f);
 		const float ExitNeed = FMath::Max((FMath::Square(LandingSpeedCms) - FMath::Square(RolloutEndSpeedCms)) / (2.f * Left), 0.f);
 		const bool bHeavy = AircraftType && AircraftType->WakeCategory >= EWakeCategory::Heavy;
-		const float ExitBrake = 140.f;
-		const float Autobrake = (bHeavy ? 150.f : 180.f) * (LandingStyle == ELandingStyle::Firm ? 1.25f : LandingStyle == ELandingStyle::Butter ? 0.85f : 1.f);
+		// Phase 3 (B11): a wet or snowy runway brakes less (UTrafficSubsystem::BrakingFactor, from the weather)
+		const UTrafficSubsystem* Surface = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+		const float Grip = Surface ? Surface->BrakingFactor : 1.f;
+		const float ExitBrake = 140.f * Grip;
+		const float Autobrake = (bHeavy ? 150.f : 180.f) * Grip * (LandingStyle == ELandingStyle::Firm ? 1.25f : LandingStyle == ELandingStyle::Butter ? 0.85f : 1.f);
 		const bool bLastBraking = ExitNeed >= ExitBrake;
-		const float Target = bLastBraking ? FMath::Min(ExitNeed, 380.f) : LandingSpeedCms > RollSpeedCms ? FMath::Max(ExitNeed, Autobrake) : 0.f;
+		const float Target = bLastBraking ? FMath::Min(ExitNeed, 380.f * Grip) : LandingSpeedCms > RollSpeedCms ? FMath::Max(ExitNeed, Autobrake) : 0.f;
 		const float First = PitchDeg > 0.6f ? FMath::Max(FMath::Min(Target, 70.f), 0.6f * Target) : Target;
 		BrakeCms2 = FMath::FInterpConstantTo(BrakeCms2, First, DeltaSeconds, (bHeavy ? 60.f : 90.f) + 0.5f * FMath::Max(Target - 200.f, 0.f));
 		const float Floor = bLastBraking ? RolloutEndSpeedCms : FMath::Min(RollSpeedCms, LandingSpeedCms);
 		LandingSpeedCms = FMath::Max(LandingSpeedCms - BrakeCms2 * DeltaSeconds, Floor);
+		// Phase 3 (B6): when it is through 80 and 60 kt
+		const float Time = GetWorld()->GetTimeSeconds();
+		RolloutStats.At80Kt = RolloutStats.At80Kt < 0.f && LandingSpeedCms < 80.f * ATCUnits::KnotsToCms ? Time : RolloutStats.At80Kt;
+		RolloutStats.At60Kt = RolloutStats.At60Kt < 0.f && LandingSpeedCms < 60.f * ATCUnits::KnotsToCms ? Time : RolloutStats.At60Kt;
 		const float Pickup = FMath::Max(30.f * ATCUnits::KnotsToCms, RolloutEndSpeedCms);
 		if (!bLastBraking && LandingSpeedCms < Pickup && Left > (FMath::Square(Pickup) - FMath::Square(RolloutEndSpeedCms)) / (2.f * ExitBrake) + 30000.f)
 		{
@@ -1264,6 +1272,11 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 				Next = Behind;
 			}
 		}
+		RolloutStats = FRolloutStats();
+		RolloutStats.TouchdownAt = GetWorld()->GetTimeSeconds();
+		RolloutStats.TouchdownKt = LandingSpeedCms / ATCUnits::KnotsToCms;
+		RolloutStats.ToExitM = (RolloutCm + FMath::Max(LandingToGoCm, 0.f)) / 100.f;
+		RolloutStats.BrakingFactor = Traffic ? Traffic->BrakingFactor : 1.f;
 		UE_LOG(LogATC, Display, TEXT("%s touchdown, landing gap: %s"), *Identity->Callsign.ToString(),
 			Next ? *FString::Printf(TEXT("%s %.1f NM behind"), *Next->Identity->Callsign.ToString(), Next->LandingToGoCm / 185200.f) : TEXT("nobody behind on this final"));
 	}
@@ -1426,6 +1439,8 @@ void AATCAircraft::TickLanding(float DeltaSeconds)
 		TaxiController->bPriority = true;
 		TaxiController->StartTaxiOnLane(Route, Lane, LandingStartCm, LandingEndCm);
 		Movement->TakeOver(LandingSpeedCms, -BrakeCms2);
+		RolloutStats.TurnOffAt = GetWorld()->GetTimeSeconds();
+		RolloutStats.TurnOffKt = LandingSpeedCms / ATCUnits::KnotsToCms;
 		UE_LOG(LogATC, Display, TEXT("%s landed, rolling out at %.0f kt onto %s"), *Identity->Callsign.ToString(),
 			LandingSpeedCms / ATCUnits::KnotsToCms, *Lane->RouteTag.ToString());
 		Report(TAG_ATC_Event_Traffic_Landed, Lane->RouteTag.ToString());

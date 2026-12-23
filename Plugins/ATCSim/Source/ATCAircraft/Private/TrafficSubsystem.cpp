@@ -16,6 +16,15 @@
 #include "TaxiRules.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
+#include "GroundObstacles.h"
+
+static TAutoConsoleVariable<int32> CVarBrakingExits(TEXT("atc.BrakingExits"), 1,
+	TEXT("Phase 3 (B6): a landing's own exit from its braking: the first one it can make at exit speed from its touchdown speed, braking for its type ")
+	TEXT("and the runway's grip (wet, snow), high-speed exits first. 0 = the old choice, a fixed share of the runway (57 % narrow-body, 70 % wide-body)"));
+
+static TAutoConsoleVariable<int32> CVarPushbackStaticCheck(TEXT("atc.PushbackStaticCheck"), 1,
+	TEXT("Phase 2 B10: a departure takes a way out whose pushback stays clear of buildings, jet bridges and masts (the static world), when there is one; "
+		"else the cheapest, with a warning in the log. 0: off"));
 
 static TAutoConsoleVariable<int32> CVarDynamicRoutes(TEXT("atc.DynamicRoutes"), 1,
 	TEXT("1 (default): taxi routes worked out over the taxi network, one temporary spline per aircraft: departures from their pushback to the runway, ")
@@ -545,21 +554,29 @@ FPlannedDeparture UTrafficSubsystem::PlanDepartureFromStand(const AStand* Stand,
 	Request.LandingRunway = Landing ? Landing->Ref : NAME_None;
 
 	// The stand's own pushback: the taxi starts where it ends, the nose against the way the tug pushed it
-	FTaxiPlan Best;
-	FVector BestFrom = FVector::ZeroVector;
-	FVector2D BestHeading = FVector2D::ZeroVector;
-	float BestScore = TNumericLimits<float>::Max();
-	const FTaxiPushback* BestPush = nullptr;
+	// Every way out that has a plan, cheapest first: when the cheapest has a bend the type cannot steer (Phase 2 B9), the next
+	struct FWayOut
+	{
+		FTaxiPlan Plan;
+		FVector From = FVector::ZeroVector;
+		FVector2D Heading = FVector2D::ZeroVector;
+		float Score = 0.f;
+		int32 Push = INDEX_NONE;   // index in Pushes, INDEX_NONE = the stand's own (Fixed)
+		FString Blocked;           // what the pushback would hit (a building, a jet bridge, a mast): only when nothing else is clear
+	};
+	TArray<FWayOut> WaysOut;
 	if (Fixed)
 	{
-		BestFrom = Fixed->GetLocationAt(Fixed->GetLength());
-		BestHeading = -FVector2D(BestFrom - Fixed->GetLocationAt(Fixed->GetLength() - 200.f)).GetSafeNormal();
-		Best = ATCTaxiPlanner::PlanDeparture(*Graph, Request, BestFrom, BestHeading, End);
-		if (Best.IsValid())
+		FWayOut Way;
+		Way.From = Fixed->GetLocationAt(Fixed->GetLength());
+		Way.Heading = -FVector2D(Way.From - Fixed->GetLocationAt(Fixed->GetLength() - 200.f)).GetSafeNormal();
+		Way.Plan = ATCTaxiPlanner::PlanDeparture(*Graph, Request, Way.From, Way.Heading, End);
+		if (Way.Plan.IsValid())
 		{
 			// The planner's own must be 100 m cheaper: the stand's pushback was built for it, round the parked models too
-			BestScore = Best.Cost + Fixed->GetLength() - 10000.f;
-			Result.FixedTaxiM = Best.LengthCm / 100.f;
+			Way.Score = Way.Plan.Cost + Fixed->GetLength() - 10000.f;
+			Result.FixedTaxiM = Way.Plan.LengthCm / 100.f;
+			WaysOut.Add(Way);
 		}
 	}
 	// The planner's: the nose either way along the taxilane behind the stand
@@ -577,35 +594,81 @@ FPlannedDeparture UTrafficSubsystem::PlanDepartureFromStand(const AStand* Stand,
 		}
 		Pushes = ATCTaxiPlanner::Pushbacks(*Graph, Stand->GetParkingTransform(), Type ? Type->GetWheelbaseCm() : 1560.f, Others);
 	}
-	for (const FTaxiPushback& Push : Pushes)
+	for (int32 PushIndex = 0; PushIndex < Pushes.Num(); ++PushIndex)
 	{
-		const FTaxiPlan Plan = ATCTaxiPlanner::PlanDeparture(*Graph, Request, Push.Points.Last(), Push.TaxiHeading, End);
+		const FTaxiPushback& Push = Pushes[PushIndex];
+		FWayOut Way;
+		Way.Plan = ATCTaxiPlanner::PlanDeparture(*Graph, Request, Push.Points.Last(), Push.TaxiHeading, End);
 		float PushLength = 0.f;
 		for (int32 Index = 1; Index < Push.Points.Num(); ++Index)
 		{
 			PushLength += FVector::Dist2D(Push.Points[Index - 1], Push.Points[Index]);
 		}
-		if (Plan.IsValid() && Plan.Cost + PushLength < BestScore)
+		if (Way.Plan.IsValid())
 		{
-			Best = Plan;
-			BestScore = Plan.Cost + PushLength;
-			BestFrom = Push.Points.Last();
-			BestHeading = Push.TaxiHeading;
-			BestPush = &Push;
+			Way.Score = Way.Plan.Cost + PushLength;
+			Way.From = Push.Points.Last();
+			Way.Heading = Push.TaxiHeading;
+			Way.Push = PushIndex;
+			WaysOut.Add(Way);
 		}
 	}
-	if (!Best.IsValid())
+	// No pushback into a building, a jet bridge or a mast (Phase 2 B10): the ways whose pushback is clear of the static world first
+	if (CVarPushbackStaticCheck.GetValueOnGameThread() > 0)
+	{
+		const float Wheelbase = Type ? Type->GetWheelbaseCm() : 1560.f;
+		for (FWayOut& Way : WaysOut)
+		{
+			TArray<FVector> Points;
+			if (Way.Push != INDEX_NONE)
+			{
+				Points = Pushes[Way.Push].Points;
+			}
+			else if (Fixed)
+			{
+				for (float Distance = 0.f; Distance < Fixed->GetLength() + 199.f; Distance += 200.f)
+				{
+					Points.Add(Fixed->GetLocationAt(FMath::Min(Distance, Fixed->GetLength())));
+				}
+			}
+			TArray<FTransform> Poses;
+			UGroundObstacleSubsystem::PushbackPoses(Points, Wheelbase, 200.f, Poses);
+			FGroundObstacleHit Hit;
+			if (UGroundObstacleSubsystem::FindStaticInSweep(GetWorld(), Type, Poses, 100.f, nullptr, Hit))
+			{
+				Way.Blocked = FString::Printf(TEXT("its %s would touch %s %.0f m into the pushback"), *Hit.Part, *Hit.What, Hit.Pose * 2.f);
+			}
+		}
+	}
+	WaysOut.StableSort([](const FWayOut& A, const FWayOut& B) { return A.Blocked.IsEmpty() != B.Blocked.IsEmpty() ? A.Blocked.IsEmpty() : A.Score < B.Score; });
+	if (WaysOut.Num() > 0 && !WaysOut[0].Blocked.IsEmpty())
+	{
+		UE_LOG(LogATC, Warning, TEXT("Pushback from %s for %s: every way out touches something; the cheapest: %s"), *Stand->StandTag.ToString(),
+			Type ? *Type->ICAOType.ToString() : TEXT("?"), *WaysOut[0].Blocked);
+	}
+	const FTaxiPushback* BestPush = nullptr;
+	FVector2D BestHeading = FVector2D::ZeroVector;
+	for (const FWayOut& Way : WaysOut)
+	{
+		FTaxiRouteSpec Spec;
+		Spec.Tag = RouteTag;
+		Spec.Type = Type;
+		Spec.From = Way.From;
+		Spec.FromHeading = Way.Heading;
+		Spec.TakeoffEnd = End;
+		Result.Taxi = ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Way.Plan, Spec);
+		if (Result.Taxi)
+		{
+			Result.TaxiM = Way.Plan.LengthCm / 100.f;
+			BestPush = Way.Push != INDEX_NONE ? &Pushes[Way.Push] : nullptr;
+			BestHeading = Way.Heading;
+			break;
+		}
+	}
+	if (!Result.Taxi)
 	{
 		return Result;
 	}
-	FTaxiRouteSpec Spec;
-	Spec.Tag = RouteTag;
-	Spec.Type = Type;
-	Spec.From = BestFrom;
-	Spec.FromHeading = BestHeading;
-	Spec.TakeoffEnd = End;
-	Result.Taxi = ATCTaxiPlanner::SpawnRoute(GetWorld(), *Graph, Best, Spec);
-	Result.TaxiM = Best.LengthCm / 100.f;
 	Result.Push = Fixed;
 	if (Result.Taxi && BestPush)
 	{
@@ -874,7 +937,21 @@ namespace
 		OutHeading = bLeadIn ? FVector2D(Park.GetRotation().GetForwardVector()) : FVector2D::ZeroVector;
 		return true;
 	}
+
+	/**
+	 * Further goals for a stand whose node lies at the taxilane end of its lead-in line, behind the place where the turn
+	 * from the taxilane joins that line (Phase 2 B7, 22-12-2026: Y74's node is reached facing the stand only from A25N
+	 * westbound, a dead end at Y71, so no landing had a way there). The nodes of its own lead-in line between its node and
+	 * the parking place (at least 15 m behind where the main gear parks), nearer to it than its node. Only asked when no way
+	 * to its node was found, so other stands keep their routes.
+	 */
+	TArray<int32> LeadInGoals(const UTaxiGraphData* Graph, int32 Goal, const FTransform& Park)
+	{
+		return Graph ? ATCTaxiPlanner::LeadInGoals(*Graph, Goal, Park) : TArray<int32>();
+	}
 }
+
+int32 UTrafficSubsystem::LeadInGoalsUsed = 0;
 
 FPlannedDeparture UTrafficSubsystem::PlanTowToStand(const FTransform& Place, FGameplayTag StandTag, FGameplayTag Tag, const UAircraftTypeData* Type, FString* OutWhy)
 {
@@ -941,6 +1018,38 @@ FPlannedDeparture UTrafficSubsystem::PlanTowToStand(const FTransform& Place, FGa
 				break;
 			}
 		}
+	}
+	// None to its node: also onto its own lead-in line further on (B7)
+	const TArray<int32> MoreGoals = BestPush == INDEX_NONE && Pushes.Num() > 0 ? LeadInGoals(Graph, Goal, Park) : TArray<int32>();
+	for (int32 Index = 0; Index < Pushes.Num() && MoreGoals.Num() > 0; ++Index)
+	{
+		const FTaxiPushback& Push = Pushes[Index];
+		if (Push.Points.Num() < 2)
+		{
+			continue;
+		}
+		Request.GoalNodes = { Goal };
+		Request.GoalNodes.Append(MoreGoals);
+		const FVector2D Ahead = Push.TaxiHeading.GetSafeNormal();
+		for (float Metres = 0.f; Metres <= 60.f; Metres += 5.f)
+		{
+			Request.Start = Graph->Locate(Push.Points.Last() + FVector(Ahead, 0.0) * Metres * 100.f, Ahead, 400.f);
+			const FTaxiPlan Plan = Request.Start.IsValid() ? ATCTaxiPlanner::FindRoute(*Graph, Request) : FTaxiPlan();
+			if (Plan.IsValid())
+			{
+				if (Plan.Cost < BestScore)
+				{
+					BestScore = Plan.Cost;
+					Best = Plan;
+					BestPush = Index;
+				}
+				break;
+			}
+		}
+	}
+	if (BestPush != INDEX_NONE && MoreGoals.Num() > 0)
+	{
+		++LeadInGoalsUsed;
 	}
 	if (BestPush == INDEX_NONE)
 	{
@@ -1273,7 +1382,33 @@ TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, 
 		const double Vacated = Choices[Index][0].VacatedCm;
 		return FMath::Abs(Vacated - Best) + (Vacated >= From && Vacated <= To ? 0.0 : 1e7);
 	};
-	Order.Sort([&Score](int32 A, int32 B) { return Score(A) < Score(B); });
+	// Phase 3 (B6): by its braking instead. Touchdown speed from its type (about 5 kt under the approach speed), braking for its
+	// type (ATCRunwayOps::PlannedDecelMs2, an assumption) times the runway's grip, 2.5 s before the brakes work (their ramp-up); a
+	// high-speed exit (angled: 120 m or more from the turn-off to clear of the runway) at the rollout's exit speed (30 kt), a
+	// right-angle one at 15 kt. The first one it makes; a high-speed one up to 300 m further on before a right-angle one
+	TMap<int32, double> BrakingScore;
+	if (CVarBrakingExits.GetValueOnGameThread() != 0)
+	{
+		const float TouchdownKt = (Type && Type->ApproachSpeedKt > 0.f ? Type->ApproachSpeedKt : 140.f) - 5.f;
+		const bool bHeavy = Type && Type->WakeCategory >= EWakeCategory::Heavy;
+		const float Decel = ATCRunwayOps::PlannedDecelMs2(bHeavy) * BrakingFactor;
+		for (int32 Index = 0; Index < Choices.Num(); ++Index)
+		{
+			const FTaxiRunwayExit& Exit = Choices[Index][0];
+			const bool bRapid = Exit.VacatedCm - Exit.TurnOffCm >= 12000.f;
+			const float Needed = ATCRunwayOps::StoppingDistanceCm(TouchdownKt, bRapid ? 30.f : 15.f, Decel, 2.5f);
+			const double Spare = Exit.TurnOffCm - (Touchdown + Needed);
+			BrakingScore.Add(Index, Spare >= 0.0 ? Exit.TurnOffCm + (bRapid ? 0.0 : 30000.0) : 1e8 - Spare);
+		}
+	}
+	if (BrakingScore.Num() > 0)
+	{
+		Order.Sort([&BrakingScore](int32 A, int32 B) { return BrakingScore[A] < BrakingScore[B]; });
+	}
+	else
+	{
+		Order.Sort([&Score](int32 A, int32 B) { return Score(A) < Score(B); });
+	}
 	int32 Own = INDEX_NONE;
 	for (const int32 Index : Order)
 	{
@@ -1282,6 +1417,25 @@ TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, 
 			Landing.Add(Route);
 			Own = Index;
 			break;
+		}
+	}
+	if (Own == INDEX_NONE)
+	{
+		// None to its node: also onto its own lead-in line further on (B7: Y74)
+		const TArray<int32> MoreGoals = LeadInGoals(Graph, Goal, Park);
+		if (MoreGoals.Num() > 0)
+		{
+			Request.GoalNodes.Append(MoreGoals);
+			for (const int32 Index : Order)
+			{
+				if (ATaxiRoute* Route = PlanChoice(Index))
+				{
+					Landing.Add(Route);
+					Own = Index;
+					++LeadInGoalsUsed;
+					break;
+				}
+			}
 		}
 	}
 	if (Own == INDEX_NONE)
@@ -1328,4 +1482,27 @@ TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, 
 		bWide ? TEXT("wide-body") : TEXT("narrow-body"), Landing[0]->GetLength() / 100.f, Others.IsEmpty() ? TEXT("none") : *Others, Plans,
 		(FPlatformTime::Seconds() - StartSeconds) * 1000.0, SearchSeconds * 1000.0));
 	return Landing;
+}
+
+void UTrafficSubsystem::UpdateWeatherOps()
+{
+	// Phase 3 (B11): the weather turned into what it means for the operation; the runways (ATrafficDirector), the landings
+	// (braking, the landing gap) and taxiing read it. Called when the weather is copied in (every 2 s), never per frame
+	const UATCRunwayOpsSettings& Settings = *GetDefault<UATCRunwayOpsSettings>();
+	const ELvpPhase OldLvp = Lvp;
+	const ERunwayCondition OldCondition = RunwayCondition;
+	Lvp = ATCRunwayOps::LvpPhase(VisibilityM, CloudBaseFt, Settings);
+	Visibility = ATCRunwayOps::VisibilityClass(VisibilityM, CloudBaseFt, Settings);
+	RunwayCondition = ATCRunwayOps::Condition(bSnowing, SnowCover, Wetness, RainRate, Settings);
+	bWetRunway = RunwayCondition != ERunwayCondition::Dry;
+	BrakingFactor = ATCRunwayOps::BrakingFactor(RunwayCondition, Settings);
+	WeatherLandingGapNM = ATCRunwayOps::LandingGapNM(Lvp, RunwayCondition, Settings);
+	WeatherTaxiCapKt = ATCRunwayOps::TaxiCapKt(Lvp, Settings);
+	if (Lvp != OldLvp || RunwayCondition != OldCondition)
+	{
+		UE_LOG(LogATC, Display, TEXT("Weather operations: %s, visibility %.0f m (%s), cloud base %.0f ft, runways %s: braking x%.2f, landing gap at least %s, taxi %s"),
+			ATCRunwayOps::Name(Lvp), VisibilityM, ATCRunwayOps::Name(Visibility), CloudBaseFt, ATCRunwayOps::Name(RunwayCondition), BrakingFactor,
+			WeatherLandingGapNM > 0.f ? *FString::Printf(TEXT("%.0f NM"), WeatherLandingGapNM) : TEXT("normal"),
+			WeatherTaxiCapKt > 0.f ? *FString::Printf(TEXT("at most %.0f kt"), WeatherTaxiCapKt) : TEXT("normal"));
+	}
 }

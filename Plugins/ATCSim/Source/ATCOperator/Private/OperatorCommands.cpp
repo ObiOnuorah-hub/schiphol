@@ -286,6 +286,12 @@ namespace
 			Say(TEXT("time ") + Sub->DescribeTime());
 			return;
 		}
+		if (What == TEXT("visibility"))
+		{
+			Sub->SetVisibility(FCString::Atof(*A1));
+			Say(TEXT("weather ") + Sub->DescribeWeather());
+			return;
+		}
 		if (What == TEXT("wind"))
 		{
 			Sub->SetWind(FCString::Atof(*A1), FCString::Atof(*A2));
@@ -297,6 +303,12 @@ namespace
 			if (A1.IsEmpty() || A1.Equals(TEXT("list"), ESearchCase::IgnoreCase))
 			{
 				Say(FString::Printf(TEXT("in use %s, preset %s, presets: %s"), *Sub->DescribeRunways(), *Sub->GetRunwayPreset(), *FString::Join(Sub->GetRunwayPresets(), TEXT(", "))));
+				TArray<FString> Status;
+				Sub->DescribeRunwayStatus().ParseIntoArray(Status, TEXT("\n"));
+				for (const FString& Line : Status)
+				{
+					Say(TEXT("status ") + Line);
+				}
 				for (const FString& Strip : UOperatorSubsystem::GetRunwayStrips())
 				{
 					Say(FString::Printf(TEXT("runway %s: %s"), *Strip, *Sub->DescribeRunway(Strip)));
