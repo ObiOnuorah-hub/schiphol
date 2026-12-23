@@ -108,6 +108,9 @@ public:
 
 	bool IsPanelShown() const;
 
+	/** Camera pictures rendered since the start (the performance monitor counts them per frame). */
+	uint64 GetCaptureCount() const { return CaptureTotal; }
+
 	/** The instructor panel as a picture in Saved/Screenshots/ATC (a screenshot of the window may leave the widgets out). */
 	void SavePanelImage(const FString& Name);
 
@@ -235,6 +238,7 @@ private:
 	TObjectPtr<UGMICameraPanel> Panel;
 
 	double LastTickTime = 0.0;
+	uint64 CaptureTotal = 0;
 	/**
 	 * The pigeon on the tower camera (ACameraPigeon): from PigeonFrom (30 to 180 s after the start) at the first moment its
 	 * screen is looked at, at the latest PigeonLatest (180 s); once per session.

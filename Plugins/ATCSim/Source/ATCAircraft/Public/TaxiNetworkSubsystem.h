@@ -90,6 +90,8 @@ public:
 
 	/** Build everything again at the next request (claims are kept). */
 	void MarkDirty() { bDirty = true; }
+	/** True until the next full build (for the tests: taking a route away does not need one). */
+	bool IsDirty() const { return bDirty; }
 
 	/**
 	 * A route came during play (a planned route): it is sampled and only the places near it are worked out again,
@@ -370,6 +372,14 @@ private:
 	float SampleCm(int32 Local) const;
 	/** -1: Track does not pass through Sample; 0: it does, the same way; 1: it does, the opposite way. */
 	int32 Relation(int32 Sample, int32 Track) const;
+	/**
+	 * For a route of the full build (it has no FAddedTrack): the samples of the other routes it told something, looked up
+	 * now. Known: every sample within the two-way radius of it (a pair or a coincidence with it can only be there).
+	 * Crossed: the samples it crosses (the full build's rule, from its side).
+	 */
+	FAddedTrack FindTouched(int32 TrackIndex) const;
+	/** Is Sample crossed by a route of the full build other than Without? The full build's rule, the routes there now. */
+	bool CrossedByBase(int32 Sample, int32 Without) const;
 	/**
 	 * Could aircraft at these two samples, this wide (half widths), touch? On one piece of taxiway the claims themselves
 	 * hold the bodies along the line, so there only the same place counts, either way.

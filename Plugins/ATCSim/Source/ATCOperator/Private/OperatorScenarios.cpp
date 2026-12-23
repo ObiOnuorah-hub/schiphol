@@ -805,6 +805,10 @@ bool UOperatorSubsystem::SetDensity(EOperatorDensity Density, FString* OutWhy)
 	{
 		Message(FString::Printf(TEXT("Density %s: %s"), ATCOperator::DensityName(Density), *Why), true);
 	}
+	else if (Density != EOperatorDensity::Keep)
+	{
+		CurrentDensity = Density;
+	}
 	if (OutWhy)
 	{
 		*OutWhy = Why;

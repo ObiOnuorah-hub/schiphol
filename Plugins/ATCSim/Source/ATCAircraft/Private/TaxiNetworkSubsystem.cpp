@@ -101,19 +101,6 @@ namespace
 		const double GapY = FMath::Max3(0.0, Cell.Y * double(Size) - Location.Y, Location.Y - (Cell.Y + 1) * double(Size));
 		return GapX * GapX + GapY * GapY <= (Radius + 1.0) * (Radius + 1.0);
 	}
-
-	/** Direction bin of 22.5 degrees (0..15). */
-	int32 DirectionBin(const FVector& Direction)
-	{
-		const float Angle = FMath::Fmod(FMath::Atan2(Direction.Y, Direction.X) + 2.f * PI, 2.f * PI);
-		return FMath::Clamp(FMath::FloorToInt(Angle / (PI / 8.f)), 0, 15);
-	}
-
-	/** The bins of Bin + Offset and its two neighbours. */
-	uint16 BinsAround(int32 Bin, int32 Offset)
-	{
-		return uint16((1 << ((Bin + Offset + 15) % 16)) | (1 << ((Bin + Offset) % 16)) | (1 << ((Bin + Offset + 1) % 16)));
-	}
 }
 
 static TAutoConsoleVariable<float> CVarNetworkAddMs(TEXT("atc.NetworkAddMs"), 1.5f,
@@ -197,6 +184,88 @@ int32 UTaxiNetworkSubsystem::Relation(int32 Sample, int32 Track) const
 		}
 	}
 	return -1;
+}
+
+UTaxiNetworkSubsystem::FAddedTrack UTaxiNetworkSubsystem::FindTouched(int32 TrackIndex) const
+{
+	const FTrack& Track = Tracks[TrackIndex];
+	const float CrossCos = FMath::Cos(FMath::DegreesToRadians(10.f));
+	const int32 Range = FMath::CeilToInt(TwoWayRadiusCm / CoarseCm);
+	FAddedTrack Touched;
+	TBitArray<> InKnown(false, Samples.Num());
+	TBitArray<> InCrossed(false, Samples.Num());
+	for (int32 Local = 0; Local < Track.Num; ++Local)
+	{
+		const int32 Index = Track.First + Local;
+		const FSample& Mine = Samples[Index];
+		const FIntPoint Center = CellOf(Mine.Location, CoarseCm);
+		for (int32 X = -Range; X <= Range; ++X)
+		{
+			for (int32 Y = -Range; Y <= Range; ++Y)
+			{
+				const TArray<int32>* Cell = CellInReach(Mine.Location, Center + FIntPoint(X, Y), CoarseCm, TwoWayRadiusCm) ? CoarseGrid.Find(Center + FIntPoint(X, Y)) : nullptr;
+				if (!Cell)
+				{
+					continue;
+				}
+				for (const int32 Other : *Cell)
+				{
+					const int32 OtherTrack = SampleTrack[Other];
+					const float DistanceSquared = FVector::DistSquared2D(Mine.Location, Samples[Other].Location);
+					if (OtherTrack == TrackIndex || Tracks[OtherTrack].bGone || DistanceSquared > TwoWayRadiusCm * TwoWayRadiusCm)
+					{
+						continue;
+					}
+					// A pair the other way or the same piece of taxiway (the full build's rules; both work both ways round)
+					const float Dot = Mine.Direction | Samples[Other].Direction;
+					const bool bClose = DistanceSquared < CoincideCm * CoincideCm;
+					if (!InKnown[Other] && (Dot <= (bClose ? SameLaneDot : ParallelDot) || (DistanceSquared <= CoincideCm * CoincideCm && FMath::Abs(Dot) >= 0.9f)))
+					{
+						InKnown[Other] = true;
+						Touched.Known.Add(Other);
+					}
+					// It crosses that sample where that route does not run through it here
+					if (!InCrossed[Other] && DistanceSquared < CrossingRadiusCm * CrossingRadiusCm && FMath::Abs(Dot) < CrossCos && Relation(Index, OtherTrack) < 0)
+					{
+						InCrossed[Other] = true;
+						Touched.Crossed.Add(Other);
+					}
+				}
+			}
+		}
+	}
+	return Touched;
+}
+
+bool UTaxiNetworkSubsystem::CrossedByBase(int32 Sample, int32 Without) const
+{
+	const FSample& Mine = Samples[Sample];
+	const int32 MyTrack = SampleTrack[Sample];
+	const float CrossCos = FMath::Cos(FMath::DegreesToRadians(10.f));
+	const int32 Range = FMath::CeilToInt(CrossingRadiusCm / CoarseCm);
+	const FIntPoint Center = CellOf(Mine.Location, CoarseCm);
+	for (int32 X = -Range; X <= Range; ++X)
+	{
+		for (int32 Y = -Range; Y <= Range; ++Y)
+		{
+			const TArray<int32>* Cell = CellInReach(Mine.Location, Center + FIntPoint(X, Y), CoarseCm, CrossingRadiusCm) ? CoarseGrid.Find(Center + FIntPoint(X, Y)) : nullptr;
+			if (!Cell)
+			{
+				continue;
+			}
+			for (const int32 Other : *Cell)
+			{
+				const int32 OtherTrack = SampleTrack[Other];
+				if (OtherTrack != MyTrack && OtherTrack != Without && !Tracks[OtherTrack].bAdded && !Tracks[OtherTrack].bGone
+					&& FVector::DistSquared2D(Mine.Location, Samples[Other].Location) < CrossingRadiusCm * CrossingRadiusCm
+					&& FMath::Abs(Mine.Direction | Samples[Other].Direction) < CrossCos && Relation(Other, MyTrack) < 0)
+				{
+					return true;
+				}
+			}
+		}
+	}
+	return false;
 }
 
 static TAutoConsoleVariable<int32> CVarLogTwoWay(TEXT("atc.LogTwoWay"), 0,
@@ -394,19 +463,17 @@ void UTaxiNetworkSubsystem::Build()
 	}
 	CoincidentStart[Samples.Num()] = Coincident.Num();
 
-	// Two-way: another route close by the other way. Crossing: another taxiway at an angle within 50 m. Per coarse cell
-	// which directions pass, so stretches with only same-way traffic are skipped quickly
-	TMap<FIntPoint, uint16> CellDirections;
+	// Two-way: another route close by the other way. Crossing: another taxiway at an angle within 50 m. (Until 23-12-2026
+	// cells were skipped by the directions passing through them, 22.5 degrees each: that left out some pairs and crossings
+	// that a route added during play does find, so the network differed with how it was made. Builds are rare now)
 	for (int32 Index = 0; Index < Samples.Num(); ++Index)
 	{
-		const FIntPoint Cell = CellOf(Samples[Index].Location, CoarseCm);
-		CellDirections.FindOrAdd(Cell) |= uint16(1 << DirectionBin(Samples[Index].Direction));
-		CoarseGrid.FindOrAdd(Cell).Add(Index);
+		CoarseGrid.FindOrAdd(CellOf(Samples[Index].Location, CoarseCm)).Add(Index);
 	}
 	TArray<uint8> Flags;
 	Flags.SetNumZeroed(Samples.Num());
 	const float CrossCos = FMath::Cos(FMath::DegreesToRadians(10.f));
-	auto Find = [&](int32 Index, float Radius, uint16 Wanted, TFunctionRef<bool(int32)> Accept)
+	auto Find = [&](int32 Index, float Radius, TFunctionRef<bool(int32)> Accept)
 	{
 		const int32 Range = FMath::CeilToInt(Radius / CoarseCm);
 		const FIntPoint Center = CellOf(Samples[Index].Location, CoarseCm);
@@ -414,13 +481,12 @@ void UTaxiNetworkSubsystem::Build()
 		{
 			for (int32 Y = -Range; Y <= Range; ++Y)
 			{
-				const FIntPoint Key = Center + FIntPoint(X, Y);
-				const uint16* Directions = CellDirections.Find(Key);
-				if (!Directions || !(*Directions & Wanted))
+				const TArray<int32>* Cell = CoarseGrid.Find(Center + FIntPoint(X, Y));
+				if (!Cell)
 				{
 					continue;
 				}
-				for (int32 Other : CoarseGrid.FindChecked(Key))
+				for (int32 Other : *Cell)
 				{
 					if (SampleTrack[Other] != SampleTrack[Index] && FVector::DistSquared2D(Samples[Index].Location, Samples[Other].Location) < Radius * Radius
 						&& Accept(Other))
@@ -439,7 +505,6 @@ void UTaxiNetworkSubsystem::Build()
 	{
 		const FSample& Mine = Samples[Index];
 		const int32 MyTrack = SampleTrack[Index];
-		const int32 Bin = DirectionBin(Mine.Direction);
 		const FIntPoint Center = CellOf(Mine.Location, CoarseCm);
 		TArray<FOppositePair>& Pairs = PairsOf[Index];
 		TArray<float, TInlineAllocator<8>> PairDistance;
@@ -447,13 +512,12 @@ void UTaxiNetworkSubsystem::Build()
 		{
 			for (int32 Y = -TwoWayRange; Y <= TwoWayRange; ++Y)
 			{
-				const FIntPoint Key = Center + FIntPoint(X, Y);
-				const uint16* Directions = CellDirections.Find(Key);
-				if (!Directions || !(*Directions & BinsAround(Bin, 8)))
+				const TArray<int32>* Cell = CoarseGrid.Find(Center + FIntPoint(X, Y));
+				if (!Cell)
 				{
 					continue;
 				}
-				for (int32 Other : CoarseGrid.FindChecked(Key))
+				for (int32 Other : *Cell)
 				{
 					const float DistanceSquared = FVector::DistSquared2D(Mine.Location, Samples[Other].Location);
 					const float Dot = Mine.Direction | Samples[Other].Direction;
@@ -478,7 +542,7 @@ void UTaxiNetworkSubsystem::Build()
 		}
 		// Another taxiway at more than 10 degrees: a crossing, or a junction where two come together. A route that bends
 		// away from this one where it still runs through it is a shared curve, not a crossing
-		const bool bCrossing = Find(Index, CrossingRadiusCm, uint16(~((1 << Bin) | (1 << ((Bin + 8) % 16)))),
+		const bool bCrossing = Find(Index, CrossingRadiusCm,
 			[&](int32 Other) { return FMath::Abs(Mine.Direction | Samples[Other].Direction) < CrossCos && Relation(Other, MyTrack) < 0; });
 		Flags[Index] = (Pairs.Num() > 0 ? 1 : 0) | (bCrossing ? 2 : 0);
 	}
@@ -856,7 +920,7 @@ bool UTaxiNetworkSubsystem::KeepsDistance(const TObjectKey<AActor>& Me, const FC
 		Through.Reset();
 		for (int32 Entry = CoincidentStart[Sample]; Entry < CoincidentStart[Sample + 1]; ++Entry)
 		{
-			if (!Coincident[Entry].bOpposite)
+			if (!Coincident[Entry].bOpposite && Coincident[Entry].Track != INDEX_NONE)
 			{
 				Through.Add(Coincident[Entry]);
 			}
@@ -2394,16 +2458,31 @@ void UTaxiNetworkSubsystem::RemoveRoute(ATaxiRoute* Route)
 	{
 		return;
 	}
-	const FAddedTrack* Info = AddedTracks.Find(TrackIndex);
-	if (!Info)
+	if (GetWorld() && GetWorld()->bIsTearingDown)
 	{
-		MarkDirty();   // a route of the full build (or the world ends): build again at the next request
+		MarkDirty();   // the world ends: nothing to keep up to date
 		return;
 	}
 	const double StartSeconds = FPlatformTime::Seconds();
+	// A route of the full build has no list of what it told the others: looked up now. Until 23-12-2026 the whole network
+	// was built again instead, in one frame: when busy about every 20 s, 1.3 s on average and up to 3.6 s, a frozen
+	// picture in the headset (audit B2, Phase 4 long run)
+	const bool bOfBuild = !Tracks[TrackIndex].bAdded;
+	const FAddedTrack Touched = bOfBuild ? FindTouched(TrackIndex) : FAddedTrack();
+	const FAddedTrack* Info = bOfBuild ? &Touched : AddedTracks.Find(TrackIndex);
+	if (!Info)
+	{
+		MarkDirty();   // not expected: build again at the next request
+		return;
+	}
 	TArray<int32> Unpaired;
 	for (const int32 Sample : Info->Known)
 	{
+		// The full build's routes through a sample are one flat array: an entry of this route stays, pointing nowhere
+		for (int32 Entry = CoincidentStart[Sample]; bOfBuild && Entry < CoincidentStart[Sample + 1]; ++Entry)
+		{
+			Coincident[Entry].Track = Coincident[Entry].Track == TrackIndex ? int32(INDEX_NONE) : Coincident[Entry].Track;
+		}
 		if (TArray<FCoincident, TInlineAllocator<2>>* List = ExtraCoincident.Find(Sample))
 		{
 			List->RemoveAll([TrackIndex](const FCoincident& Entry) { return Entry.Track == TrackIndex; });
@@ -2419,7 +2498,15 @@ void UTaxiNetworkSubsystem::RemoveRoute(ATaxiRoute* Route)
 	}
 	for (const int32 Sample : Info->Crossed)
 	{
-		AddedCrossings[Sample] = AddedCrossings[Sample] > 0 ? AddedCrossings[Sample] - 1 : 0;
+		if (!bOfBuild)
+		{
+			AddedCrossings[Sample] = AddedCrossings[Sample] > 0 ? AddedCrossings[Sample] - 1 : 0;
+		}
+		else if (BaseCrossing[Sample])
+		{
+			// The full build only noted "crossed": still so by another of its routes?
+			BaseCrossing[Sample] = CrossedByBase(Sample, TrackIndex) ? 1 : 0;
+		}
 	}
 	// Only routes where a sample stops being two-way or a crossing are collected again; elsewhere the pairs with this
 	// route just leave their two-way stretches
@@ -2509,8 +2596,8 @@ void UTaxiNetworkSubsystem::RemoveRoute(ATaxiRoute* Route)
 	Refresh.Remove(TrackIndex);
 	RefreshTracks(Refresh);
 	CountFlags();
-	UE_LOG(LogATC, Display, TEXT("Taxi network: route %s removed (%d other routes collected again) in %.1f ms"), Route ? *Route->RouteTag.ToString() : TEXT("?"),
-		Refresh.Num(), (FPlatformTime::Seconds() - StartSeconds) * 1000.0);
+	UE_LOG(LogATC, Display, TEXT("Taxi network: route %s removed (%d other routes collected again%s) in %.1f ms"), Route ? *Route->RouteTag.ToString() : TEXT("?"),
+		Refresh.Num(), bOfBuild ? TEXT(", a route of the full build") : TEXT(""), (FPlatformTime::Seconds() - StartSeconds) * 1000.0);
 }
 
 void UTaxiNetworkSubsystem::RefreshTracks(const TSet<int32>& Refresh)
@@ -2633,6 +2720,10 @@ FString UTaxiNetworkSubsystem::Fingerprint(const ATaxiRoute* Route)
 		TArray<FString> Through;
 		for (int32 Entry = CoincidentStart[Sample]; Entry < CoincidentStart[Sample + 1]; ++Entry)
 		{
+			if (Coincident[Entry].Track == INDEX_NONE)
+			{
+				continue;   // a route of the full build taken away
+			}
 			Through.Add(FString::Printf(TEXT("%s:%d%s"), *NameOfTrack(Coincident[Entry].Track), Coincident[Entry].Local, Coincident[Entry].bOpposite ? TEXT("o") : TEXT("")));
 		}
 		if (const TArray<FCoincident, TInlineAllocator<2>>* Extra = ExtraCoincident.Find(Sample))

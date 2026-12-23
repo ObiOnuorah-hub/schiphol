@@ -298,6 +298,7 @@ bool UTaxiControllerComponent::StartTaxiOnLane(ATaxiRoute* NewRoute, ATaxiRoute*
 	TrafficAhead = nullptr;
 	CachedBlocker = nullptr;
 	CachedGap = BIG_NUMBER;
+	ObstaclesPassed.Reset();
 	TrafficRefresh = 0.f;
 	Authority = BIG_NUMBER;
 	ClaimBlocker = nullptr;
@@ -459,9 +460,12 @@ void UTaxiControllerComponent::CheckObstaclesAhead(UGroundObstacleSubsystem* Obs
 	// Left out: one it already passed after waiting, and what touches it where it stands now behind its main gear (it drives
 	// on) or standing ahead without it having come up to it (it was there first: reported once, by the look-ahead of others)
 	TSet<const AActor*> Ignore;
-	if (const AActor* Passed = ObstaclePassed.Get())
+	for (const TWeakObjectPtr<AActor>& Passed : ObstaclesPassed)
 	{
-		Ignore.Add(Passed);
+		if (Passed.IsValid())
+		{
+			Ignore.Add(Passed.Get());
+		}
 	}
 	const FVector Gear = GetOwner()->GetActorLocation();
 	FGroundObstacleHit Hit;
@@ -503,7 +507,7 @@ void UTaxiControllerComponent::CheckObstaclesAhead(UGroundObstacleSubsystem* Obs
 	{
 		++Obstacles->Stats.StandingInTheWay;
 		UE_LOG(LogATC, Warning, TEXT("Taxi look-ahead: %s waited 30 s for %s standing in its way (its %s): passes it"), GetOwner()->Implements<UAircraftInfo>() ? *IAircraftInfo::Execute_GetCallsign(GetOwner()).ToString() : *GetOwner()->GetName(), *Hit.What, *Hit.Part);
-		ObstaclePassed = Obstacle;
+		ObstaclesPassed.AddUnique(Obstacle);
 		ObstacleActor = nullptr;
 		return;
 	}

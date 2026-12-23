@@ -162,6 +162,7 @@ void ULightingRigComponent::SetSun(const FRotator& Rotation, float ElevationDeg,
 
 void ULightingRigComponent::SetWeather(const FWeatherState& State)
 {
+	bWeatherSinceCapture = true;
 	if (State.Precipitation != Weather.Precipitation)
 	{
 		bPrecipitationDirty = true;
@@ -296,16 +297,26 @@ void ULightingRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 		UpdatePrecipitation();
 	}
 
-	// A sky light without real-time capture is recaptured at most once per second
+	USkyLightComponent* SkyComponent = SkyLight ? SkyLight->GetLightComponent() : nullptr;
+
+	// A sky light without real-time capture is recaptured at most once per second, and only when the light changed
+	// noticeably: the sun is set every second, a capture renders the scene six more times (a hitch in a headset)
 	RecaptureTimer += DeltaTime;
-	if (bRecapturePending && RecaptureTimer >= 1.f && SkyLight)
+	if (bRecapturePending && RecaptureTimer >= 1.f && SkyComponent)
 	{
-		USkyLightComponent* SkyComponent = SkyLight->GetLightComponent();
-		if (!SkyComponent->bRealTimeCapture)
+		const bool bChanged = bWeatherSinceCapture || FMath::Abs(SunElevation - CapturedSunElevation) >= 0.5f
+			|| FMath::Abs(FRotator::NormalizeAxis(SunRotation.Yaw - CapturedSunYaw)) >= 2.f || FMath::Abs(Night - CapturedNight) >= 0.02f;
+		if (!SkyComponent->bRealTimeCapture && bChanged)
 		{
 			SkyComponent->RecaptureSky();
+			UE_LOG(LogATC, Verbose, TEXT("Sky light captured (sun %.1f deg, night %.2f%s)"), SunElevation, Night, bWeatherSinceCapture ? TEXT(", weather changed") : TEXT(""));
+			CapturedSunElevation = SunElevation;
+			CapturedSunYaw = SunRotation.Yaw;
+			CapturedNight = Night;
+			bWeatherSinceCapture = false;
 		}
 		bRecapturePending = false;
 		RecaptureTimer = 0.f;
 	}
 }
+

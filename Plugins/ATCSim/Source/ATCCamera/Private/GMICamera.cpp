@@ -18,6 +18,14 @@ static TAutoConsoleVariable<float> CVarCameraResolutionScale(TEXT("atc.CameraRes
 // looking at the tower screens at 3440x1440 went from about 6 to 2 % (the pictures are small on the screens)
 static TAutoConsoleVariable<int32> CVarCameraShadows(TEXT("atc.CameraShadows"), 0,
 	TEXT("1: camera pictures with the sun's shadows, 0: without (cheaper)"), ECVF_Default);
+// Phase 4 (23-12-2026), measured in Saved/Audit/Phase4_report_2026-12-23.md. Clouds: a picture with volumetric clouds
+// makes its frame slower; without them the slowest 1 % of the frames in emulated stereo went from 19.0 to 16.4 ms, so the
+// VR profile turns them off (the desktop showed no difference). GI: a picture also takes the map's post process volume
+// with its GI and reflections; off made no measurable difference on the desktop (10.15 vs 10.18 ms), so it stays on
+static TAutoConsoleVariable<int32> CVarCameraClouds(TEXT("atc.CameraClouds"), 1,
+	TEXT("1 (default): camera pictures with the volumetric clouds; 0: without (cheaper; the cameras mostly look at the ground)"), ECVF_Default);
+static TAutoConsoleVariable<int32> CVarCameraGI(TEXT("atc.CameraGI"), 1,
+	TEXT("1 (default): camera pictures with the global illumination and reflections of the view; 0: without (cheaper, flatter light)"), ECVF_Default);
 
 AGMICamera::AGMICamera()
 {
@@ -113,6 +121,12 @@ void AGMICamera::CaptureNow()
 	{
 		GetRenderTarget();   // follows atc.CameraResolutionScale
 		Capture->ShowFlags.SetDynamicShadows(CVarCameraShadows.GetValueOnGameThread() != 0);
+		Capture->ShowFlags.SetCloud(CVarCameraClouds.GetValueOnGameThread() != 0);
+		const bool bNoGI = CVarCameraGI.GetValueOnGameThread() == 0;
+		Capture->PostProcessSettings.bOverride_DynamicGlobalIlluminationMethod = bNoGI;
+		Capture->PostProcessSettings.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::None;
+		Capture->PostProcessSettings.bOverride_ReflectionMethod = bNoGI;
+		Capture->PostProcessSettings.ReflectionMethod = EReflectionMethod::None;
 		Capture->CaptureScene();
 		++CaptureCount;
 	}

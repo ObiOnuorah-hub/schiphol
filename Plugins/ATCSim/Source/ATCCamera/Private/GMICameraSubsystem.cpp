@@ -259,6 +259,7 @@ void UGMICameraSubsystem::Tick(float DeltaTime)
 	for (const int32 Index : Capture)
 	{
 		Tracked[Index].Camera->CaptureNow();
+		++CaptureTotal;
 	}
 	TickStats(Capture);
 }

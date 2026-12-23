@@ -137,6 +137,8 @@ namespace
 			FString Arrival;
 			int32 ArrivalsOk = 0, ArrivalsTried = 0;
 			float WorstAlignDeg = 0.f;
+			FString WorstAlignWhat;
+			FString WorstAlignPts;
 			bool bDiagnosed = false;
 			const FTransform Park = Stand->GetParkingTransform();
 			const FVector2D ParkForward = FVector2D(Park.GetRotation().GetForwardVector()).GetSafeNormal();
@@ -160,6 +162,22 @@ namespace
 					const ATaxiRoute* Own = Routes[0];
 					const FVector Dir = Own->GetDirectionAt(FMath::Max(Own->GetLength() - 500.f, 0.f));
 					const float AlignDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float(FVector2D::DotProduct(FVector2D(Dir).GetSafeNormal(), ParkForward)), -1.f, 1.f)));
+					if (AlignDeg > WorstAlignDeg)
+					{
+						// Where it ends and how it comes there: the heading 5, 15, 30 and 60 m before its end, against the stand's
+						auto YawAt = [Own](float BackM) { return FVector2D(Own->GetDirectionAt(FMath::Max(Own->GetLength() - BackM * 100.f, 0.f))).GetSafeNormal(); };
+						auto Deg = [](const FVector2D& V) { return FMath::RadiansToDegrees(FMath::Atan2(V.Y, V.X)); };
+						const FVector RouteEnd = Own->GetLocationAt(Own->GetLength());
+						WorstAlignWhat = FString::Printf(TEXT("from %s: ends %.1f m from the parking point (%.1f m beside its line); heading 5/15/30/60 m before the end %.0f/%.0f/%.0f/%.0f, stand %.0f"),
+							*End, FVector::Dist2D(RouteEnd, Park.GetLocation()) / 100.0, FMath::Abs(FVector2D::CrossProduct(ParkForward, FVector2D(RouteEnd - Park.GetLocation()))) / 100.0,
+							Deg(YawAt(5.f)), Deg(YawAt(15.f)), Deg(YawAt(30.f)), Deg(YawAt(60.f)), Deg(ParkForward));
+						WorstAlignPts.Reset();
+						for (const float Back : { 80.f, 60.f, 40.f, 20.f, 10.f, 0.f })
+						{
+							const FVector2D Rel(Own->GetLocationAt(FMath::Max(Own->GetLength() - Back * 100.f, 0.f)) - Park.GetLocation());
+							WorstAlignPts += FString::Printf(TEXT(" %.0f:(%.1f,%.1f)"), Back, FVector2D::DotProduct(Rel, ParkForward) / 100.0, FVector2D::CrossProduct(ParkForward, Rel) / 100.0);
+						}
+					}
 					WorstAlignDeg = FMath::Max(WorstAlignDeg, AlignDeg);
 					Arrival += FString::Printf(TEXT(" %s ok%s"), *End, UTrafficSubsystem::LeadInGoalsUsed > LeadInNow ? TEXT(" (onto its lead-in line further on)") : TEXT(""));
 				}
@@ -268,6 +286,27 @@ namespace
 			{
 				++Misaligned;
 				Reasons.Add(FString::Printf(TEXT("its arrival meets the stand %.0f degrees off its heading"), WorstAlignDeg));
+				UE_LOG(LogATC, Display, TEXT("CheckAllGates %s misaligned: arrival %s"), *Gate.Stand.ToString().RightChop(11), *WorstAlignWhat);
+				{
+					// Where it parks, the network's node of the stand and the route's last 80 m (m, map)
+					const UTaxiGraphData* Net = UTaxiGraphData::ForWorld(World);
+					const int32 StandNode = Net ? Net->FindStand(Gate.Stand.GetTagName()) : INDEX_NONE;
+					const FVector2D Fwd(Stand->GetParkingTransform().GetRotation().GetForwardVector());
+					FString Nodes;
+					if (StandNode != INDEX_NONE)
+					{
+						const FVector2D Rel(Net->Nodes[StandNode].Location - Stand->GetParkingTransform().GetLocation());
+						Nodes = FString::Printf(TEXT("node %.1f m ahead %.1f m beside;"), FVector2D::DotProduct(Rel, Fwd) / 100.0, FVector2D::CrossProduct(Fwd, Rel) / 100.0);
+						for (const int32 E : Net->Nodes[StandNode].Edges)
+						{
+							const FTaxiGraphEdge& Edge = Net->Edges[E];
+							Nodes += FString::Printf(TEXT(" edge kind %d shape %d %.0f m %d pts"), int32(Edge.Kind), int32(Edge.Shape), Edge.LengthCm / 100.0, Edge.Points.Num());
+						}
+					}
+					const FVector Here = Stand->GetParkingTransform().GetLocation();
+					UE_LOG(LogATC, Display, TEXT("CheckAllGates %s parks at %.0f %.0f m; %s route m before the end (ahead, beside):%s"), *Gate.Stand.ToString().RightChop(11),
+						Here.X / 100.0, Here.Y / 100.0, *Nodes, *WorstAlignPts);
+				}
 			}
 			FString Room = TEXT("ok");
 			{

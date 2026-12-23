@@ -1357,6 +1357,7 @@ TArray<ATaxiRoute*> UTrafficSubsystem::PlanLandingRoutes(FGameplayTag RouteTag, 
 			Spec.Type = Type;
 			Spec.TouchdownFromEndCm = Touchdown;
 			Spec.To = Park.GetLocation();
+			Spec.ToHeading = FVector2D(Park.GetRotation().GetForwardVector());
 			if (ATaxiRoute* Route = Plan.IsValid() ? ATCTaxiPlanner::SpawnLandingRoute(GetWorld(), *Graph, Plan, End, Spec) : nullptr)
 			{
 				return Route;

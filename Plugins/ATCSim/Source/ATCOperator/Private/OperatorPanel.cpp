@@ -867,6 +867,10 @@ void SOperatorPanel::Refresh()
 		*Status.Scenario, *Status.ScenarioState, *Status.Procedure, Status.Progress * 100.f, Seconds / 60, Seconds % 60,
 		*Status.Time, *Status.Weather, *Status.Runways, Status.Aircraft, Status.Vehicles,
 		Status.Events.Num() > 0 ? *(TEXT("\nEvents: ") + FString::Join(Status.Events, TEXT("; "))) : TEXT(""));
+	if (!Status.Performance.IsEmpty())
+	{
+		StatusLine += TEXT("\n") + Status.Performance;
+	}
 	StatusText->SetText(FText::FromString(StatusLine));
 	StatusText->SetColorAndOpacity(Status.bPaused ? OperatorStyle::Warning : OperatorStyle::Text);
 	const TArray<FString>& Messages = Sub->GetMessages();

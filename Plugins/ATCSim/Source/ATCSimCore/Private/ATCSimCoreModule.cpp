@@ -44,6 +44,26 @@ UATCSimSettings::UATCSimSettings()
 	// shadows (CSM) saved 0.9 ms but lose the sun's shadows on the cab's desks; cheaper VSM only 0.2 ms (measured 10-11-2026)
 	VRProfile.Add(TEXT("r.ScreenPercentage"), TEXT("80"));
 	VRProfile.Add(TEXT("r.SkyLight.RealTimeReflectionCapture.TimeSlice"), TEXT("1"));
+	// Phase 4 (23-12-2026): in emulated stereo at 3440x1440 on the GTX 1080 Ti the render thread was the limit, 3.3 ms of
+	// its 12.6 ms waiting for the visibility (occlusion query) results. Without them, two pairs of runs from the eye at the
+	// strip desk: frame 11.87 -> 11.09 ms, slowest 1 % 16.5 -> 13.7 ms, render thread 11.9 -> 7.9 ms, GPU 10.8 -> 10.4 ms.
+	// Same as on the desktop since 30-11
+	VRProfile.Add(TEXT("r.AllowOcclusionQueries"), TEXT("0"));
+	// Phase 4: camera pictures without the volumetric clouds. Emulated stereo, three pairs of runs looking from the floor and
+	// two from the eye: average frame about the same (12.36 -> 12.26 and 11.21 -> 11.09 ms), slowest 1 % 19.0 -> 16.4 and
+	// 14.6 -> 13.7 ms; the pictures differ 1 of 255 (the cameras look at the ground). The sky in the headset keeps its clouds
+	VRProfile.Add(TEXT("atc.CameraClouds"), TEXT("0"));
+	// Phase 4: the HIGH and PERFORMANCE tiers change these; BALANCED (this profile) sets them back
+	VRProfile.Add(TEXT("atc.CameraResolutionScale"), TEXT("0.75"));
+
+	// VR HIGH (atc.VRQuality 0): full resolution, clouds in the camera pictures and the live cameras at their own 20 Hz. VR PERFORMANCE (2): 70 %
+	// resolution, live cameras at 10 Hz and half size pictures. What each costs: Saved/Audit/Phase4_report
+	VRHighProfile.Add(TEXT("r.ScreenPercentage"), TEXT("100"));
+	VRHighProfile.Add(TEXT("atc.CameraRateScale"), TEXT("1"));
+	VRHighProfile.Add(TEXT("atc.CameraClouds"), TEXT("1"));
+	VRPerformanceProfile.Add(TEXT("r.ScreenPercentage"), TEXT("70"));
+	VRPerformanceProfile.Add(TEXT("atc.CameraRateScale"), TEXT("0.5"));
+	VRPerformanceProfile.Add(TEXT("atc.CameraResolutionScale"), TEXT("0.5"));
 
 	// Desktop, plain Play with traffic at 1920x1080 on a GTX 1080 Ti: 11.4 ms GPU, p99 17 ms (16-11-2026). Of it the
 	// clouds 2.4 ms, TSR at epic quality 2.4 ms and the sky light capture redrawing the clouds into its cube map every

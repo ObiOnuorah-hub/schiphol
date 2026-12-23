@@ -126,6 +126,12 @@ private:
 	bool bPrecipitationDirty = false;
 	float RecaptureTimer = 0.f;
 	bool bRecapturePending = false;
+
+	/** The light of the last capture: a captured sky light is only captured again when it changed noticeably. */
+	float CapturedSunElevation = -1000.f;
+	float CapturedSunYaw = 0.f;
+	float CapturedNight = -1.f;
+	bool bWeatherSinceCapture = true;
 };
 
 /** Container actor for the lighting rig; placed once per airport map (as Level Instance). */

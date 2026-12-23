@@ -33,6 +33,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "StereoRendering.h"
+#include "IXRTrackingSystem.h"
 #include "TimerManager.h"
 #include "UObject/UObjectGlobals.h"
 #include "WorldPartition/DataLayer/DataLayerAsset.h"
@@ -46,8 +47,21 @@ namespace
 		return GEngine && GEngine->StereoRenderingDevice.IsValid() && GEngine->StereoRenderingDevice->IsStereoEnabled();
 	}
 
+	/**
+	 * A headset tracks the head from the floor, so in VR the pawn stands on the floor. Stereo without a headset
+	 * (-emulatestereo, for measuring) has no head: it gets the eye height like a desktop view. Phase 4: the stereo
+	 * measurements otherwise looked from the floor, half at the carpet
+	 */
+	bool HasTrackedHead()
+	{
+		return GEngine && GEngine->XRSystem.IsValid() && GEngine->XRSystem->IsHeadTrackingAllowed();
+	}
+
 	TAutoConsoleVariable<int32> CVarRenderProfile(TEXT("atc.RenderProfile"), 0,
 		TEXT("Render profile when a map starts playing and at scenario start: 0 = VR when a headset (or stereo) is active, 1 = always desktop, 2 = always VR (to measure on a monitor)"));
+
+	TAutoConsoleVariable<int32> CVarVRQuality(TEXT("atc.VRQuality"), 1,
+		TEXT("VR render profile (Phase 4): 0 = HIGH, 1 = BALANCED (default), 2 = PERFORMANCE; applied with the render profile (ATC.Quality changes it now)"));
 
 	TAutoConsoleVariable<int32> CVarStartAtStrips(TEXT("atc.StartAtStrips"), 1,
 		TEXT("Plain Play starts at the desk with the strip panel (console of runway 27) instead of the airport's PlayTower: 0 = never, 1 = in VR, 2 = always"));
@@ -204,7 +218,7 @@ void UAirportSubsystem::ApplyPlayTower(TWeakObjectPtr<UWorld> WeakWorld, int32 A
 			FVector Floor;
 			FRotator View;
 			It->GetStandSpot(Floor, View);
-			if (!IsVRActive())
+			if (!IsVRActive() || !HasTrackedHead())
 			{
 				const UCameraComponent* Camera = Pawn->FindComponentByClass<UCameraComponent>();
 				const double CameraAbovePawn = Camera ? Camera->GetComponentLocation().Z - Pawn->GetActorLocation().Z : Pawn->BaseEyeHeight;
@@ -469,7 +483,7 @@ bool UAirportSubsystem::GoToTower(FGameplayTag TowerTag)
 
 	// VR tracks the real head height from the floor; a desktop view gets the eye height
 	FVector Location = Tower->Transform.GetLocation();
-	if (!IsVRActive())
+	if (!IsVRActive() || !HasTrackedHead())
 	{
 		Location.Z += Tower->EyeHeightM * ATCUnits::MetersToCm - Pawn->BaseEyeHeight;
 	}
@@ -494,13 +508,23 @@ void UAirportSubsystem::ApplyRenderProfile()
 	const UATCSimSettings* Settings = GetDefault<UATCSimSettings>();
 	const int32 Mode = CVarRenderProfile.GetValueOnGameThread();
 	const bool bVR = Mode == 2 || (Mode == 0 && IsVRActive());
-	for (const TPair<FString, FString>& Pair : bVR ? Settings->VRProfile : Settings->DesktopProfile)
+	const int32 Quality = FMath::Clamp(CVarVRQuality.GetValueOnGameThread(), 0, 2);
+	auto Apply = [](const TMap<FString, FString>& Profile)
 	{
-		if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(*Pair.Key))
+		for (const TPair<FString, FString>& Pair : Profile)
 		{
-			Variable->Set(*Pair.Value, ECVF_SetByCode);
+			if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(*Pair.Key))
+			{
+				Variable->Set(*Pair.Value, ECVF_SetByCode);
+			}
 		}
+	};
+	Apply(bVR ? Settings->VRProfile : Settings->DesktopProfile);
+	if (bVR && Quality != 1)
+	{
+		Apply(Quality == 0 ? Settings->VRHighProfile : Settings->VRPerformanceProfile);
 	}
+	RenderProfileName = !bVR ? FString(TEXT("DESKTOP HIGH")) : Quality == 0 ? FString(TEXT("VR HIGH")) : Quality == 2 ? FString(TEXT("VR PERFORMANCE")) : FString(TEXT("VR BALANCED"));
 	// A post process volume can choose its own GI and reflections (the EHAM map turns on screen space GI there):
 	// that wins over the console variables, so in VR those overrides are switched off too
 	int32 Overrides = 0;
@@ -521,7 +545,28 @@ void UAirportSubsystem::ApplyRenderProfile()
 			}
 		}
 	}
-	UE_LOG(LogATC, Display, TEXT("Render profile: %s (%d post process overrides switched off)"), bVR ? TEXT("VR") : TEXT("desktop"), Overrides);
+	UE_LOG(LogATC, Display, TEXT("Render profile: %s (%s, %d post process overrides switched off)"), bVR ? TEXT("VR") : TEXT("desktop"), *RenderProfileName, Overrides);
+}
+
+namespace
+{
+	FAutoConsoleCommandWithWorldAndArgs QualityCommand(TEXT("ATC.Quality"), TEXT("ATC.Quality <high|balanced|performance>: VR render profile now (atc.VRQuality); without a word: the profile in use"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UAirportSubsystem* Airports = World && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<UAirportSubsystem>() : nullptr;
+			if (!Airports)
+			{
+				return;
+			}
+			if (Args.Num() > 0)
+			{
+				const FString Word = Args[0].ToLower();
+				const int32 Quality = Word.StartsWith(TEXT("h")) || Word == TEXT("0") ? 0 : Word.StartsWith(TEXT("p")) || Word == TEXT("2") ? 2 : 1;
+				CVarVRQuality->Set(Quality, ECVF_SetByConsole);
+				Airports->ApplyRenderProfile();
+			}
+			UE_LOG(LogATC, Display, TEXT("ATC.Quality: %s"), *Airports->GetRenderProfileName());
+		}));
 }
 
 AScenarioStarter::AScenarioStarter()

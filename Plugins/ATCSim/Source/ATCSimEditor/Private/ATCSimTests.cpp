@@ -1912,6 +1912,7 @@ bool FATCNetworkAddRouteTest::RunTest(const FString& Parameters)
 	// meanwhile, and then the same as all at once
 	const FString AgainName = Again->GetName();
 	Again->Destroy();
+	TestFalse(TEXT("taking away a route of the full build (Again) did not build everything again"), Network->IsDirty());
 	Prints(Base);
 	IConsoleVariable* Budget = IConsoleManager::Get().FindConsoleVariable(TEXT("atc.NetworkAddMs"));
 	const float OldBudget = Budget ? Budget->GetFloat() : 1.5f;
@@ -1938,6 +1939,23 @@ bool FATCNetworkAddRouteTest::RunTest(const FString& Parameters)
 	{
 		TestEqual(FString::Printf(TEXT("route %d the same as when learnt at once"), Index), Spread[Index], Incremental[Index].Replace(*AgainName, *Slow->GetName()));
 	}
+
+	// The crossing taxiway (a route of the full build) taken away: learnt off without building everything again (until
+	// 23-12-2026 that froze the picture 1-3.6 s at Schiphol), also what the route added during play (Slow) knew about it,
+	// and then the same as a full build without it
+	ATaxiRoute* Crossing = Base[2];
+	All.Remove(Crossing);
+	Crossing->Destroy();
+	TestFalse(TEXT("no full build after taking away a route of the full build"), Network->IsDirty());
+	const TArray<FString> WithoutIt = Prints(All);
+	TestTrue(TEXT("the first taxiway does not cross any more"), !WithoutIt[0].Contains(TEXT("\n x")));
+	Network->MarkDirty();
+	const TArray<FString> FullWithout = Prints(All);
+	for (int32 Index = 0; Index < All.Num(); ++Index)
+	{
+		TestEqual(FString::Printf(TEXT("route %d the same as a full build without the crossing taxiway"), Index), WithoutIt[Index], FullWithout[Index]);
+	}
+	TestTrue(TEXT("no claim lost"), Network->HasClaim(Holder));
 	ATCTest::DestroyPlayWorld(World);
 	return true;
 }

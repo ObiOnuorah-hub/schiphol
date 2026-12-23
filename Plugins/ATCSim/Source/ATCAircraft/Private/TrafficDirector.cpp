@@ -28,6 +28,7 @@
 #include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "Misc/ScopeExit.h"
+#include "Algo/Reverse.h"
 #include "TimerManager.h"
 
 static TAutoConsoleVariable<int32> CVarPredictiveCrossings(TEXT("atc.PredictiveCrossings"), 1,
@@ -46,6 +47,9 @@ static TAutoConsoleVariable<FString> CVarRunways(TEXT("atc.Runways"), TEXT(""),
 
 static TAutoConsoleVariable<int32> CVarPeakHour(TEXT("atc.PeakHour"), -1,
 	TEXT("Peak hour (land 18R and 18C, depart 24 and 18L, more landings): -1 (default) by the clock (the director's PeakHours), 1 always, 0 never"));
+
+static TAutoConsoleVariable<int32> CVarAlignStands(TEXT("atc.AlignStands"), 1,
+	TEXT("1: a gate whose parking heading is 5 to 30 degrees off its painted lead-in line is turned onto that line when the traffic starts (user 23-12-2026); 0: the map's stand data as it is. Takes effect at the next start of the traffic."));
 
 static TAutoConsoleVariable<int32> CVarDualArrivals(TEXT("atc.DualArrivals"), 1,
 	TEXT("1 (default): whenever 18R lands, 18C lands too, departures from 24 and 18L instead of 36C. 0: only in the peak hour. Read when the traffic starts"));
@@ -964,6 +968,7 @@ void ATrafficDirector::StartTraffic()
 		return;
 	}
 	bRunning = true;
+	AlignStandsToLeadIns();
 	Traffic->OnAircraftEvent.AddUniqueDynamic(this, &ATrafficDirector::HandleAircraftEvent);
 	GetWorldTimerManager().SetTimer(PrePlanTimer, this, &ATrafficDirector::PrePlanNext, 0.25f, true);
 
@@ -1605,6 +1610,76 @@ FString ATrafficDirector::PierOf(int32 Gate) const
 		++Letters;
 	}
 	return Name.Left(Letters);
+}
+
+void ATrafficDirector::AlignStandsToLeadIns()
+{
+	UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>();
+	const UTaxiGraphData* Graph = UTaxiGraphData::ForWorld(GetWorld());
+	if (CVarAlignStands.GetValueOnGameThread() == 0 || !Traffic || !Graph)
+	{
+		return;
+	}
+	TArray<FString> Turned;
+	for (const FTrafficGate& Gate : Gates)
+	{
+		AStand* Stand = Traffic->FindStand(Gate.Stand);
+		const int32 Node = Stand && Stand->ParkingPoint ? Graph->FindStand(Gate.Stand.GetTagName()) : INDEX_NONE;
+		if (Node == INDEX_NONE)
+		{
+			continue;
+		}
+		const FTransform Park = Stand->GetParkingTransform();
+		const FVector2D Forward = FVector2D(Park.GetRotation().GetForwardVector()).GetSafeNormal();
+		// The way of its lead-in line onto its node, from a point at least 5 m before it (as ATC.AddAllStands), the way nearest
+		// to the stand's own
+		FVector2D LineWay = FVector2D::ZeroVector;
+		for (const int32 EdgeIndex : Graph->Nodes[Node].Edges)
+		{
+			const FTaxiGraphEdge& Edge = Graph->Edges[EdgeIndex];
+			if (Edge.Kind != ETaxiEdgeKind::LeadIn || Edge.Points.Num() < 2 || Edge.LengthCm < 500.f)
+			{
+				continue;
+			}
+			TArray<FVector> Points = Edge.Points;
+			if (Edge.A == Node)
+			{
+				Algo::Reverse(Points);
+			}
+			int32 From = Points.Num() - 2;
+			while (From > 0 && FVector::Dist2D(Points[From], Points.Last()) < 500.0)
+			{
+				--From;
+			}
+			const FVector2D Into = FVector2D(Points.Last() - Points[From]).GetSafeNormal();
+			for (const FVector2D& Way : { Into, -Into })
+			{
+				if (LineWay.IsZero() || FVector2D::DotProduct(Way, Forward) > FVector2D::DotProduct(LineWay, Forward))
+				{
+					LineWay = Way;
+				}
+			}
+		}
+		const float OffDeg = LineWay.IsZero() ? 0.f : FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float(FVector2D::DotProduct(LineWay, Forward)), -1.f, 1.f)));
+		if (OffDeg < 5.f || OffDeg > 30.f)
+		{
+			continue;
+		}
+		// The main gear on the line, as far along it as before
+		const FVector NodeAt = Graph->Nodes[Node].Location;
+		const double Along = FVector2D::DotProduct(FVector2D(Park.GetLocation() - NodeAt), Forward);
+		const FVector2D OnLine = FVector2D(NodeAt) + LineWay * Along;
+		const FRotator Was = Park.Rotator();
+		Stand->ParkingPoint->SetMobility(EComponentMobility::Movable);
+		Stand->ParkingPoint->SetWorldLocationAndRotation(FVector(OnLine, Park.GetLocation().Z),
+			FRotator(Was.Pitch, FMath::RadiansToDegrees(FMath::Atan2(LineWay.Y, LineWay.X)), Was.Roll));
+		Turned.Add(FString::Printf(TEXT("%s %.0f deg, %.1f m (at %.0f %.0f m)"), *Gate.Stand.ToString().RightChop(11), OffDeg,
+			FVector::Dist2D(Park.GetLocation(), FVector(OnLine, 0.0)) / 100.0, OnLine.X / 100.0, OnLine.Y / 100.0));
+	}
+	if (Turned.Num() > 0)
+	{
+		UE_LOG(LogATC, Display, TEXT("%s: %d gates turned onto their painted lead-in line (atc.AlignStands): %s"), *GetName(), Turned.Num(), *FString::Join(Turned, TEXT(", ")));
+	}
 }
 
 bool ATrafficDirector::WingRoomFor(int32 Gate, const UAircraftTypeData* Type, FString* OutWhy)

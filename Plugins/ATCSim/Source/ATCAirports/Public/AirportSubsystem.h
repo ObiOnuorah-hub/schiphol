@@ -46,6 +46,12 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "ATC|Scenario")
 	FOnScenarioStarted OnScenarioStarted;
 
+	/** The VR or desktop render profile (atc.RenderProfile, atc.VRQuality): at map start, scenario start and ATC.Quality. */
+	void ApplyRenderProfile();
+
+	/** "VR HIGH", "VR BALANCED", "VR PERFORMANCE" or "DESKTOP HIGH": the profile last applied. */
+	const FString& GetRenderProfileName() const { return RenderProfileName; }
+
 private:
 	void HandleMapLoaded(UWorld* World);
 	void HandleActorsInitialized(const FActorsInitializedParams& Params);
@@ -54,7 +60,6 @@ private:
 	/** Plain Play without a scenario: the player goes to the airport's PlayTower. */
 	void ApplyPlayTower(TWeakObjectPtr<UWorld> World, int32 Attempt);
 	void ScheduleSpawns(UWorld* World);
-	void ApplyRenderProfile();
 	/** Skeletal meshes without animation (parked aircraft of the map) drawn in their rest pose, without skinning every frame */
 	static void RenderStillMeshesStatic(TWeakObjectPtr<UWorld> World);
 
@@ -68,6 +73,7 @@ private:
 	TObjectPtr<UAirportData> ActiveAirport;
 
 	TWeakObjectPtr<UWorld> AppliedWorld;
+	FString RenderProfileName;
 	FDelegateHandle MapLoadedHandle;
 	FDelegateHandle ActorsInitializedHandle;
 

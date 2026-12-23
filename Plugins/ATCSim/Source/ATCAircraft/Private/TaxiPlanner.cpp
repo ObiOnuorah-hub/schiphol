@@ -485,6 +485,75 @@ namespace ATCTaxiPlanner
 		}
 	}
 
+	/** The point Back cm before the end of a polyline (its first point when it is shorter), and the way it goes there. */
+	FVector PointBack(const TArray<FVector>& Points, double Back, FVector2D* OutWay = nullptr)
+	{
+		for (int32 Index = Points.Num() - 1; Index >= 1; --Index)
+		{
+			const double Piece = FVector::Dist2D(Points[Index - 1], Points[Index]);
+			if (Piece >= Back || Index == 1)
+			{
+				if (OutWay)
+				{
+					*OutWay = FVector2D(Points[Index] - Points[Index - 1]).GetSafeNormal();
+				}
+				return FMath::Lerp(Points[Index], Points[Index - 1], Piece > 0.0 ? FMath::Min(Back / Piece, 1.0) : 0.0);
+			}
+			Back -= Piece;
+		}
+		return Points.Num() > 0 ? Points[0] : FVector::ZeroVector;
+	}
+
+	/**
+	 * Onto To straight along Heading (FTaxiRouteSpec::ToHeading), as a painted lead-in line: back along the route the first
+	 * point from where the way it goes meets the stand's line 30 to 150 m before To (ahead of it, 10 to 120 degrees off the
+	 * stand's way), then that corner and To; RoundCorners makes the corner the lead-in's curve. Unchanged when the way 5 and
+	 * 15 m before the end is within 2 degrees of Heading already, or when no such point is in its last 200 m.
+	 */
+	void StraightIn(TArray<FVector>& Points, const FVector& To, const FVector2D& Heading)
+	{
+		const FVector2D Way = Heading.GetSafeNormal();
+		if (Way.IsZero() || Points.Num() < 3 || FVector::Dist2D(Points.Last(), To) > 100.0)
+		{
+			return;
+		}
+		bool bStraight = true;
+		for (const double Back : { 500.0, 1500.0 })
+		{
+			FVector2D There;
+			PointBack(Points, Back, &There);
+			bStraight &= FVector2D::DotProduct(There, Way) > FMath::Cos(FMath::DegreesToRadians(2.f));
+		}
+		if (bStraight)
+		{
+			return;
+		}
+		double Back = 0.0;
+		for (int32 Index = Points.Num() - 2; Index >= 1 && Back < 20000.0; --Index)
+		{
+			Back += FVector::Dist2D(Points[Index], Points[Index + 1]);
+			const FVector2D Here(Points[Index]);
+			const FVector2D Going = FVector2D(Points[Index] - Points[Index - 1]).GetSafeNormal();
+			const double Cross = FVector2D::CrossProduct(Going, Way);
+			if (Going.IsZero() || FMath::Abs(Cross) < 0.17 || FVector2D::DotProduct(Going, Way) < -0.5)
+			{
+				continue;
+			}
+			// Here + Going u = To - Way s
+			const FVector2D Rel = FVector2D(To) - Here;
+			const double U = FVector2D::CrossProduct(Rel, Way) / Cross;
+			const double S = FVector2D::CrossProduct(Going, Rel) / Cross;
+			if (U >= -1.0 && S >= 3000.0 && S <= 15000.0)
+			{
+				const double Z = Points[Index].Z;
+				Points.SetNum(Index + 1);
+				Points.Add(FVector(FVector2D(To) - Way * S, Z));
+				Points.Add(To);
+				return;
+			}
+		}
+	}
+
 	const FTaxiGraphRunway* FindRunwayEnd(const UTaxiGraphData& Graph, FName End, FVector2D* OutWay)
 	{
 		const FTaxiGraphRunway* Runway = Graph.Runways.FindByPredicate([End](const FTaxiGraphRunway& Each) { return Each.EndA == End || Each.EndB == End; });
@@ -1596,6 +1665,7 @@ namespace ATCTaxiPlanner
 		if (!Spec.To.IsZero())
 		{
 			EndAt(Rest, Spec.To);
+			StraightIn(Rest, Spec.To, Spec.ToHeading);
 		}
 		// Not back past the end of the head (the arc can end beyond where the painted line starts)
 		const FVector2D HeadEnd(Head.Last());

@@ -100,6 +100,13 @@ struct ATCAIRCRAFT_API FTaxiRouteSpec
 	/** Where it ends (the main gear on its stand); zero: where the plan ends. */
 	FVector To = FVector::ZeroVector;
 
+	/**
+	 * The way the nose points at To (a stand): the last 35 m straight in along it, as a lead-in line ends (user 23-12-2026:
+	 * 9 stands met their stand 5 to 17 degrees off, their node beside the stand's line or the gap in the paint bridged in a
+	 * curve). Zero: as the network goes.
+	 */
+	FVector2D ToHeading = FVector2D::ZeroVector;
+
 	/** After the network straight on to these (SpawnRoute): a parking place beside it, the main gear on the last one. */
 	TArray<FVector> Then;
 };

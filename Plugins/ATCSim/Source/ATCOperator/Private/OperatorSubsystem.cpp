@@ -2,6 +2,7 @@
 #include "OperatorPanel.h"
 #include "OperatorSaveGame.h"
 #include "OperatorSettings.h"
+#include "PerfMonitor.h"
 #include "ATCUnits.h"
 #include "ATCSimClockSubsystem.h"
 #include "ATCAircraft.h"
@@ -1609,6 +1610,8 @@ void UOperatorSubsystem::UpdateStatus()
 		Vehicles += Service->GetNumVehicles();
 	}
 	Status.Vehicles = Vehicles;
+	const UATCPerfMonitor* Perf = World->GetSubsystem<UATCPerfMonitor>();
+	Status.Performance = Perf ? Perf->Describe() : FString();
 	Status.Mode = Mode;
 	Status.bPaused = bPaused;
 	Status.Events.Reset();

@@ -670,6 +670,14 @@ private:
 
 	/** Phase 3: the Training choice (with its waiting times), the index of the combination. */
 	int32 ChooseTrainingCombination();
+
+	/**
+	 * Phase 2 open point 4 (user 23-12-2026): a gate whose parking heading (the map's stand data) is 5 to 30 degrees off its
+	 * painted lead-in line is turned onto that line at the start of the traffic, the main gear on the line as far along as it
+	 * was (C16: the paint and the neighbours point 25 degrees off the data). The map itself is not changed (atc.AlignStands 0:
+	 * as the map has it).
+	 */
+	void AlignStandsToLeadIns();
 	int32 FindTrainingCombination(int32 Preference, bool bSecondArrival, bool bSecondDeparture) const;
 
 	/** Phase 3: a departure from this runway flies towards an arrival on final for a parallel runway the other way; who. */

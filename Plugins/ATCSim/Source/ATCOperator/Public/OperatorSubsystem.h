@@ -40,6 +40,8 @@ struct ATCOPERATOR_API FOperatorStatus
 	FString Runways;
 	int32 Aircraft = 0;
 	int32 Vehicles = 0;
+	/** The performance monitor's line (UATCPerfMonitor): for the operator only, never in the headset view. */
+	FString Performance;
 	EOperatorMode Mode = EOperatorMode::Training;
 	bool bPaused = false;
 	TArray<FString> Events;
@@ -222,6 +224,9 @@ public:
 	// --- Status and messages ---
 
 	const FOperatorStatus& GetStatus() const { return Status; }
+
+	/** The traffic density last set (Normal until the operator sets one). */
+	EOperatorDensity GetDensity() const { return CurrentDensity; }
 	/** The last messages, newest last: what a key did, or why it could not. */
 	const TArray<FString>& GetMessages() const { return Messages; }
 	void Message(const FString& Text, bool bWarning = false);
@@ -353,6 +358,7 @@ private:
 
 	bool SetupScenario(const FOperatorScenarioConfig& Config, bool bRestart, FString& OutWhy);
 	bool ApplyDensity(EOperatorDensity Density, FString& OutWhy);
+	EOperatorDensity CurrentDensity = EOperatorDensity::Normal;
 	/** A parked aircraft on a stand (the one there now taken away when it is parked too). */
 	AATCAircraft* SpawnParked(const FOperatorScenarioConfig& Config, FString& OutWhy);
 	/** The pushback (and with Plan Taxi/Depart the way to the runway) of a parked aircraft, after the clearance check. */

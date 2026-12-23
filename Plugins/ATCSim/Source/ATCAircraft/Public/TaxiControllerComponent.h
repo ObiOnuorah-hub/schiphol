@@ -243,8 +243,12 @@ private:
 	float ObstacleStopCm = -1.f;
 	TWeakObjectPtr<AActor> ObstacleActor;
 	float ObstacleSince = 0.f;
-	/** A standing vehicle it waited 30 s for: passed (reported), not waited for again. */
-	TWeakObjectPtr<AActor> ObstaclePassed;
+	/**
+	 * The standing vehicles it waited 30 s for on this route: passed (reported), not waited for again. All of them, not
+	 * only the last (23-12-2026: with two vehicles in its way it waited for each in turn, 30 s at a time, again and again:
+	 * KLC1124, DLH391 and KLC1964 in the 60-minute runs). Cleared when it starts a new route.
+	 */
+	TArray<TWeakObjectPtr<AActor>> ObstaclesPassed;
 	void TickHolding(float DeltaTime);
 
 	float GetMaxSpeedCms() const;

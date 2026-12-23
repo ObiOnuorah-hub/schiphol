@@ -23,6 +23,17 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Render profiles")
 	TMap<FString, FString> DesktopProfile;
 
+	/**
+	 * Phase 4: VR HIGH (atc.VRQuality 0), applied on top of VRProfile (= VR BALANCED, the default). Every key here must
+	 * also be in VRProfile, so that going back to BALANCED sets it back.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Render profiles")
+	TMap<FString, FString> VRHighProfile;
+
+	/** Phase 4: VR PERFORMANCE (atc.VRQuality 2), on top of VRProfile; same rule as VRHighProfile. */
+	UPROPERTY(Config, EditAnywhere, Category = "Render profiles")
+	TMap<FString, FString> VRPerformanceProfile;
+
 	/** Safety distance: taxiing aircraft stop this far behind the aircraft ahead (nose to tail, along the path). */
 	UPROPERTY(Config, EditAnywhere, Category = "Traffic", meta = (Units = "m"))
 	float TaxiSeparationM = 60.f;
