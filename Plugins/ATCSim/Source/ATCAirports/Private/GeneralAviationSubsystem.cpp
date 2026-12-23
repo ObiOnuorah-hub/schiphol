@@ -491,11 +491,16 @@ void UGeneralAviationSubsystem::Schedule()
 	if (Now >= NextArrival)
 	{
 		FString Why;
-		if (bRoom && !ArriveNow(TEXT("any"), TEXT("any"), &Why, Now - LastSmallFlight >= 60.0 * GeneralAviation::CVarSmallMinutes.GetValueOnGameThread()))
+		if (bRoom && !ArriveNow(TEXT("any"), TEXT("any"), &Why, Now - LastSmallFlight >= 60.0 * GeneralAviation::CVarSmallMinutes.GetValueOnGameThread(), true))
 		{
 			UE_LOG(LogATC, Log, TEXT("General aviation: no arrival now: %s"), *Why);
 		}
-		NextArrival = Now + Minutes * 60.f * Random.FRandRange(0.6f, 1.4f);
+		// Not now because someone waits for a gap: 45 s later, not a whole interval
+		NextArrival = Now + (Why.Contains(TEXT("gap requested")) ? 45.f : Minutes * 60.f * Random.FRandRange(0.6f, 1.4f));
+		if (Why.Contains(TEXT("gap requested")))
+		{
+			UE_LOG(LogATC, Display, TEXT("General aviation: arrival 45 s later: %s"), *Why);
+		}
 	}
 }
 
@@ -737,7 +742,7 @@ void UGeneralAviationSubsystem::Push(FName Callsign)
 		bTug ? TEXT("a small tug comes") : TEXT("no tug (no ground vehicles)"));
 }
 
-bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Where, FString* OutWhy, bool bSmallToo)
+bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Where, FString* OutWhy, bool bSmallToo, bool bHonorGaps)
 {
 	auto Fail = [OutWhy](const FString& Why) { if (OutWhy) { *OutWhy = Why; } return false; };
 	UWorld* World = GetWorld();
@@ -824,6 +829,13 @@ bool UGeneralAviationSubsystem::ArriveNow(const FString& What, const FString& Wh
 		const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(FName(*(TEXT("Route.EHAM.GA.Arr") + Each.ToString())), false);
 		if (!Tag.IsValid())
 		{
+			continue;
+		}
+		// Someone waits long for a gap between the landings there (user 23-12-2026): not now
+		FString Waits;
+		if (bHonorGaps && Director && Director->IsArrivalGapRequested(Each.ToString(), &Waits))
+		{
+			Tried += FString::Printf(TEXT("%s%s: gap requested (%s)"), Tried.IsEmpty() ? TEXT("") : TEXT("; "), *Each.ToString(), *Waits);
 			continue;
 		}
 		const float TouchdownM = !bOostbaan ? Random.FRandRange(300.f, 420.f) : Kind == EGAClass::SmallProp ? Random.FRandRange(120.f, 220.f)

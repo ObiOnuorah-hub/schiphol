@@ -114,8 +114,9 @@ public:
 	bool DepartNow(const FString& Who, FString* OutWhy = nullptr, bool bSmallToo = true);
 
 	/** An arrival now: a type or "any", to a stand or "any". OutWhy: what happens, or why not. bSmallToo false: "any" is no small
-	 *  prop. */
-	bool ArriveNow(const FString& What, const FString& Where, FString* OutWhy = nullptr, bool bSmallToo = true);
+	 *  prop. bHonorGaps: not to a runway where a departure or crossing waits long for a gap (ATrafficDirector::IsArrivalGapRequested;
+	 *  the automatic arrivals, not the operator's). */
+	bool ArriveNow(const FString& What, const FString& Where, FString* OutWhy = nullptr, bool bSmallToo = true, bool bHonorGaps = false);
 
 	/** The fuel truck to a parked aircraft now: callsign, stand, type or "any". OutWhy: what happens, or why not. */
 	bool FuelNow(const FString& Who, FString* OutWhy = nullptr);

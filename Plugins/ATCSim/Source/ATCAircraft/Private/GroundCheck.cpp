@@ -78,6 +78,8 @@ namespace
 		/** Main gear past (+) or short of (-) its holding stop (m): the nose past the stop line. */
 		FTally Holds;
 		int32 HardBrakes = 0, HardPulls = 0, Shakes = 0;
+		/** Of HardBrakes: aircraft of aerodrome code A/B (light general aviation; ICAO wingspan classes, no new limit). */
+		int32 HardBrakesSmall = 0;
 		/** Phase 3: who (callsign and type), so a count can be put down to someone (the lines are cut off after 15). */
 		TMap<FString, int32> HardBrakesBy, HardPullsBy;
 		/** Lines logged per kind (each kind at most 15). */
@@ -187,6 +189,7 @@ namespace
 				if (Change < -150.f)
 				{
 					++Check.HardBrakes;
+					Check.HardBrakesSmall += Aircraft->AircraftType && Aircraft->AircraftType->AerodromeCode <= EAerodromeCode::B ? 1 : 0;
 					++Check.HardBrakesBy.FindOrAdd(Callsign.ToString() + TEXT(" ") + (Aircraft->AircraftType ? Aircraft->AircraftType->GetName().Replace(TEXT("DA_AircraftType_"), TEXT("")) : FString(TEXT("?"))));
 					// What it stops for: the traffic ahead, or the end of its reservation (and who holds the next piece)
 					AActor* Ahead = nullptr;
@@ -469,7 +472,8 @@ namespace
 			}
 			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: parked on a stop mark (m): %s; on a stand without marks: %d"), *AllParking.Text(), Check.ParkedWithoutMarks);
 			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: at a stop bar, past (+) its stop (m): %s"), *Check.Holds.Text());
-			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: taxiing: %d hard brakings, %d hard pull-aways (over 1.5 m/s2), %d shakes while standing"), Check.HardBrakes, Check.HardPulls, Check.Shakes);
+			UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: taxiing: %d hard brakings (airliners and code C+ %d, light aircraft code A/B %d), %d hard pull-aways (over 1.5 m/s2), %d shakes while standing"),
+				Check.HardBrakes, Check.HardBrakes - Check.HardBrakesSmall, Check.HardBrakesSmall, Check.HardPulls, Check.Shakes);
 			for (const TPair<const TCHAR*, const TMap<FString, int32>*>& By : { TPair<const TCHAR*, const TMap<FString, int32>*>(TEXT("hard brakings"), &Check.HardBrakesBy), TPair<const TCHAR*, const TMap<FString, int32>*>(TEXT("hard pull-aways"), &Check.HardPullsBy) })
 			{
 				TArray<TPair<FString, int32>> Sorted;
@@ -505,9 +509,9 @@ namespace
 				{
 					Reasons.Add(FString::Printf(TEXT("%s %d"), *Pair.Key, Pair.Value));
 				}
-				UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: runway crossings cleared: %d, %d waited, mean %.0f s, worst %.0f s (%s), over 4 minutes %d; %d crossed while another crossed elsewhere; gap requests %d (arrivals moved %d, delayed %d); wait reasons: %s"),
+				UE_LOG(LogATC, Display, TEXT("ATC.GroundCheck: runway crossings cleared: %d, %d waited, mean %.0f s, worst %.0f s (%s), over 4 minutes %d; %d crossed while another crossed elsewhere; gap requests %d (arrivals moved %d, delayed %d), for general aviation %d; wait reasons: %s"),
 					Cross.Cleared, Cross.Waited, Cross.Cleared ? Cross.WaitSum / Cross.Cleared : 0.0, Cross.WaitMax, *Cross.WaitMaxWho, Cross.Over4Min, Cross.AtOnce,
-					Cross.GapRequests, Cross.ArrivalsMoved, Cross.ArrivalsDelayed, *FString::Join(Reasons, TEXT(", ")));
+					Cross.GapRequests, Cross.ArrivalsMoved, Cross.ArrivalsDelayed, Cross.GAGapRequests, *FString::Join(Reasons, TEXT(", ")));
 				break;
 			}
 			const UAircraftMovementComponent::FSteerStats& Steer = UAircraftMovementComponent::SteerStats();

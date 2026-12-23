@@ -641,6 +641,27 @@ private:
 	/** Phase 3: runway ends outside the hard wind limits that the combination in use does not use (refreshed in UpdateRunwayCombination). */
 	TSet<FString> WindBlockedEnds;
 
+	/**
+	 * Phase 3 (user 23-12-2026): a departure still on its way to a runway in WindBlockedEnds holds position, gets a route planned
+	 * from where it stops to a departure runway of the combination in use and taxis on over it once the taxi network knows it.
+	 * Not one waiting at a stop bar, crossing a runway or past its holding point, nor one with a stop bar within its braking
+	 * distance (it would pass it without a clearance): it waits until it can. Each departure is planned once; without a way it
+	 * taxis on and is held at its holding point as before. Called every 0.5 s (UpdateClearances).
+	 */
+	void RerouteWindBlocked();
+	struct FReroute
+	{
+		TWeakObjectPtr<ATaxiRoute> Route;
+		FString Runway;
+		float Since = 0.f;
+		bool bWaitLogged = false;
+	};
+	TMap<FName, FReroute> Reroutes;
+	TSet<FName> RerouteTried;
+
+	/** Training peak chosen by the operator (atc.PeakHour 1) at night: the day table instead of the night table (user 23-12-2026). */
+	bool NightTableSetAside() const;
+
 	/** The last one DepartsAgainst named in the log (once per aircraft). */
 	FName HeldBy;
 
@@ -719,6 +740,17 @@ private:
 
 	/** Per gate the gates whose stands overlap its own (IsSharedStandTaken); made when it is first needed. */
 	TArray<TArray<int32>> SharedStands;
+
+	/**
+	 * Phase 2 open point 3 (user 23-12-2026, "Doe alles"): room beside the aircraft on the neighbouring stands now. False when
+	 * this type parked on Gate would touch (wing, tail, fuselage) an aircraft parked on or coming to a stand within 120 m, both
+	 * on their stop marks (as ATC.CheckAllGates measures it). PickType leaves such types out.
+	 */
+	bool WingRoomFor(int32 Gate, const UAircraftTypeData* Type, FString* OutWhy = nullptr);
+	TArray<TArray<int32>> NearGates;
+	int32 NeighbourTypesLeftOut = 0;
+	/** The type of each aircraft given a gate, also while its spawn still waits in the queue (WingRoomFor). */
+	TMap<FName, TWeakObjectPtr<const UAircraftTypeData>> ComingType;
 
 	/** Per gate how often it got an aircraft (at the start or an arrival): PickFreeGate takes the least used first. */
 	TArray<int32> GateUses;
@@ -815,6 +847,12 @@ private:
 	 */
 	TMap<FString, float> CrossingGapRequest;
 
+	/** Who waits long for a general aviation landing -> that landing's runway and since when (IsArrivalGapRequested). */
+	TMap<FName, TPair<FString, float>> GAGapRequests;
+
+	/** The runway of a general aviation landing that keeps these runways busy for a departure or crossing; empty: none. */
+	FString GALandingInTheWay(const TArray<FString>& Runways, bool bDeparture) const;
+
 public:
 	/** Runway crossings since the start (ATC.Crossings): clearances, waits, how long, why. */
 	struct FCrossingStats
@@ -831,9 +869,18 @@ public:
 		int32 GapRequests = 0;
 		int32 ArrivalsMoved = 0;
 		int32 ArrivalsDelayed = 0;
+		/** Departures and crossings that waited long for a general aviation landing: the next GA arrivals for that runway waited. */
+		int32 GAGapRequests = 0;
 		TMap<FString, int32> Reasons;
 	};
 	const FCrossingStats& GetCrossingStats() const { return CrossingStats; }
+
+	/**
+	 * Does a departure or crossing wait long (GapRequestSeconds) for a gap between the landings on this runway (either way)?
+	 * Then a new general aviation arrival does not come to it now (UGeneralAviationSubsystem; user 23-12-2026: GA on 04/22
+	 * made airliners wait up to 11 minutes). OutWho: who waits.
+	 */
+	bool IsArrivalGapRequested(const FString& Runway, FString* OutWho = nullptr) const;
 
 	/** A crossing waits this long for a gap between landings before the next arrivals for that runway make room. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Traffic", meta = (Units = "s"))

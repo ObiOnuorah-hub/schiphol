@@ -116,6 +116,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ATC|Taxi")
 	bool IsTowerHeld() const { return bTowerHold; }
 
+	/** Holding (or braking for) a HoldPosition, not a stop: ContinueTaxi lets it go on without passing a stop bar. */
+	bool IsHoldCommanded() const { return bHoldCommanded; }
+
 	/** Clearance: continue after a stop or after HoldPosition. */
 	UFUNCTION(BlueprintCallable, Category = "ATC|Taxi")
 	bool ContinueTaxi();
