@@ -8,6 +8,17 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
+#include "HAL/IConsoleManager.h"
+
+// In thick fog the clouds cannot be seen, but with a low cloud base the tower cab sits inside the cloud layer and the cloud
+// ray march is the most expensive pass on the GPU (Phase 5: fog 13.7 ms against 11.1 for VR). Below this visibility they go.
+static TAutoConsoleVariable<float> CVarCloudsMinVisibility(TEXT("atc.CloudsMinVisibility"), 1000.f,
+	TEXT("Volumetric clouds off when the visibility is below this many metres (fog hides them anyway); 0 = always on. Applies at the next weather change"));
+
+// The wet and snowy look of the ground and the runways (Phase 5): 1 = as the weather says, 0 = dry look (the braking and the
+// runway condition still follow the weather). Wet ground is glossier, so it costs a little more in reflections.
+static TAutoConsoleVariable<float> CVarWetLook(TEXT("atc.WetLook"), 1.f,
+	TEXT("Wet and snowy ground look: 1 = as the weather, 0 = dry look (operations unchanged). Applies at the next weather change"));
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
@@ -217,6 +228,7 @@ void ULightingRigComponent::Recompose()
 		if (UVolumetricCloudComponent* CloudComponent = Clouds->FindComponentByClass<UVolumetricCloudComponent>())
 		{
 			CloudComponent->SetLayerBottomAltitude(FMath::Max(Weather.CloudBaseFt * ATCUnits::FeetToCm / 100000.f, 0.1f));
+			CloudComponent->SetVisibility(Weather.VisibilityM >= CVarCloudsMinVisibility.GetValueOnGameThread());
 		}
 		if (CloudMaterial)
 		{
@@ -236,8 +248,9 @@ void ULightingRigComponent::Recompose()
 
 	if (UMaterialParameterCollection* Collection = EnvironmentParameters.LoadSynchronous())
 	{
-		UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Wetness"), Weather.Wetness);
-		UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("SnowCover"), Weather.SnowCover);
+		const float Look = FMath::Clamp(CVarWetLook.GetValueOnGameThread(), 0.f, 1.f);
+		UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Wetness"), Weather.Wetness * Look);
+		UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("SnowCover"), Weather.SnowCover * Look);
 		UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("CloudCoverage"), Weather.CloudCoverage);
 		UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("NightAmount"), Night);
 		// The rain and snow materials draw this fraction of their particles

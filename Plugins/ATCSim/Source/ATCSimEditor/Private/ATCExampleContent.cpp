@@ -51,6 +51,11 @@
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionEyeAdaptationInverse.h"
+#include "Materials/MaterialExpressionFontSampleParameter.h"
+#include "Materials/MaterialExpressionMin.h"
+#include "Materials/MaterialExpressionSmoothStep.h"
+#include "Materials/MaterialExpressionVertexColor.h"
+#include "Engine/Font.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -245,11 +250,43 @@ namespace ATCExample
 		UMaterialInstanceConstant* Text = GetOrCreate<UMaterialInstanceConstant>(TEXT("/ATCSim/Materials"), TEXT("MI_TextTranslucent"));
 		Text->SetParentEditorOnly(LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultTextMaterialTranslucent.DefaultTextMaterialTranslucent")));
 		Text->PostEditChange();
-		UEditorLoadingAndSavingUtils::SavePackages({ Text->GetPackage() }, false);
-		UE_LOG(LogATC, Display, TEXT("ATC.CreateTextMaterial: %s"), *Text->GetPathName());
+
+		// Phase 5 (audit B13): text that shines like the screen it is on. Unlit and translucent; emissive = the text colour through
+		// the inverse of the eye adaptation, like M_Monitor, so it is as bright at night and in fog as by day (the engine's text
+		// material was dark there). The font is a distance field (RobotoDistanceField): the edge of a letter at 0.5, in the red of
+		// a grey page or the alpha of a white one
+		UMaterial* Screen = StartMaterial(TEXT("/ATCSim/Materials"), TEXT("M_TextScreen"));
+		Screen->SetShadingModel(MSM_Unlit);
+		Screen->BlendMode = BLEND_Translucent;
+		UMaterialExpressionFontSampleParameter* Font = Cast<UMaterialExpressionFontSampleParameter>(Make(Screen, UMaterialExpressionFontSampleParameter::StaticClass(), -800, 200));
+		Font->ParameterName = TEXT("Font");
+		Font->Font = LoadObject<UFont>(nullptr, TEXT("/Engine/EngineFonts/RobotoDistanceField.RobotoDistanceField"));
+		Font->FontTexturePage = 0;
+		UMaterialExpressionMin* Distance = Cast<UMaterialExpressionMin>(Make(Screen, UMaterialExpressionMin::StaticClass(), -550, 200));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Font, TEXT("R"), Distance, TEXT("A"));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Font, TEXT("A"), Distance, TEXT("B"));
+		UMaterialExpressionSmoothStep* Edge = Cast<UMaterialExpressionSmoothStep>(Make(Screen, UMaterialExpressionSmoothStep::StaticClass(), -350, 200));
+		Edge->ConstMin = 0.42f;
+		Edge->ConstMax = 0.58f;
+		Edge->Value.Connect(0, Distance);
+		UMaterialEditingLibrary::ConnectMaterialProperty(Edge, TEXT(""), MP_Opacity);
+		UMaterialExpressionVertexColor* Color = Cast<UMaterialExpressionVertexColor>(Make(Screen, UMaterialExpressionVertexColor::StaticClass(), -550, 0));
+		UMaterialExpressionEyeAdaptationInverse* Adapted = Cast<UMaterialExpressionEyeAdaptationInverse>(Make(Screen, UMaterialExpressionEyeAdaptationInverse::StaticClass(), -250, 0));
+		Adapted->LightValueInput.Connect(0, Color);
+		UMaterialEditingLibrary::ConnectMaterialProperty(Adapted, TEXT(""), MP_EmissiveColor);
+		UMaterialEditingLibrary::RecompileMaterial(Screen);
+
+		// The older instance only when it is new (saving it again would only change the file)
+		TArray<UPackage*> Packages = { Screen->GetPackage() };
+		if (!FPackageName::DoesPackageExist(Text->GetPackage()->GetName()))
+		{
+			Packages.Add(Text->GetPackage());
+		}
+		UEditorLoadingAndSavingUtils::SavePackages(Packages, false);
+		UE_LOG(LogATC, Display, TEXT("ATC.CreateTextMaterial: %s, %s"), *Text->GetPathName(), *Screen->GetPathName());
 	}
 
-	FAutoConsoleCommand CreateTextMaterialCommand(TEXT("ATC.CreateTextMaterial"), TEXT("Translucent text material for the screens (/ATCSim/Materials/MI_TextTranslucent)"),
+	FAutoConsoleCommand CreateTextMaterialCommand(TEXT("ATC.CreateTextMaterial"), TEXT("Translucent text materials for the screens (/ATCSim/Materials/MI_TextTranslucent and M_TextScreen, which shines like its screen)"),
 		FConsoleCommandDelegate::CreateLambda([]() { MakeTextMaterial(); }));
 
 	/** Yellow taxiway paint. The lights at night are separate meshes along the taxi routes (ATC.CreateTaxiLights). */

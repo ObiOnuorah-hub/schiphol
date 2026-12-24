@@ -1,4 +1,5 @@
 #include "RadioLogDisplay.h"
+#include "ATCScreenText.h"
 #include "ATCScoreSubsystem.h"
 #include "RadioSubsystem.h"
 #include "Components/StaticMeshComponent.h"
@@ -51,9 +52,9 @@ void ARadioLogDisplay::BeginPlay()
 {
 	Super::BeginPlay();
 	Layout();
-	// Opaque text that scrolls leaves a ghost of the old lines in the temporal anti-aliasing; translucent text does not.
-	// The /ATCSim instance (ATC.CreateTextMaterial): the engine's own translucent text material is not in a package
-	if (UMaterialInterface* TextMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/ATCSim/Materials/MI_TextTranslucent.MI_TextTranslucent"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	// Translucent text that shines like the screen (ATCScreenText.h): opaque text that scrolls leaves a ghost of the old lines
+	// in the temporal anti-aliasing
+	if (UMaterialInterface* TextMaterial = ATCScreenTextMaterial())
 	{
 		Text->SetTextMaterial(TextMaterial);
 	}

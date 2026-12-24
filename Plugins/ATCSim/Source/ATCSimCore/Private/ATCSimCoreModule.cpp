@@ -7,6 +7,10 @@
 DEFINE_LOG_CATEGORY(LogATC);
 
 // The operator's Training mode (UOperatorSubsystem, 22-12-2026) sets it to 0: no flyby or pigeon comes by itself then
+// Text on the tower screens (ATCScreenText.h): read when a screen starts
+static TAutoConsoleVariable<int32> CVarScreenText(TEXT("atc.ScreenText"), 1,
+	TEXT("1 (default): the text on the tower screens shines like the screen (M_TextScreen, readable at night and in fog, audit B13). 0: the older MI_TextTranslucent. Read when a screen starts (-dpcvars=atc.ScreenText=0)"));
+
 static TAutoConsoleVariable<int32> CVarEasterEggs(TEXT("atc.EasterEggs"), 1,
 	TEXT("1 (default): the easter eggs may come by themselves (F-16 flyby after atc.FlybyMinutes, the pigeon). 0: not (the operator's Training mode)"));
 
@@ -53,6 +57,9 @@ UATCSimSettings::UATCSimSettings()
 	// two from the eye: average frame about the same (12.36 -> 12.26 and 11.21 -> 11.09 ms), slowest 1 % 19.0 -> 16.4 and
 	// 14.6 -> 13.7 ms; the pictures differ 1 of 255 (the cameras look at the ground). The sky in the headset keeps its clouds
 	VRProfile.Add(TEXT("atc.CameraClouds"), TEXT("0"));
+	// Phase 5: gear folding and spinning fans (world position offset on the gear and fan parts). With these settings no
+	// GPU crash in 15 emulated stereo runs and 1 desktop run; see DesktopProfile for why it is off there
+	VRProfile.Add(TEXT("atc.AircraftAnimation"), TEXT("1"));
 	// Phase 4: the HIGH and PERFORMANCE tiers change these; BALANCED (this profile) sets them back
 	VRProfile.Add(TEXT("atc.CameraResolutionScale"), TEXT("0.75"));
 
@@ -85,6 +92,11 @@ UATCSimSettings::UATCSimSettings()
 	// gets one whole picture (also in Play in the editor)
 	DesktopProfile.Add(TEXT("r.VSync"), TEXT("1"));
 	DesktopProfile.Add(TEXT("r.VSyncEditor"), TEXT("1"));
+	// Phase 5 (23-12-2026): with the desktop settings (Lumen, high virtual shadow maps) the gear and fan animation crashed
+	// the GTX 1080 Ti 6 of 6 times within 3 minutes at night (GPU page fault, NVIDIA event 153), 0 of 2 with it off; with
+	// only Lumen off or only the virtual shadow maps off still 1 of 2. Off on the desktop until a newer GPU or driver shows
+	// it is safe (atc.AircraftAnimation 1 to try)
+	DesktopProfile.Add(TEXT("atc.AircraftAnimation"), TEXT("0"));
 
 	ValidatedPaths = { TEXT("/Game/Aircraft"), TEXT("/Game/Airports"), TEXT("/Game/Environment"), TEXT("/Game/Camera"), TEXT("/Game/Scenarios"), TEXT("/ATCSim") };
 	AllowedDependencyRoots = { TEXT("/Game/"), TEXT("/ATCSim/"), TEXT("/Script/"), TEXT("/Engine/"), TEXT("/Niagara/") };

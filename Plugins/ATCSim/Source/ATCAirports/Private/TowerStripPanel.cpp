@@ -1,4 +1,5 @@
 #include "TowerStripPanel.h"
+#include "ATCScreenText.h"
 #include "ATCAircraft.h"
 #include "ATCUnits.h"
 #include "AircraftIdentityComponent.h"
@@ -40,6 +41,7 @@ namespace
 	const FColor AutoOffColor(90, 90, 100);
 	const FColor TextColor(235, 235, 235);
 	const FColor HeldTextColor(255, 95, 95);
+	const FColor TitleColor(120, 255, 140);
 
 	bool InPushback(const AATCAircraft* Aircraft)
 	{
@@ -164,7 +166,7 @@ ATowerStripPanel::ATowerStripPanel()
 	Panel = MakeBox(this, CubeMesh, TEXT("Panel"), RootComponent);
 	Title = MakeText(this, TEXT("Title"), RootComponent, EHTA_Left);
 	Title->SetText(FText::FromString(TEXT("STRIPS")));
-	Title->SetTextRenderColor(FColor(120, 255, 140));
+	Title->SetTextRenderColor(TitleColor);
 	for (int32 Index = 0; Index < NumStrips; ++Index)
 	{
 		StripFaces.Add(MakeBox(this, CubeMesh, *FString::Printf(TEXT("Strip%d"), Index), RootComponent));
@@ -254,8 +256,9 @@ void ATowerStripPanel::BeginPlay()
 {
 	Super::BeginPlay();
 	Layout();
-	// Text that changes leaves a ghost in the temporal anti-aliasing when it is opaque (ATC.CreateTextMaterial)
-	if (UMaterialInterface* TextMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/ATCSim/Materials/MI_TextTranslucent.MI_TextTranslucent"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	// Translucent text that shines like the strips (ATCScreenText.h): text that changes leaves a ghost in the temporal
+	// anti-aliasing when it is opaque
+	if (UMaterialInterface* TextMaterial = ATCScreenTextMaterial())
 	{
 		Title->SetTextMaterial(TextMaterial);
 		for (UTextRenderComponent* Text : StripTexts)
@@ -299,6 +302,13 @@ void ATowerStripPanel::Tick(float DeltaSeconds)
 		{
 			DayDim = Want;
 			SetColor(PanelMaterial, PanelColor, 1.f);
+			// The text with it, so it stands out as much from its strip by day as at night
+			Title->SetTextRenderColor(Dimmed(TitleColor));
+			for (UTextRenderComponent* Text : ButtonTexts)
+			{
+				Text->SetTextRenderColor(Dimmed(TextColor));
+			}
+			UpdateLook();
 		}
 		RefreshStrips();
 	}
@@ -400,7 +410,7 @@ void ATowerStripPanel::UpdateLook()
 		const FString Type = Aircraft->AircraftType ? Aircraft->AircraftType->ICAOType.ToString() : FString();
 		StripTexts[Index]->SetText(FText::FromString(FString::Printf(TEXT("%s  %s   %s   %s"), *Aircraft->Identity->Callsign.ToString(), *Type,
 			*FromTo(Route), *StateOf(Aircraft))));
-		StripTexts[Index]->SetTextRenderColor(bHeld ? HeldTextColor : TextColor);
+		StripTexts[Index]->SetTextRenderColor(Dimmed(bHeld ? HeldTextColor : TextColor));
 		const bool bArrival = Aircraft->IsLanding() || Route.ToString().Contains(TEXT(".Arr"));
 		SetColor(StripMaterials.IsValidIndex(Index) ? StripMaterials[Index].Get() : nullptr, bArrival ? ArrivalColor : DepartureColor, 1.f);
 		const bool bCanStop = bHeld || Aircraft->CanBeHeldFromTower();
@@ -418,6 +428,11 @@ void ATowerStripPanel::UpdateLook()
 	const ATrafficDirector* Director = FindDirector(GetWorld());
 	Paint(AutoButton, !Director ? FString() : Director->bAutoClearances ? TEXT("AUTO AAN") : TEXT("AUTO UIT"),
 		Director && Director->bAutoClearances ? GoColor : AutoOffColor);
+}
+
+FColor ATowerStripPanel::Dimmed(const FColor& Color) const
+{
+	return (FLinearColor(Color) * DayDim).ToFColor(true);
 }
 
 void ATowerStripPanel::SetColor(UMaterialInstanceDynamic* Material, const FColor& Color, float Brightness)

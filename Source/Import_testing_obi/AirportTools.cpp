@@ -1,3 +1,4 @@
+#include "UObject/StrongObjectPtr.h"
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "EngineUtils.h"
@@ -4511,9 +4512,11 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ListGroundMaterials));
 
 	/**
-	 * "Airport.Fleet <seconds first> <prefix> [ICAO]" (Play): every fleet model (each aircraft type and each airline livery)
+	 * "Airport.Fleet <seconds first> <prefix> [ICAO | -] [gear]" (Play): every fleet model (each aircraft type and each airline livery)
 	 * in turn on an empty taxiway, nose along +X, with 4 views: whole aircraft, engine from the front, from the side and
-	 * from behind (see-through engines and wings, 17-11-2026). Also logs every material of the models.
+	 * from behind (see-through engines and wings, 17-11-2026). Also logs every material of the models. With "gear": 3 low
+	 * views from the side instead, gear down, half way up and folded away, then the engine from the front with the fan as it
+	 * is and turned a tenth of a turn (the gear and fan animation, 23-12-2026).
 	 */
 	void FleetShots(const TArray<FString>& Args, UWorld* World)
 	{
@@ -4522,7 +4525,8 @@ namespace
 			UE_LOG(LogTemp, Warning, TEXT("Airport.Fleet: run this during Play."));
 			return;
 		}
-		struct FModel { FString Name; UStaticMesh* Mesh; FTransform Offset; float Length; float Span; };
+		// (the meshes held strongly: a long run outlives a garbage collection)
+		struct FModel { FString Name; TStrongObjectPtr<UStaticMesh> Mesh; FTransform Offset; float Length; float Span; };
 		TArray<FModel> Models;
 		TArray<FAssetData> Assets;
 		FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get().GetAssetsByClass(UAircraftTypeData::StaticClass()->GetClassPathName(), Assets);
@@ -4531,7 +4535,7 @@ namespace
 		for (const FAssetData& Asset : Assets)
 		{
 			const UAircraftTypeData* Type = Cast<UAircraftTypeData>(Asset.GetAsset());
-			if (!Type || (Args.Num() > 2 && Type->ICAOType.ToString() != Args[2]))
+			if (!Type || (Args.Num() > 2 && Args[2] != TEXT("-") && !Type->ICAOType.ToString().StartsWith(Args[2])))
 			{
 				continue;
 			}
@@ -4542,7 +4546,7 @@ namespace
 				{
 					return;
 				}
-				Models.Add({ Type->ICAOType.ToString() + TEXT("_") + Airline, Mesh, Offset, Type->LengthM * 100.f, Type->WingspanM * 100.f });
+				Models.Add({ Type->ICAOType.ToString() + TEXT("_") + Airline, TStrongObjectPtr<UStaticMesh>(Mesh), Offset, Type->LengthM * 100.f, Type->WingspanM * 100.f });
 				for (int32 Slot = 0; Slot < Mesh->GetStaticMaterials().Num(); ++Slot)
 				{
 					const UMaterialInterface* Material = Mesh->GetStaticMaterials()[Slot].MaterialInterface;
@@ -4574,9 +4578,10 @@ namespace
 		GEngine->Exec(World, TEXT("DisableAllScreenMessages"));
 		TSharedRef<int32> Step = MakeShared<int32>(0);
 		FTimerHandle Handle;
-		World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([World, Models, Spot, Shown, Folder, Step]()
+		const bool bGear = Args.Num() > 3 && Args[3] == TEXT("gear");
+		World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([World, Models, Spot, Shown, Folder, Step, bGear]()
 		{
-			const int32 ViewsPerModel = 4;
+			const int32 ViewsPerModel = bGear ? 5 : 4;
 			const int32 View = *Step / 2;
 			if (View >= Models.Num() * ViewsPerModel)
 			{
@@ -4590,14 +4595,28 @@ namespace
 			{
 				if (Kind == 0)
 				{
-					Shown->GetStaticMeshComponent()->SetStaticMesh(Model.Mesh);
+					Shown->GetStaticMeshComponent()->SetStaticMesh(Model.Mesh.Get());
 					Shown->SetActorTransform(Model.Offset * FTransform(Spot));
 				}
 				// In the aircraft's frame: nose +X, main gear at the origin; the left engine about here
 				const double L = Model.Length;
 				const FVector Engine(0.1 * L, -0.17 * Model.Span, 0.045 * L + 50.0);
 				FVector Eye, Target = Engine;
-				switch (Kind)
+				if (bGear && Kind < 3)
+				{
+					Shown->GetStaticMeshComponent()->SetCustomPrimitiveDataFloat(0, Kind * 0.5f);
+					Shown->GetStaticMeshComponent()->SetCustomPrimitiveDataFloat(2, 0.f);
+					Eye = FVector(0.3 * L, -0.7 * L, 0.03 * L + 120.0);
+					Target = FVector(0.05 * L, 0.0, 250.0);
+				}
+				else if (bGear)
+				{
+					// The fan from the front, then turned a tenth of a turn (fan phase in custom primitive data 2, rate 0)
+					Shown->GetStaticMeshComponent()->SetCustomPrimitiveDataFloat(0, 0.f);
+					Shown->GetStaticMeshComponent()->SetCustomPrimitiveDataFloat(2, Kind == 3 ? 0.f : 0.1f);
+					Eye = Engine + FVector(0.25 * L, -0.15 * L, -0.01 * L);
+				}
+				else switch (Kind)
 				{
 				case 0: Eye = FVector(0.9 * L, -0.8 * L, 0.25 * L); Target = FVector(0.1 * L, 0.0, 300.0); break;
 				case 1: Eye = Engine + FVector(0.25 * L, -0.15 * L, -0.01 * L); break;

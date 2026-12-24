@@ -289,6 +289,20 @@ private:
 	void TickTakeoff(float DeltaSeconds);
 	void TickLanding(float DeltaSeconds);
 
+	/**
+	 * The airliners' gear and fans (Phase 5, 23-12-2026): the models of ATC.AnimateFleet have the gear on M_FleetGear and the
+	 * fans on M_FleetSpin, moved in the material by the body's Custom Primitive Data: 0 = gear up (0..1, 3 s after liftoff, in
+	 * 8 s; down again for a landing), 1 = fan turns a second, 2 = fan phase. World position offset only while something moves.
+	 */
+	void TickAnimation(float DeltaSeconds);
+	float GearUp = 0.f;
+	float GearSent = 0.f;
+	float AirborneSeconds = 0.f;
+	float FanRate = 0.f;
+	float FanRateSent = 0.f;
+	double FanPhase = 0.0;
+	bool bOffsetOn = true;
+
 	/** The propellers of this model (none for jets): made in ApplyType once play has begun, turned in TickPropellers. */
 	void SetupPropellers(UStaticMesh* Model);
 	void TickPropellers(float DeltaSeconds);

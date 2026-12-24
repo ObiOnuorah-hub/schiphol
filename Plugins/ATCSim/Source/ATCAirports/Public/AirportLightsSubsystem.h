@@ -49,12 +49,12 @@ public:
 	bool IsDark() const { return bDark; }
 
 private:
-	enum class EKind : uint8 { Edge, Centre, EndRow, Touchdown, Approach, ApproachSide, Flasher };
+	enum class EKind : uint8 { Edge, Centre, EndRow, Displaced, Touchdown, Approach, ApproachSide, Flasher };
 
 	struct FLamp
 	{
 		EKind Kind = EKind::Edge;
-		/** The end it belongs to (end rows, touchdown zone, approach): false = A, true = B. */
+		/** The end it belongs to (end rows, displaced threshold, touchdown zone, approach): false = A, true = B. */
 		bool bAtB = false;
 		/** Edge and centreline: from A (cm). */
 		float AlongCm = 0.f;
@@ -66,7 +66,11 @@ private:
 		FString EndA, EndB;
 		FVector A = FVector::ZeroVector, B = FVector::ZeroVector;
 		float LengthCm = 0.f;
-		bool bApproachA = false, bApproachB = false;
+		/** Per end (0 = A, 1 = B): its threshold in from the end (displaced), where a runway from it stops short of the far
+		 * end (36R), and every how many centreline lights are lit going from it (27: every second one, 30 m) */
+		float ThresholdCm[2] = { 0.f, 0.f };
+		float StopShortCm[2] = { 0.f, 0.f };
+		int32 CentreEvery[2] = { 1, 1 };
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Lamps;
 		TArray<FLamp> Info;
 		/** 0 off, 1 used from A towards B, -1 from B. */
@@ -104,6 +108,12 @@ private:
 	void UpdatePapi();
 	ATrafficDirector* FindDirector();
 
+public:
+	/** The lighting of a runway end as built (eAIP EHAM AD 2.14), for the tests: "ALS 900 CAT, TDZ, PAPI L 3.0, DTHR 244, CL 15, edge 60". */
+	static FString DescribeEnd(const FString& End, float LengthCm = 330000.f);
+
+private:
+
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> LightsActor;
 
@@ -134,6 +144,8 @@ private:
 		int32 First = 0;
 		int32 Num = 0;
 		bool bLit = false;
+		/** Lit day and night, in any visibility (eAIP AD 2.9: the NO ENTRY taxiways E1, G3, W6, N9 and the runway crossings). */
+		bool bH24 = false;
 		/** Seconds it stays off after an aircraft was let over it. */
 		float OffFor = 0.f;
 	};
@@ -164,6 +176,8 @@ private:
 	float PapiTimer = 0.f;
 	bool bBuilt = false;
 	bool bDark = false;
+	/** Visibility under 1500 m (eAIP: the stop bars of the runway in use). */
+	bool bLowVisibility = false;
 	bool bForce = true;
 	int32 ScreensFixed = 0;
 	int32 LastApronSetting = -1;

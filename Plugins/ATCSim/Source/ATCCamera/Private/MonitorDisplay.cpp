@@ -1,4 +1,5 @@
 #include "MonitorDisplay.h"
+#include "ATCScreenText.h"
 #include "ATCSimClockSubsystem.h"
 #include "GMICamera.h"
 #include "GMICameraSubsystem.h"
@@ -315,8 +316,8 @@ void AMonitorDisplay::BeginPlay()
 	Super::BeginPlay();
 
 	// The clock in the label changes every second: opaque text would leave a ghost of the old digits in the temporal
-	// anti-aliasing (ATC.CreateTextMaterial)
-	if (UMaterialInterface* TextMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/ATCSim/Materials/MI_TextTranslucent.MI_TextTranslucent"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	// anti-aliasing (translucent text that shines like the screen, ATCScreenText.h)
+	if (UMaterialInterface* TextMaterial = ATCScreenTextMaterial())
 	{
 		Label->SetTextMaterial(TextMaterial);
 		for (UTextRenderComponent* Text : ButtonLabels)

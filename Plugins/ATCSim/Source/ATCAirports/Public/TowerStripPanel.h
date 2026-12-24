@@ -137,6 +137,8 @@ public:
 private:
 	void Layout();
 	void UpdateLook();
+	/** A text colour dimmed by day like the strips (DayDim). */
+	FColor Dimmed(const FColor& Color) const;
 	void TickTouch(float DeltaSeconds);
 	void Buzz(int32 Hand);
 	UTexture2D* ColorTexture(const FColor& Color);

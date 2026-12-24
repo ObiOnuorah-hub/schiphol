@@ -23,13 +23,15 @@
 namespace
 {
 	TAutoConsoleVariable<int32> CVarRunwayLights(TEXT("atc.RunwayLights"), 1,
-		TEXT("Runway lights: 0 = off, 1 = the runways in use, in their direction (default), 2 = every runway (unused ones by the wind)"));
+		TEXT("Runway lights: 0 = off, 1 = the runways in use, in their direction (default), 2 = every runway (unused ones by the wind), 3 = every runway as a landing runway into the wind (to check the approach lights, PAPI and thresholds of each end)"));
 	TAutoConsoleVariable<float> CVarRunwayLightsDay(TEXT("atc.RunwayLightsDay"), 0.45f,
 		TEXT("Brightness of the runway lights by day (1 = as at night)"));
 	TAutoConsoleVariable<int32> CVarTaxiEdgeLights(TEXT("atc.TaxiEdgeLights"), 1,
 		TEXT("Blue taxiway edge lights at night and in low visibility: 0 = never, 1 = yes, 2 = always (also by day)"));
 	TAutoConsoleVariable<int32> CVarTaxiCentreLights(TEXT("atc.TaxiCentreLights"), 1,
 		TEXT("Green taxiway centreline lights in the pavement (green and yellow on the runway exits) at night and in low visibility: 0 = never, 1 = yes, 2 = always"));
+	TAutoConsoleVariable<int32> CVarTaxiEdgeStraights(TEXT("atc.TaxiEdgeStraights"), 0,
+		TEXT("Blue taxiway edge lights on the straight parts too (every 30 m): 0 = no, only in the curves as at Schiphol (eAIP AD 2.9: blue reflectors on the straights), 1 = yes (the older look). Read when the lights are built"));
 	TAutoConsoleVariable<int32> CVarStopBars(TEXT("atc.StopBars"), 1,
 		TEXT("Red stop bars at the runway-holding points, off for a moment when an aircraft is let over (it moves near the bar): 0 = never, 1 = at night and in low visibility, 2 = always"));
 	TAutoConsoleVariable<int32> CVarGuardLights(TEXT("atc.RunwayGuardLights"), 1,
@@ -48,15 +50,51 @@ namespace
 	const FLinearColor White(1.f, 0.93f, 0.8f), Yellow(1.f, 0.66f, 0.05f), Red(1.f, 0.04f, 0.02f), Green(0.06f, 1.f, 0.32f),
 		Blue(0.05f, 0.22f, 1.f), Sodium(1.f, 0.84f, 0.62f);
 
-	/** Ends without an approach lighting system or PAPI: no landings there (36L, 18L) or a short runway without them (04). */
-	bool HasApproachLights(const FString& End, float LengthCm)
+	/** Per runway end, from the eAIP of LVNL (EHAM AD 2.9, AD 2.12 and AD 2.14, AIRAC AMDT 12-2026): approach lights (m, 0
+	 * none), simple (SALS) or CAT II/III, touchdown zone lights, PAPI (0 none, 1 left, 2 both sides) and its angle, a displaced
+	 * threshold (m in from the runway end, worked out from the THR and RWY end coordinates of AD 2.12), how far a runway from
+	 * this end stops short of the far end (36R: "no lights beyond displaced RWY-end", up to the threshold of 18L), and the
+	 * spacing of the centreline lights (m, 0 none) and the edge lights (m) going from this end */
+	struct FEndSpec
 	{
-		return LengthCm > 250000.f && End != TEXT("36L") && End != TEXT("18L");
-	}
+		const TCHAR* End;
+		float ApproachM;
+		bool bSimpleApproach;
+		bool bTouchdown;
+		int32 Papi;
+		float PapiDeg;
+		float DisplacedM;
+		float StopShortM;
+		float CentreM;
+		float EdgeM;
+	};
+	const FEndSpec EndSpecs[] = {
+		{ TEXT("04"), 450.f, true, false, 1, 3.0f, 0.f, 0.f, 0.f, 50.f },
+		{ TEXT("22"), 450.f, true, false, 1, 3.1f, 0.f, 0.f, 0.f, 50.f },
+		{ TEXT("06"), 900.f, false, true, 1, 3.0f, 244.f, 0.f, 15.f, 60.f },
+		{ TEXT("24"), 0.f, false, false, 2, 3.0f, 0.f, 0.f, 15.f, 60.f },
+		{ TEXT("09"), 0.f, false, false, 1, 3.0f, 90.f, 0.f, 15.f, 30.f },
+		{ TEXT("27"), 750.f, false, true, 1, 3.0f, 0.f, 0.f, 30.f, 30.f },
+		{ TEXT("18C"), 900.f, false, true, 1, 3.0f, 0.f, 0.f, 15.f, 30.f },
+		{ TEXT("36C"), 900.f, false, true, 1, 3.0f, 451.f, 0.f, 15.f, 30.f },
+		{ TEXT("18L"), 0.f, false, false, 0, 3.0f, 578.f, 0.f, 15.f, 30.f },
+		{ TEXT("36R"), 900.f, false, true, 1, 3.0f, 0.f, 578.f, 15.f, 30.f },
+		{ TEXT("18R"), 900.f, false, true, 1, 3.0f, 270.f, 0.f, 15.f, 60.f },
+		{ TEXT("36L"), 0.f, false, false, 0, 3.0f, 0.f, 0.f, 15.f, 60.f },
+	};
 
-	bool HasPapi(const FString& End)
+	/** The end in the table; an end that is not in it: a CAT II/III system and touchdown zone on a long runway, PAPI on the left. */
+	FEndSpec FindEnd(const FString& End, float LengthCm)
 	{
-		return End != TEXT("36L") && End != TEXT("18L") && End != TEXT("04");
+		for (const FEndSpec& Spec : EndSpecs)
+		{
+			if (End == Spec.End)
+			{
+				return Spec;
+			}
+		}
+		const bool bLong = LengthCm > 250000.f;
+		return FEndSpec{ nullptr, bLong ? 900.f : 0.f, false, bLong, 1, 3.f, 0.f, 0.f, bLong ? 15.f : 0.f, 60.f };
 	}
 
 	/** Heading of a runway end from its number: "18R" -> 180. */
@@ -214,8 +252,13 @@ void UAirportLightsSubsystem::BuildRunway(const FTaxiGraphRunway& Graph)
 	Runway.A = Graph.A;
 	Runway.B = Graph.B;
 	Runway.LengthCm = float(FVector::Dist2D(Graph.A, Graph.B));
-	Runway.bApproachA = HasApproachLights(Runway.EndA, Runway.LengthCm);
-	Runway.bApproachB = HasApproachLights(Runway.EndB, Runway.LengthCm);
+	const FEndSpec Ends[2] = { FindEnd(Runway.EndA, Runway.LengthCm), FindEnd(Runway.EndB, Runway.LengthCm) };
+	for (int32 End = 0; End < 2; ++End)
+	{
+		Runway.ThresholdCm[End] = Ends[End].DisplacedM * 100.f;
+		Runway.StopShortCm[End] = Ends[End].StopShortM * 100.f;
+		Runway.CentreEvery[End] = Ends[End].CentreM > 20.f ? 2 : 1;
+	}
 	const double Length = Runway.LengthCm, Half = Graph.HalfWidthCm;
 	const FVector2D A2(Graph.A), Dir = FVector2D(Graph.B - Graph.A).GetSafeNormal();
 	// Right of A -> B (X east, Y south)
@@ -239,16 +282,16 @@ void UAirportLightsSubsystem::BuildRunway(const FTaxiGraphRunway& Graph)
 		return OnGround(A2 + Dir * Along + Side * Lateral, ZAt(Along), Lift);
 	};
 
-	// Edge lights every 60 m on both sides, just outside the edge
-	const int32 EdgeSteps = FMath::Max(FMath::CeilToInt32(Length / 6000.0), 1);
+	// Edge lights on both sides, just outside the edge, at the spacing of the eAIP (30, 50 or 60 m)
+	const int32 EdgeSteps = FMath::Max(FMath::CeilToInt32(Length / (FMath::Max(Ends[0].EdgeM, 10.f) * 100.0)), 1);
 	for (int32 Step = 0; Step <= EdgeSteps; ++Step)
 	{
 		const double Along = Length * Step / EdgeSteps;
 		Add(At(Along, -(Half + 75.0), 25.0), EKind::Edge, false, float(Along), Step);
 		Add(At(Along, Half + 75.0, 25.0), EKind::Edge, false, float(Along), Step);
 	}
-	// Centreline every 15 m (not on the short Oostbaan)
-	if (bLong)
+	// Centreline every 15 m (none on the Oostbaan, 04/22)
+	if (Ends[0].CentreM > 0.f || Ends[1].CentreM > 0.f)
 	{
 		int32 Index = 0;
 		for (double Along = 1500.0; Along < Length - 700.0; Along += 1500.0, ++Index)
@@ -256,26 +299,34 @@ void UAirportLightsSubsystem::BuildRunway(const FTaxiGraphRunway& Graph)
 			Add(At(Along, 0.0, 8.0), EKind::Centre, false, float(Along), Index);
 		}
 	}
-	// Threshold and end rows across the whole width, every 3 m (green or red by the direction in use)
+	// Threshold and end rows across the whole width, every 3 m (green or red by the direction in use), at both runway ends
+	// and at a displaced threshold
 	for (int32 End = 0; End < 2; ++End)
 	{
 		const double Along = End == 0 ? 0.0 : Length;
+		const double Displaced = End == 0 ? Runway.ThresholdCm[0] : Length - Runway.ThresholdCm[1];
 		for (double Lateral = -Half; Lateral <= Half + 1.0; Lateral += 300.0)
 		{
 			Add(At(Along, Lateral, 10.0), EKind::EndRow, End == 1, 0.f, 0);
+			if (Runway.ThresholdCm[End] > 0.f)
+			{
+				Add(At(Displaced, Lateral, 10.0), EKind::Displaced, End == 1, float(Displaced), 0);
+			}
 		}
 	}
 	// Per landing end: touchdown zone, approach lights, PAPI
 	for (int32 End = 0; End < 2; ++End)
 	{
 		const bool bAtB = End == 1;
-		const FString& Name = bAtB ? Runway.EndB : Runway.EndA;
 		// From this end's threshold: into the runway and out along the final; left of the landing direction
 		const double Sign = bAtB ? -1.0 : 1.0;
 		const double Base = bAtB ? Length : 0.0;
 		const double ThresholdZ = bAtB ? Graph.B.Z : Graph.A.Z;
-		auto Into = [&](double Along, double LeftCm, double Lift) { return At(Base + Sign * Along, -Sign * LeftCm, Lift); };
-		if (bAtB ? Runway.bApproachB : Runway.bApproachA)
+		const FEndSpec& Spec = Ends[End];
+		// From the (displaced) threshold
+		const double Threshold = Runway.ThresholdCm[End];
+		auto Into = [&](double Along, double LeftCm, double Lift) { return At(Base + Sign * (Threshold + Along), -Sign * LeftCm, Lift); };
+		if (Spec.bTouchdown)
 		{
 			// Touchdown zone: a barrette of three on each side every 60 m over the first 900 m
 			for (double Along = 6000.0; Along <= 90000.0; Along += 6000.0)
@@ -285,58 +336,92 @@ void UAirportLightsSubsystem::BuildRunway(const FTaxiGraphRunway& Graph)
 					Add(Into(Along, Lateral, 8.0), EKind::Touchdown, bAtB, float(Along), 0);
 				}
 			}
-			// Approach lights on masts: a barrette of five every 30 m out to 900 m, crossbars at 150 and 300 m, red side
-			// rows over the inner 270 m, and the sequenced flashers from 300 m out
+		}
+		if (Spec.ApproachM > 0.f)
+		{
+			// Out from the threshold; before a displaced threshold the lights lie in the runway (inset), further out on masts
+			const double Reach = Spec.ApproachM * 100.0;
 			auto Mast = [&](double Out, double Lateral, double Lift)
 			{
-				const FVector2D Where = A2 + Dir * (Base - Sign * Out) + Side * (-Sign * Lateral);
+				const double FromEnd = Threshold - Out;
+				const FVector2D Where = A2 + Dir * (Base + Sign * FromEnd) + Side * (-Sign * Lateral);
+				if (FromEnd > 0.0)
+				{
+					return OnGround(Where, ZAt(Base + Sign * FromEnd), 8.0);
+				}
 				const FVector Ground = OnGround(Where, ThresholdZ, 0.0);
 				return FVector(Where.X, Where.Y, FMath::Max(Ground.Z, ThresholdZ) + Lift);
 			};
-			int32 Flashers = 0;
-			for (double Out = 3000.0; Out <= 90000.0; Out += 3000.0)
+			if (Spec.bSimpleApproach)
 			{
-				for (double Lateral = -200.0; Lateral <= 200.0; Lateral += 100.0)
+				// Simple approach lights (SALS, 04 and 22): a barrette of three every 30 m and a crossbar at 300 m
+				for (double Out = 3000.0; Out <= Reach + 1.0; Out += 3000.0)
 				{
-					Add(Mast(Out, Lateral, 60.0), EKind::Approach, bAtB, float(Out), 0);
-				}
-				if (Out >= 30000.0)
-				{
-					Add(Mast(Out, 0.0, 110.0), EKind::Flasher, bAtB, float(Out), int32((90000.0 - Out) / 3000.0 + 0.5));
-					++Flashers;
-				}
-				if (Out <= 27000.0)
-				{
-					for (const double Lateral : { 900.0, 1050.0, 1200.0, -900.0, -1050.0, -1200.0 })
+					for (double Lateral = -100.0; Lateral <= 100.0; Lateral += 100.0)
 					{
-						Add(Mast(Out, Lateral, 60.0), EKind::ApproachSide, bAtB, float(Out), 0);
+						Add(Mast(Out, Lateral, 60.0), EKind::Approach, bAtB, float(Out), 0);
+					}
+				}
+				for (double Lateral = 450.0; Lateral <= 1501.0; Lateral += 150.0)
+				{
+					Add(Mast(30000.0, Lateral, 60.0), EKind::Approach, bAtB, 30000.f, 0);
+					Add(Mast(30000.0, -Lateral, 60.0), EKind::Approach, bAtB, 30000.f, 0);
+				}
+			}
+			else
+			{
+				// CAT II/III: a barrette of five every 30 m out to 900 m (27: 750 m), crossbars at 150 and 300 m, red side rows over
+				// the inner 270 m, and the sequenced flashers from 300 m out
+				int32 Flashers = 0;
+				for (double Out = 3000.0; Out <= Reach + 1.0; Out += 3000.0)
+				{
+					for (double Lateral = -200.0; Lateral <= 200.0; Lateral += 100.0)
+					{
+						Add(Mast(Out, Lateral, 60.0), EKind::Approach, bAtB, float(Out), 0);
+					}
+					if (Out >= 30000.0)
+					{
+						Add(Mast(Out, 0.0, 110.0), EKind::Flasher, bAtB, float(Out), int32((Reach - Out) / 3000.0 + 0.5));
+						++Flashers;
+					}
+					if (Out <= 27000.0)
+					{
+						for (const double Lateral : { 900.0, 1050.0, 1200.0, -900.0, -1050.0, -1200.0 })
+						{
+							Add(Mast(Out, Lateral, 60.0), EKind::ApproachSide, bAtB, float(Out), 0);
+						}
+					}
+				}
+				Runway.NumFlashers = Flashers;
+				for (const double Out : { 15000.0, 30000.0 })
+				{
+					const double Width = Out < 20000.0 ? 900.0 : 1500.0;
+					for (double Lateral = 450.0; Lateral <= Width + 1.0; Lateral += 150.0)
+					{
+						Add(Mast(Out, Lateral, 60.0), EKind::Approach, bAtB, float(Out), 0);
+						Add(Mast(Out, -Lateral, 60.0), EKind::Approach, bAtB, float(Out), 0);
 					}
 				}
 			}
-			Runway.NumFlashers = Flashers;
-			for (const double Out : { 15000.0, 30000.0 })
-			{
-				const double Width = Out < 20000.0 ? 900.0 : 1500.0;
-				for (double Lateral = 450.0; Lateral <= Width + 1.0; Lateral += 150.0)
-				{
-					Add(Mast(Out, Lateral, 60.0), EKind::Approach, bAtB, float(Out), 0);
-					Add(Mast(Out, -Lateral, 60.0), EKind::Approach, bAtB, float(Out), 0);
-				}
-			}
 		}
-		if (HasPapi(Name))
+		if (Spec.Papi > 0)
 		{
-			// Four units on the left, 15 m from the edge and 9 m apart; the one nearest the runway has the highest angle
+			// Four units on the left (24: also on the right), 15 m from the edge and 9 m apart; the one nearest the runway has
+			// the highest angle (the angle of the eAIP + 0.5, + 1/6, - 1/6, - 0.5 degrees)
 			const double Distance = bLong ? 40000.0 : 30000.0;
-			const float Angles[4] = { 3.5f, 3.1667f, 2.8333f, 2.5f };
-			for (int32 Unit = 0; Unit < 4; ++Unit)
+			const float Offsets[4] = { 0.5f, 0.16667f, -0.16667f, -0.5f };
+			for (int32 Copy = 0; Copy < Spec.Papi; ++Copy)
 			{
-				FPapiUnit& Papi = Papis.AddDefaulted_GetRef();
-				Papi.Runway = Runways.Num() - 1;
-				Papi.bAtB = bAtB;
-				Papi.Location = Into(Distance, Half + 1500.0 + Unit * 900.0, 60.0);
-				Papi.Final = Dir * -Sign;
-				Papi.AngleDeg = Angles[Unit];
+				const double Left = Copy == 0 ? 1.0 : -1.0;
+				for (int32 Unit = 0; Unit < 4; ++Unit)
+				{
+					FPapiUnit& Papi = Papis.AddDefaulted_GetRef();
+					Papi.Runway = Runways.Num() - 1;
+					Papi.bAtB = bAtB;
+					Papi.Location = Into(Distance, Left * (Half + 1500.0 + Unit * 900.0), 60.0);
+					Papi.Final = Dir * -Sign;
+					Papi.AngleDeg = Spec.PapiDeg + Offsets[Unit];
+				}
 			}
 		}
 	}
@@ -438,6 +523,7 @@ void UAirportLightsSubsystem::BuildTaxiwayEdges()
 	};
 
 	TArray<FTransform> Places;
+	const bool bStraights = CVarTaxiEdgeStraights.GetValueOnGameThread() > 0;
 	for (const FTaxiGraphEdge& Edge : Graph->Edges)
 	{
 		if (Edge.Kind != ETaxiEdgeKind::Taxiway || Edge.Points.Num() < 2)
@@ -445,8 +531,10 @@ void UAirportLightsSubsystem::BuildTaxiwayEdges()
 			continue;
 		}
 		const double Out = PavementHalf(Edge) + 75.0;
-		// Every 30 m along the line
-		double Next = 1500.0, Walked = 0.0;
+		// eAIP AD 2.9: blue lights in the curves (here every 15 m), blue reflectors on the straight parts (no light; with
+		// atc.TaxiEdgeStraights 1 a light every 30 m there too)
+		const bool bCurve = Edge.Shape == ETaxiEdgeShape::Turn || Edge.Shape == ETaxiEdgeShape::Join;
+		double Next = 750.0, Walked = 0.0;
 		for (int32 Point = 1; Point < Edge.Points.Num(); ++Point)
 		{
 			const FVector P = Edge.Points[Point - 1], Q = Edge.Points[Point];
@@ -454,6 +542,16 @@ void UAirportLightsSubsystem::BuildTaxiwayEdges()
 			if (Piece < 1.0)
 			{
 				continue;
+			}
+			// A bend in the line itself counts as a curve too (the piece before and after a bend of more than 8 degrees)
+			bool bBend = bCurve;
+			for (const int32 Other : { Point - 2, Point })
+			{
+				if (Other >= 0 && Other + 1 < Edge.Points.Num())
+				{
+					const FVector2D Way = FVector2D(Q - P).GetSafeNormal(), That = FVector2D(Edge.Points[Other + 1] - Edge.Points[Other]).GetSafeNormal();
+					bBend |= FVector2D::DotProduct(Way, That) < FMath::Cos(FMath::DegreesToRadians(8.0));
+				}
 			}
 			const FVector2D Way = FVector2D(Q - P) / Piece, Across(-Way.Y, Way.X);
 			while (Next <= Walked + Piece)
@@ -463,12 +561,12 @@ void UAirportLightsSubsystem::BuildTaxiwayEdges()
 				for (const double Sign : { -1.0, 1.0 })
 				{
 					const FVector2D Lamp = FVector2D(On) + Across * Out * Sign;
-					if (!OnPavement(Lamp) && !TooClose(Lamp))
+					if ((bBend || bStraights) && !OnPavement(Lamp) && !TooClose(Lamp))
 					{
 						Places.Add(FTransform(FVector(Lamp, On.Z + 25.0)));
 					}
 				}
-				Next += 3000.0;
+				Next += bBend ? 1500.0 : 3000.0;
 			}
 			Walked += Piece;
 		}
@@ -602,6 +700,7 @@ void UAirportLightsSubsystem::BuildHoldingLights()
 		// The way to the runway: the edge from here that gets nearer to it
 		FVector2D Toward = FVector2D::ZeroVector;
 		double Half = 1150.0, Nearest = Distance;
+		bool bH24 = false;
 		for (const int32 EdgeIndex : Node.Edges)
 		{
 			if (!Graph->Edges.IsValidIndex(EdgeIndex) || Graph->Edges[EdgeIndex].Points.Num() < 2)
@@ -617,6 +716,9 @@ void UAirportLightsSubsystem::BuildHoldingLights()
 				Nearest = There;
 				Toward = Way;
 				Half = Edge.WidthM > 0.f ? FMath::Clamp(double(Edge.WidthM) * 50.0, 900.0, 3000.0) : 1150.0;
+				// eAIP AD 2.9: H24 at the NO ENTRY taxiways and at the runway crossings
+				static const TSet<FName> NoEntry = { TEXT("E1"), TEXT("G3"), TEXT("W6"), TEXT("N9") };
+				bH24 = NoEntry.Contains(Edge.Taxiway) || Edge.Kind == ETaxiEdgeKind::Crossing;
 			}
 		}
 		if (Toward.IsNearlyZero())
@@ -626,6 +728,7 @@ void UAirportLightsSubsystem::BuildHoldingLights()
 		const FVector2D Across(-Toward.Y, Toward.X);
 		FHoldBar Bar;
 		Bar.Where = Here;
+		Bar.bH24 = bH24;
 		Bar.First = Bars.Num();
 		for (double Side = -(Half - 150.0); Side <= Half - 149.0; Side += 300.0)
 		{
@@ -664,8 +767,9 @@ void UAirportLightsSubsystem::UpdateStopBars()
 	{
 		GuardLamps->SetVisibility(CVarGuardLights.GetValueOnGameThread() > 0);
 	}
+	// eAIP AD 2.9: the stop bars of the runway entries in reduced visibility (RVR 1500 m or less), H24 the NO ENTRY ones and
+	// the runway crossings. (Before 23-12-2026 every bar from dusk on.)
 	const int32 Setting = CVarStopBars.GetValueOnGameThread();
-	const bool bInUse = Setting >= 2 || (Setting == 1 && bDark);
 	// The controller drops a bar for an aircraft that is let over it: one that moves (more than 1 m in this second) within
 	// 80 m of the bar; it comes back 25 s after
 	TArray<FVector2D> Moving;
@@ -691,6 +795,7 @@ void UAirportLightsSubsystem::UpdateStopBars()
 	for (FHoldBar& Bar : HoldBars)
 	{
 		Bar.OffFor = FMath::Max(Bar.OffFor - 1.f, 0.f);
+		const bool bInUse = Setting >= 2 || (Setting == 1 && (bLowVisibility || Bar.bH24));
 		for (const FVector2D& Place : Moving)
 		{
 			if (FVector2D::DistSquared(Place, Bar.Where) < 8000.0 * 8000.0)
@@ -940,9 +1045,11 @@ void UAirportLightsSubsystem::Tick(float DeltaTime)
 	const UTimeOfDaySubsystem* TimeOfDay = GetWorld()->GetSubsystem<UTimeOfDaySubsystem>();
 	const bool bRig = Weather && Weather->HasRig();
 	const bool bNowDark = bRig && ((TimeOfDay && TimeOfDay->GetDayPhase() != EDayPhase::Day) || Weather->GetCurrentWeather().VisibilityM < 1500.f);
-	if (bNowDark != bDark)
+	const bool bNowLow = bRig && Weather->GetCurrentWeather().VisibilityM < 1500.f;
+	if (bNowDark != bDark || bNowLow != bLowVisibility)
 	{
 		bDark = bNowDark;
+		bLowVisibility = bNowLow;
 		bForce = true;
 	}
 	const int32 EdgeSetting = CVarTaxiEdgeLights.GetValueOnGameThread();
@@ -1056,7 +1163,12 @@ void UAirportLightsSubsystem::UpdateRunways()
 		};
 		int32 Direction = 0;
 		bool bLanding = false;
-		if (Mode > 0)
+		if (Mode >= 3)
+		{
+			Direction = IntoWind();
+			bLanding = true;
+		}
+		else if (Mode > 0)
 		{
 			if (Landing.Contains(Runway.EndA) || Landing.Contains(Runway.EndB))
 			{
@@ -1099,7 +1211,12 @@ void UAirportLightsSubsystem::ApplyRunway(FRunwayLights& Runway)
 		return;
 	}
 	const bool bFromA = Runway.Direction > 0;
-	const float Length = Runway.LengthCm, Caution = FMath::Min(60000.f, Length / 3.f);
+	const int32 Start = bFromA ? 0 : 1;
+	const float Length = Runway.LengthCm;
+	// From its (displaced) threshold to where its runway ends: the far end, or short of it (36R)
+	const float Threshold = Runway.ThresholdCm[Start];
+	const float Usable = Length - Runway.StopShortCm[Start];
+	const float Caution = FMath::Min(60000.f, (Usable - Threshold) / 3.f);
 	for (int32 Index = 0; Index < Runway.Info.Num(); ++Index)
 	{
 		const FLamp& Lamp = Runway.Info[Index];
@@ -1109,19 +1226,27 @@ void UAirportLightsSubsystem::ApplyRunway(FRunwayLights& Runway)
 			continue;
 		}
 		const float FromStart = bFromA ? Lamp.AlongCm : Length - Lamp.AlongCm;
-		const float ToEnd = Length - FromStart;
+		const float ToEnd = Usable - FromStart;
 		// The lamps of the end where it starts (its threshold), not those of the far end
 		const bool bStartEnd = Lamp.bAtB != bFromA;
 		switch (Lamp.Kind)
 		{
 		case EKind::Edge:
-			SetLamp(Lamps, Index, true, (ToEnd < Caution ? Yellow : White) * Runway.Dim, 0.6f);
+			// Red before a displaced threshold, yellow over the last 600 m, none beyond a runway end that is displaced (36R)
+			SetLamp(Lamps, Index, ToEnd > -100.f, (FromStart < Threshold - 100.f ? Red : ToEnd < Caution ? Yellow : White) * Runway.Dim, 0.6f);
 			break;
 		case EKind::Centre:
-			SetLamp(Lamps, Index, true, (ToEnd < 30000.f ? Red : ToEnd < 90000.f && Lamp.Index % 2 == 1 ? Red : White) * Runway.Dim, 0.45f);
+			SetLamp(Lamps, Index, ToEnd > -100.f && Lamp.Index % Runway.CentreEvery[Start] == 0,
+				(ToEnd < 30000.f ? Red : ToEnd < 90000.f && Lamp.Index % 2 == 1 ? Red : White) * Runway.Dim, 0.45f);
 			break;
 		case EKind::EndRow:
-			SetLamp(Lamps, Index, true, (bStartEnd ? Green : Red) * Runway.Dim, 0.65f);
+			// Green at the start (when its threshold is not displaced: then the row further in), red at the far end (not when
+			// the runway stops short of it)
+			SetLamp(Lamps, Index, bStartEnd ? Threshold <= 0.f : Runway.StopShortCm[Start] <= 0.f, (bStartEnd ? Green : Red) * Runway.Dim, 0.65f);
+			break;
+		case EKind::Displaced:
+			// A displaced threshold: green when the runway is used from it; red as the end of a runway that stops there (36R at 18L)
+			SetLamp(Lamps, Index, bStartEnd || Runway.StopShortCm[Start] > 0.f, (bStartEnd ? Green : Red) * Runway.Dim, 0.65f);
 			break;
 		case EKind::Touchdown:
 			SetLamp(Lamps, Index, Runway.bLanding && bStartEnd, White * Runway.Dim, 0.45f);
@@ -1188,6 +1313,29 @@ void UAirportLightsSubsystem::UpdatePapi()
 	}
 }
 
+FString UAirportLightsSubsystem::DescribeEnd(const FString& End, float LengthCm)
+{
+	const FEndSpec Spec = FindEnd(End, LengthCm);
+	TArray<FString> Parts;
+	Parts.Add(Spec.ApproachM > 0.f ? FString::Printf(TEXT("ALS %.0f %s"), Spec.ApproachM, Spec.bSimpleApproach ? TEXT("SALS") : TEXT("CAT")) : TEXT("no ALS"));
+	if (Spec.bTouchdown)
+	{
+		Parts.Add(TEXT("TDZ"));
+	}
+	Parts.Add(Spec.Papi > 0 ? FString::Printf(TEXT("PAPI %s %.1f"), Spec.Papi > 1 ? TEXT("LR") : TEXT("L"), Spec.PapiDeg) : TEXT("no PAPI"));
+	if (Spec.DisplacedM > 0.f)
+	{
+		Parts.Add(FString::Printf(TEXT("DTHR %.0f"), Spec.DisplacedM));
+	}
+	if (Spec.StopShortM > 0.f)
+	{
+		Parts.Add(FString::Printf(TEXT("ends %.0f short"), Spec.StopShortM));
+	}
+	Parts.Add(Spec.CentreM > 0.f ? FString::Printf(TEXT("CL %.0f"), Spec.CentreM) : TEXT("no CL"));
+	Parts.Add(FString::Printf(TEXT("edge %.0f"), Spec.EdgeM));
+	return FString::Join(Parts, TEXT(", "));
+}
+
 FString UAirportLightsSubsystem::Describe() const
 {
 	FString Text = FString::Printf(TEXT("Airport lights (%s): "), bDark ? TEXT("dark: full brightness, edge and apron lights on") : TEXT("day: runway lights dimmed"));
@@ -1208,13 +1356,15 @@ FString UAirportLightsSubsystem::Describe() const
 	Text += FString::Printf(TEXT("%d taxiway edge lights%s, %d apron floodlights%s (%d lighting the ground now), %d lamp posts (%d lighting the ground now), %d tower screens unlit"),
 		EdgeLamps ? EdgeLamps->GetInstanceCount() : 0, EdgeLamps && EdgeLamps->IsVisible() ? TEXT(" (on)") : TEXT(""), Floodlights.Num(),
 		MastsFromMap > 0 ? *FString::Printf(TEXT(" on the masts of the map, %d along the motorways %s"), HighwayMasts, CVarHighwayLights.GetValueOnGameThread() > 0 ? TEXT("on") : TEXT("left out")) : TEXT(" over the stands (no DA_Masts: ATC.BakeMasts)"), MastsLit, PostLights.Num(), PostsLit, ScreensFixed);
-	int32 BarsLit = 0;
+	int32 BarsLit = 0, BarsH24 = 0;
 	for (const FHoldBar& Bar : HoldBars)
 	{
 		BarsLit += Bar.bLit ? 1 : 0;
+		BarsH24 += Bar.bH24 ? 1 : 0;
 	}
-	Text += FString::Printf(TEXT("; %d taxiway centreline lights%s; %d runway-holding points: %d stop bars red, %d dropped for an aircraft so far, guard lights %s"),
-		CentreLamps ? CentreLamps->GetInstanceCount() : 0, CentreLamps && CentreLamps->IsVisible() ? TEXT(" (on)") : TEXT(""), HoldBars.Num(), BarsLit, BarsDropped,
+	Text += FString::Printf(TEXT("; %d taxiway centreline lights%s; %d runway-holding points (%d H24, the rest in low visibility%s): %d stop bars red, %d dropped for an aircraft so far, guard lights %s"),
+		CentreLamps ? CentreLamps->GetInstanceCount() : 0, CentreLamps && CentreLamps->IsVisible() ? TEXT(" (on)") : TEXT(""), HoldBars.Num(), BarsH24,
+		bLowVisibility ? TEXT(", now") : TEXT(""), BarsLit, BarsDropped,
 		GuardLamps && GuardLamps->IsVisible() ? TEXT("flashing") : TEXT("off"));
 	return Text;
 }

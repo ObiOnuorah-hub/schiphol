@@ -24,6 +24,13 @@
 #include "UObject/ConstructorHelpers.h"
 #include "HAL/IConsoleManager.h"
 
+static TAutoConsoleVariable<int32> CVarAircraftAnimation(TEXT("atc.AircraftAnimation"), 1,
+	TEXT("Gear folding and spinning fans (world position offset on the aircraft): 1 = on, 0 = off (gear always down, fans still). ")
+	TEXT("The render profile sets it: on in VR, off on the desktop (GPU crash with the desktop settings, see UATCSimSettings)"));
+
+static TAutoConsoleVariable<float> CVarGearOverride(TEXT("atc.GearOverride"), -1.f,
+	TEXT("Check the gear animation: 0..1 = every aircraft's gear that far up (1 = folded away), -1 = normal (up after takeoff)"));
+
 static TAutoConsoleVariable<float> CVarCrosswindShare(TEXT("atc.CrosswindShare"), 0.25f,
 	TEXT("Share of landings that come in with a gusty crosswind (wings rocking, a bigger wander); 1 = all, for tests"));
 
@@ -44,6 +51,8 @@ AATCAircraft::AATCAircraft()
 	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
 	Body->SetupAttachment(RootComponent);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// The gear and the fans move by world position offset (TickAnimation): the shadow follows the aircraft, not the fan blades
+	Body->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 
 	Wings = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Wings"));
 	Wings->SetupAttachment(RootComponent);
@@ -676,6 +685,40 @@ void AATCAircraft::Tick(float DeltaSeconds)
 	else if (bTakingOff)
 	{
 		TickTakeoff(DeltaSeconds);
+	}
+	TickAnimation(DeltaSeconds);
+}
+
+void AATCAircraft::TickAnimation(float DeltaSeconds)
+{
+	// Gear: up 3 s after liftoff (also on a go-around), in 8 s; down again for a landing
+	AirborneSeconds = bTakingOff && bLiftedOff ? AirborneSeconds + DeltaSeconds : 0.f;
+	const float GearOverride = CVarGearOverride.GetValueOnGameThread();
+	GearUp = FMath::FInterpConstantTo(GearUp, GearOverride >= 0.f ? FMath::Min(GearOverride, 1.f) : AirborneSeconds > 3.f ? 1.f : 0.f, DeltaSeconds, 1.f / 8.f);
+	if (FMath::Abs(GearUp - GearSent) > 0.002f)
+	{
+		GearSent = GearUp;
+		Body->SetCustomPrimitiveDataFloat(0, GearUp);
+	}
+	// Fans: idle 3 turns a second, takeoff 8 (slower than real: faster turns into a standing or backward wheel at 90 Hz);
+	// up in some 4 s, down in some 10 s
+	const float Thrust = GetEngineThrust();
+	const float Want = Thrust <= 0.f ? 0.f : FMath::GetMappedRangeValueClamped(FVector2D(0.3, 1.0), FVector2D(3.0, 8.0), Thrust);
+	FanRate = FMath::FInterpTo(FanRate, Want, DeltaSeconds, Want > FanRate ? 0.6f : 0.25f);
+	const float Send = Want <= 0.f && FanRate < 0.05f ? 0.f : FanRate;
+	if (FMath::Abs(Send - FanRateSent) > 0.05f || (Send == 0.f && FanRateSent != 0.f))
+	{
+		// The angle (time x rate + phase) goes on where it was
+		FanPhase = FMath::Frac(FanPhase + GetWorld()->GetTimeSeconds() * double(FanRateSent - Send));
+		FanRateSent = Send;
+		Body->SetCustomPrimitiveDataFloat(1, FanRateSent);
+		Body->SetCustomPrimitiveDataFloat(2, float(FanPhase));
+	}
+	const bool bOffset = CVarAircraftAnimation.GetValueOnGameThread() > 0 && (FanRateSent > 0.f || GearUp > 0.f);
+	if (bOffset != bOffsetOn)
+	{
+		bOffsetOn = bOffset;
+		Body->SetEvaluateWorldPositionOffset(bOffset);
 	}
 }
 
