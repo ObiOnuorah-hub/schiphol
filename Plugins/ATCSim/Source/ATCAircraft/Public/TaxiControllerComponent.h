@@ -180,6 +180,12 @@ public:
 	/** Crossing a runway now (its stop bar behind it, not yet 250 m further). */
 	bool IsCrossingRunway() const;
 
+	/**
+	 * For the stop bars (Phase 5 §4: in step with the clearances): its way comes over Where within AheadCm (or it is on it,
+	 * up to about 45 m past), and it may go over: taxiing, no stop there that needs a clearance it has not been given yet.
+	 */
+	bool IsClearedOver(const FVector& Where, float AheadCm) const;
+
 	/** Step for measuring turns ahead (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ATC|Taxi")
 	float SampleStepCm = 500.f;

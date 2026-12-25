@@ -3,6 +3,7 @@
 #include "ATCUnits.h"
 #include "EnvironmentTypes.h"
 #include "Stand.h"
+#include "TaxiControllerComponent.h"
 #include "TaxiGraphData.h"
 #include "TimeOfDaySubsystem.h"
 #include "TrafficDirector.h"
@@ -33,7 +34,7 @@ namespace
 	TAutoConsoleVariable<int32> CVarTaxiEdgeStraights(TEXT("atc.TaxiEdgeStraights"), 0,
 		TEXT("Blue taxiway edge lights on the straight parts too (every 30 m): 0 = no, only in the curves as at Schiphol (eAIP AD 2.9: blue reflectors on the straights), 1 = yes (the older look). Read when the lights are built"));
 	TAutoConsoleVariable<int32> CVarStopBars(TEXT("atc.StopBars"), 1,
-		TEXT("Red stop bars at the runway-holding points, off for a moment when an aircraft is let over (it moves near the bar): 0 = never, 1 = at night and in low visibility, 2 = always"));
+		TEXT("Red stop bars at the runway-holding points, off while an aircraft that has its clearance over the bar comes up to it and goes over (not for one that still has to stop there): 0 = never, 1 = in low visibility (RVR 1500 m or less) and H24 at the NO ENTRY taxiways and the runway crossings (eAIP AD 2.9), 2 = always"));
 	TAutoConsoleVariable<int32> CVarGuardLights(TEXT("atc.RunwayGuardLights"), 1,
 		TEXT("Yellow runway guard lights that flash by turns beside the runway-holding points: 0 = off, 1 = on (day and night)"));
 	TAutoConsoleVariable<int32> CVarApronLights(TEXT("atc.ApronLights"), 1,
@@ -770,38 +771,33 @@ void UAirportLightsSubsystem::UpdateStopBars()
 	// eAIP AD 2.9: the stop bars of the runway entries in reduced visibility (RVR 1500 m or less), H24 the NO ENTRY ones and
 	// the runway crossings. (Before 23-12-2026 every bar from dusk on.)
 	const int32 Setting = CVarStopBars.GetValueOnGameThread();
-	// The controller drops a bar for an aircraft that is let over it: one that moves (more than 1 m in this second) within
-	// 80 m of the bar; it comes back 25 s after
-	TArray<FVector2D> Moving;
+	// Phase 5 §4, in step with the clearances: the controller drops a bar for an aircraft that has its clearance over it
+	// (UTaxiControllerComponent::IsClearedOver: the bar on its way within 150 m, no stop there it still waits at), and it
+	// comes back 5 s after the aircraft is about 45 m past. Before 24-12-2026 a bar went off for any aircraft that moved within
+	// 80 m, also one still taxiing up to it without a clearance, and stayed off 25 s.
+	TArray<TPair<FVector2D, const UTaxiControllerComponent*>> Taxiing;
 	if (const UTrafficSubsystem* Traffic = GetWorld()->GetSubsystem<UTrafficSubsystem>())
 	{
-		TMap<TWeakObjectPtr<AActor>, FVector> Now;
 		for (AActor* Aircraft : Traffic->GetAllAircraft())
 		{
-			if (!Aircraft)
+			const UTaxiControllerComponent* Taxi = Aircraft ? Aircraft->FindComponentByClass<UTaxiControllerComponent>() : nullptr;
+			if (Taxi && (Taxi->GetState() == ETaxiState::Taxiing || Taxi->GetState() == ETaxiState::Braking))
 			{
-				continue;
+				Taxiing.Emplace(FVector2D(Aircraft->GetActorLocation()), Taxi);
 			}
-			const FVector Place = Aircraft->GetActorLocation();
-			if (const FVector* Was = AircraftWas.Find(Aircraft); Was && FVector::Dist2D(*Was, Place) > 100.0)
-			{
-				Moving.Add(FVector2D(Place));
-			}
-			Now.Add(Aircraft, Place);
 		}
-		AircraftWas = MoveTemp(Now);
 	}
 	bool bChanged = false;
 	for (FHoldBar& Bar : HoldBars)
 	{
 		Bar.OffFor = FMath::Max(Bar.OffFor - 1.f, 0.f);
 		const bool bInUse = Setting >= 2 || (Setting == 1 && (bLowVisibility || Bar.bH24));
-		for (const FVector2D& Place : Moving)
+		for (const TPair<FVector2D, const UTaxiControllerComponent*>& Plane : Taxiing)
 		{
-			if (FVector2D::DistSquared(Place, Bar.Where) < 8000.0 * 8000.0)
+			if (FVector2D::DistSquared(Plane.Key, Bar.Where) < 15000.0 * 15000.0 && Plane.Value->IsClearedOver(FVector(Bar.Where, 0.0), 15000.f))
 			{
 				BarsDropped += Bar.OffFor <= 0.f && bInUse ? 1 : 0;
-				Bar.OffFor = 25.f;
+				Bar.OffFor = 5.f;
 				break;
 			}
 		}

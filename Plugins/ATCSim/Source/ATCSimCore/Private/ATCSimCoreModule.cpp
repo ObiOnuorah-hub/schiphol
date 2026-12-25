@@ -92,11 +92,17 @@ UATCSimSettings::UATCSimSettings()
 	// gets one whole picture (also in Play in the editor)
 	DesktopProfile.Add(TEXT("r.VSync"), TEXT("1"));
 	DesktopProfile.Add(TEXT("r.VSyncEditor"), TEXT("1"));
-	// Phase 5 (23-12-2026): with the desktop settings (Lumen, high virtual shadow maps) the gear and fan animation crashed
-	// the GTX 1080 Ti 6 of 6 times within 3 minutes at night (GPU page fault, NVIDIA event 153), 0 of 2 with it off; with
-	// only Lumen off or only the virtual shadow maps off still 1 of 2. Off on the desktop until a newer GPU or driver shows
-	// it is safe (atc.AircraftAnimation 1 to try)
-	DesktopProfile.Add(TEXT("atc.AircraftAnimation"), TEXT("0"));
+	// Phase 5 follow-up (24-12-2026): the desktop GPU crash (DXGI_ERROR_DEVICE_HUNG in Nanite::VisBuffer, instance and
+	// cluster culling of the main view) came with an odd view size: the engine's automatic screen percentage
+	// (r.ScreenPercentage.Default.Desktop.Mode 1) renders 2560x1440 at 60.6 %, 1551x873: 6 of 14 desktop runs crashed within
+	// 3 minutes, and 2 of 4 with 60.59 % set by hand. Even sizes 0 of 32 (desktop 80 % and 62.5 %, VR profile on the monitor,
+	// stereo). 62.5 % is 1600x900 at 2560x1440: about the pixels of the automatic choice, so no extra GPU time. The airport
+	// subsystem moves it to the nearest n/16 that is even for the window's size (UAirportSubsystem::EvenScreenPercentage:
+	// 1920x1080 at 62.5 % would be 1200x675, so there 75 %, 1440x810)
+	DesktopProfile.Add(TEXT("r.ScreenPercentage"), TEXT("62.5"));
+	// Phase 5 (23-12-2026): the gear and fan animation made that GPU hang much more likely (6 of 6 desktop night runs), so it
+	// was off on the desktop. With the even view size it is gone: 0 of 4 night runs with the animation on (24-12-2026)
+	DesktopProfile.Add(TEXT("atc.AircraftAnimation"), TEXT("1"));
 
 	ValidatedPaths = { TEXT("/Game/Aircraft"), TEXT("/Game/Airports"), TEXT("/Game/Environment"), TEXT("/Game/Camera"), TEXT("/Game/Scenarios"), TEXT("/ATCSim") };
 	AllowedDependencyRoots = { TEXT("/Game/"), TEXT("/ATCSim/"), TEXT("/Script/"), TEXT("/Engine/"), TEXT("/Niagara/") };

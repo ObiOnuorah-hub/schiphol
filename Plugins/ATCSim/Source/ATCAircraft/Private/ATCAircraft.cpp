@@ -26,7 +26,7 @@
 
 static TAutoConsoleVariable<int32> CVarAircraftAnimation(TEXT("atc.AircraftAnimation"), 1,
 	TEXT("Gear folding and spinning fans (world position offset on the aircraft): 1 = on, 0 = off (gear always down, fans still). ")
-	TEXT("The render profile sets it: on in VR, off on the desktop (GPU crash with the desktop settings, see UATCSimSettings)"));
+	TEXT("The render profiles set it on (VR and desktop; off on the desktop 23-12-2026 for a GPU hang that came with odd view sizes, see UATCSimSettings)"));
 
 static TAutoConsoleVariable<float> CVarGearOverride(TEXT("atc.GearOverride"), -1.f,
 	TEXT("Check the gear animation: 0..1 = every aircraft's gear that far up (1 = folded away), -1 = normal (up after takeoff)"));

@@ -22,6 +22,8 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
+#include "UnrealClient.h"
 #include "Engine/PostProcessVolume.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
@@ -72,12 +74,14 @@ void UAirportSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 	MapLoadedHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UAirportSubsystem::HandleMapLoaded);
 	ActorsInitializedHandle = FWorldDelegates::OnWorldInitializedActors.AddUObject(this, &UAirportSubsystem::HandleActorsInitialized);
+	ViewportResizedHandle = FViewport::ViewportResizedEvent.AddUObject(this, &UAirportSubsystem::HandleViewportResized);
 }
 
 void UAirportSubsystem::Deinitialize()
 {
 	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(MapLoadedHandle);
 	FWorldDelegates::OnWorldInitializedActors.Remove(ActorsInitializedHandle);
+	FViewport::ViewportResizedEvent.Remove(ViewportResizedHandle);
 	Super::Deinitialize();
 }
 
@@ -524,6 +528,11 @@ void UAirportSubsystem::ApplyRenderProfile()
 	{
 		Apply(Quality == 0 ? Settings->VRHighProfile : Settings->VRPerformanceProfile);
 	}
+	bDesktopProfile = !bVR;
+	if (bDesktopProfile)
+	{
+		ApplyDesktopScreenPercentage();
+	}
 	RenderProfileName = !bVR ? FString(TEXT("DESKTOP HIGH")) : Quality == 0 ? FString(TEXT("VR HIGH")) : Quality == 2 ? FString(TEXT("VR PERFORMANCE")) : FString(TEXT("VR BALANCED"));
 	// A post process volume can choose its own GI and reflections (the EHAM map turns on screen space GI there):
 	// that wins over the console variables, so in VR those overrides are switched off too
@@ -546,6 +555,55 @@ void UAirportSubsystem::ApplyRenderProfile()
 		}
 	}
 	UE_LOG(LogATC, Display, TEXT("Render profile: %s (%s, %d post process overrides switched off)"), bVR ? TEXT("VR") : TEXT("desktop"), *RenderProfileName, Overrides);
+}
+
+float UAirportSubsystem::EvenScreenPercentage(int32 Width, int32 Height, float Target)
+{
+	// Even as it is (the engine's sum: size * fraction in float, rounded up): keep it
+	const float Fraction = Target / 100.f;
+	if (Width > 0 && Height > 0 && Target > 0.f && FMath::CeilToInt(Width * Fraction) % 2 == 0 && FMath::CeilToInt(Height * Fraction) % 2 == 0)
+	{
+		return Target;
+	}
+	float Best = 0.f;
+	for (int32 Sixteenths = 8; Sixteenths <= 16; ++Sixteenths)
+	{
+		// Width * n / 16 a whole, even number: Width * n a multiple of 32
+		if (Width <= 0 || Height <= 0 || (Width * Sixteenths) % 32 != 0 || (Height * Sixteenths) % 32 != 0)
+		{
+			continue;
+		}
+		const float Percent = 6.25f * Sixteenths;
+		if (Best <= 0.f || FMath::Abs(Percent - Target) <= FMath::Abs(Best - Target))
+		{
+			Best = Percent;
+		}
+	}
+	return Best;
+}
+
+void UAirportSubsystem::ApplyDesktopScreenPercentage()
+{
+	const UGameViewportClient* Client = GetGameInstance() ? GetGameInstance()->GetGameViewportClient() : nullptr;
+	const FIntPoint Size = Client && Client->Viewport ? Client->Viewport->GetSizeXY() : FIntPoint::ZeroValue;
+	const FString* Wanted = GetDefault<UATCSimSettings>()->DesktopProfile.Find(TEXT("r.ScreenPercentage"));
+	IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+	const float Percent = Wanted ? EvenScreenPercentage(Size.X, Size.Y, FCString::Atof(**Wanted)) : 0.f;
+	if (Variable && Percent > 0.f && !FMath::IsNearlyEqual(Variable->GetFloat(), Percent))
+	{
+		Variable->Set(Percent, ECVF_SetByCode);
+		UE_LOG(LogATC, Display, TEXT("Desktop screen percentage %.2f: the %dx%d window renders at %dx%d"), Percent, Size.X, Size.Y,
+			FMath::RoundToInt(Size.X * Percent / 100.f), FMath::RoundToInt(Size.Y * Percent / 100.f));
+	}
+}
+
+void UAirportSubsystem::HandleViewportResized(FViewport* Viewport, uint32 Unused)
+{
+	const UGameViewportClient* Client = GetGameInstance() ? GetGameInstance()->GetGameViewportClient() : nullptr;
+	if (bDesktopProfile && Client && Viewport == Client->Viewport)
+	{
+		ApplyDesktopScreenPercentage();
+	}
 }
 
 namespace

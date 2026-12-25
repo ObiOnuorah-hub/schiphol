@@ -200,6 +200,39 @@ bool UTaxiControllerComponent::IsCrossingRunway() const
 		&& (State == ETaxiState::Taxiing || State == ETaxiState::Braking);
 }
 
+bool UTaxiControllerComponent::IsClearedOver(const FVector& Where, float AheadCm) const
+{
+	if (!Route || !Route->Spline || !Movement || bTowerHold || bHoldCommanded || (State != ETaxiState::Taxiing && State != ETaxiState::Braking))
+	{
+		return false;
+	}
+	// Where its way comes over the bar (within 15 m of it)
+	const float To = FMath::Min(Movement->Distance + AheadCm, Route->Spline->GetSplineLength());
+	float Over = -1.f;
+	for (float At = FMath::Max(Movement->Distance - 3000.f, 0.f); At <= To; At += 500.f)
+	{
+		if (FVector::DistSquared2D(Route->Spline->GetLocationAtDistanceAlongSpline(At, ESplineCoordinateSpace::World), Where) < 1500.f * 1500.f)
+		{
+			Over = At;
+			break;
+		}
+	}
+	if (Over < 0.f)
+	{
+		return false;
+	}
+	// A stop just short of the bar (or on it) that still waits for its clearance
+	const TArray<FTaxiStop>& Stops = Route->GetAllStops();
+	for (int32 Index = NextStopIndex; Index < Stops.Num(); ++Index)
+	{
+		if (Stops[Index].bRequiresClearance && Stops[Index].Distance > Over - 8000.f && Stops[Index].Distance < Over + 2000.f)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 bool UTaxiControllerComponent::CanTransition(ETaxiState From, ETaxiState To)
 {
 	switch (From)

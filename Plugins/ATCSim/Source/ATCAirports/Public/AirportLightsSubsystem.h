@@ -150,7 +150,6 @@ private:
 		float OffFor = 0.f;
 	};
 	TArray<FHoldBar> HoldBars;
-	TMap<TWeakObjectPtr<AActor>, FVector> AircraftWas;
 	int32 BarsDropped = 0;
 
 	UPROPERTY(Transient)

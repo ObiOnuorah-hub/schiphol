@@ -52,7 +52,21 @@ public:
 	/** "VR HIGH", "VR BALANCED", "VR PERFORMANCE" or "DESKTOP HIGH": the profile last applied. */
 	const FString& GetRenderProfileName() const { return RenderProfileName; }
 
+	/**
+	 * A screen percentage that gives an even view size for a Width x Height view: Target when that does already (the engine
+	 * multiplies the size by the fraction in float and rounds up), else the nearest n/16 (an exact float) with both sizes
+	 * whole and even, the higher one when two are as near; 0 when there is none (odd window sizes). Phase 5 follow-up (24-12-2026): an odd view size (2560x1440 at the engine's
+	 * automatic 60.6 % is 1551x873) went with the desktop GPU hang in Nanite culling.
+	 */
+	static float EvenScreenPercentage(int32 Width, int32 Height, float Target);
+
 private:
+	/** The desktop profile's r.ScreenPercentage made even for the game viewport's size now (EvenScreenPercentage). */
+	void ApplyDesktopScreenPercentage();
+	void HandleViewportResized(FViewport* Viewport, uint32 Unused);
+	bool bDesktopProfile = false;
+	FDelegateHandle ViewportResizedHandle;
+
 	void HandleMapLoaded(UWorld* World);
 	void HandleActorsInitialized(const FActorsInitializedParams& Params);
 	void ApplyDeferred(TWeakObjectPtr<UWorld> World, int32 Attempt);
